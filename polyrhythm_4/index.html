@@ -402,7 +402,7 @@
       打ち方は、左から順に <b>PC：D／F／J／K キー</b>、<b>ゲームパッド（Xbox系）：L2／L1／R1／R2</b>、<b>スマホ：図形の下に2x2で並んだ TAP スペース</b>（並びは図形と対応していて、指で図形が隠れません。パネルを直接タップ・クリックでも打てます）。
       ゲームパッドは、上の<b>ゲームパッド表示</b>で接続とボタンの反応を確認できます。開始前でも L2／L1／R1／R2 を押せば表示とパネルが光ります。反応しないときは、ページを1回クリックしてからボタンを押し直してみてください（ブラウザがパッドを見せるのは、ページにフォーカスがありボタンが押されてからです）。Xbox純正パッドは USB 接続＋Chrome／Edge が一番相性が良い組み合わせです。この埋め込み画面の中でどうしても認識されない場合は、単体ファイルとしてブラウザで直接開くか GitHub Pages に置いて試してください（埋め込み枠越しだとブラウザがパッドを見せないことがあります）。
       <b>頂点をタップすると休符</b>に切り替わります（休符は音も判定もなし）。頂点はデフォルト ON です。各辺の<b>中間点（ひし形）</b>はデフォルト OFF で、タップすると ON になり、頂点と同じように打つ場所が1つ増えます（もう一度タップで OFF）。中間点が ON のときは、頂点と中間点が交互にタイミングになります。判定は PERFECT / GOOD / BAD / MISS で、テンポ・角数・有効な打点の多さで1打の点数が上がります。
-      スタートを押すと、まず<b>3周の助走</b>が流れ、画面に <b>3・2・1</b> と1周ごとにカウントダウンが出て、そのあと本番が始まります（助走中は打っても判定されず、ミスにもなりません）。角数は4つとも<b>1〜12</b>から選べます。
+      スタートを押すと、まず<b>3周の助走</b>が流れ、画面に <b>3・2・1</b> と1周ごとにカウントダウンが出て、そのあと本番が始まります（助走中は原則として打っても判定されず、ミスにもなりません。ただし本番一発目のタイミング直前に判定窓の範囲内で早めに叩いた場合は、捨てられずに本番開始時に通常通り評価されます）。角数は4つとも<b>1〜12</b>から選べます。
       打った瞬間には、そのときマーカーがあった位置に<b>判定色のマーカー</b>（PERFECT＝オレンジ／GOOD＝緑／BAD＝グレー）が残り、約半周かけてフワッと消えます。
       エンドレス／どのモードでも <b>ESC</b> で終了できます。音程は全頂点・全図形とも同じ（ド）で、違いは楽器の音色だけです。
       背景のリズムは小さな電子音（ピッ）で流れ、<b>自分が打てたときだけ設定した楽器の音</b>が鳴ります。
@@ -464,7 +464,11 @@
         misses: 0,
         startTime: 0, curLoopStart: 0, endTime: 0,
         raf: 0, schedTimer: 0, judgeTimers: {}, judgeAnims: {}, judgeSeq: {},
-        padSeen: false
+        padSeen: false,
+        /* カウントダウン終了直前に叩かれた「本番一発目への早押し」を保持する（図形ごとの時刻、なければ null）。
+           助走中の入力は通常は無効だが、一発目の判定窓（開始時刻の前後 badWin）に入る入力だけは
+           ここに残し、本番開始時に通常の打点として評価する */
+        pendingFirst: [null, null, null, null]
       };
       for (var si = 0; si < SIDE_COUNT; si++) {
         state.sides.push({ n: SIDE_DEFS[si].n, inst: SIDE_DEFS[si].inst, rests: {}, midEnabled: {}, events: [], cursorLoop: 0, cursorStep: 0, els: null });
@@ -998,8 +1002,21 @@
 
       function hit(i) {
         if (!state.running || !state.ctx) return;
-        if (state.phase !== "playing") { flashPanel(i); return; } /* 助走中は判定しない */
         var now = state.ctx.currentTime;
+        if (state.phase !== "playing") {
+          flashPanel(i);
+          /* 助走中は原則として判定しない。ただし本番開始（カウントダウン終了）の
+             直前・直後で、一発目の打点の判定窓に入る早押し／わずかな遅押しは捨てずに保持し、
+             本番開始時（beginPlaying）に通常の打点として評価する。
+             tick のフレーム切り替え前に入った開始直後の入力もここで拾う */
+          if (state.phase === "countdown") {
+            var playStart = state.curLoopStart + (3 - state.countLoops) * loopT();
+            if (Math.abs(now - playStart) <= badWin(i)) {
+              if (state.pendingFirst[i] == null) state.pendingFirst[i] = now;
+            }
+          }
+          return;
+        }
         var cfg = state.sides[i];
         var bw = badWin(i);
         flashPanel(i);
@@ -1108,6 +1125,45 @@
           cfg.cursorStep = 0;
           genEvents(i);
         });
+        /* 保持していた「一発目への早押し」を、通常の打点と同じ基準で評価する。
+           叩いた時刻（pendingFirst）との差で PERFECT / GOOD / BAD を決めるので、
+           開始より少し前に叩いても通常通り早押しとして判定される（ミスにならない） */
+        var pending = state.pendingFirst;
+        state.pendingFirst = [null, null, null, null];
+        if (pending) {
+          var pNow = state.ctx.currentTime;
+          eachSide(function (i) {
+            var hitTime = pending[i];
+            if (hitTime == null) return;
+            var cfg = state.sides[i];
+            var bw = badWin(i);
+            var best = null, bd = Infinity;
+            for (var j = 0; j < cfg.events.length; j++) {
+              var ev = cfg.events[j];
+              if (ev.done) continue;
+              var d = Math.abs(hitTime - ev.time);
+              if (d <= bw && d < bd) { bd = d; best = ev; }
+            }
+            if (!best) {
+              state.combo = 0;
+              dropHitMarker(i, "bad");
+              showJudge(i, "bad stray", "BAD");
+              updateHUD();
+              return;
+            }
+            best.done = true;
+            playNote(i, best.k, pNow);
+            var kind = bd <= bw * 0.32 ? "perfect" : bd <= bw * 0.65 ? "good" : "bad";
+            dropHitMarker(i, kind);
+            state.counts[kind]++;
+            if (kind === "bad") state.combo = 0;
+            else { state.combo++; if (state.combo > state.maxCombo) state.maxCombo = state.combo; }
+            addScore(kind);
+            pulseEvent(i, best);
+            showJudge(i, kind, kind.toUpperCase() + "!");
+            updateHUD();
+          });
+        }
       }
 
       function tick() {
@@ -1182,6 +1238,7 @@
         state.phase = "countdown";
         state.countLoops = 0;
         state.countShown = -1;
+        state.pendingFirst = [null, null, null, null];
         state.startTime = state.ctx.currentTime + 0.25;
         state.curLoopStart = state.startTime;
         state.endTime = state.startTime + state.timeSec + loopT() * 3;
@@ -1212,6 +1269,7 @@
         var wasCountdown = state.phase === "countdown";
         state.running = false;
         state.phase = "idle";
+        state.pendingFirst = [null, null, null, null];
         cancelCountdownTicks();
         hideCount();
         clearInterval(state.schedTimer);
