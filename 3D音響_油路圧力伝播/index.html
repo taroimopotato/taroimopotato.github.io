@@ -1,0 +1,1182 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>3D音響 油路圧力伝播</title>
+<style>
+  button,[role="button"],select,summary,input:not([type="checkbox"],[type="radio"]){min-height:2rem}
+  :root{
+    --bg:#f4f5f3; --panel:#ffffff; --panel2:#eceee9; --ink:#1c2226; --muted:#5b666d;
+    --line:#d4d9d4; --accent:#b45309; --accent2:#0f766e; --red:#c2410c; --blue:#1d4ed8;
+    --grid:#e2e6e1; --chip:#f6ecd9;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#14181a; --panel:#1d2326; --panel2:#262d30; --ink:#e8ecea; --muted:#a7b3b0;
+      --line:#394245; --accent:#f0a840; --accent2:#2dd4bf; --red:#fb923c; --blue:#93c5fd;
+      --grid:#2c3538; --chip:#3a2f1c; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+    font-size:15px;line-height:1.6}
+  .mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+  main{max-width:1180px;margin:0 auto;padding:18px 16px 48px}
+  h1{font-size:24px;line-height:1.3;margin:2px 0 6px;letter-spacing:.01em}
+  h2{font-size:17px;margin:0 0 8px}
+  h3{font-size:14px;margin:0 0 6px}
+  .lead{color:var(--muted);max-width:62em;margin:0 0 14px;font-size:14px}
+  .lead b{color:var(--ink)}
+  .props{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:12px 0}
+  .prop{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+  .prop .k{font-size:11.5px;color:var(--muted)}
+  .prop .v{font-size:19px;font-weight:700;line-height:1.25}
+  .prop .v small{font-size:12px;font-weight:400;color:var(--muted)}
+  .layout{display:grid;grid-template-columns:300px 1fr;gap:14px;align-items:start}
+  @media (max-width:860px){.layout{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .panel + .panel{margin-top:14px}
+  .ctl{margin-bottom:13px}
+  .ctl label{display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:3px}
+  .ctl label output{font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+  .ctl .hint{font-size:11.5px;color:var(--muted);margin-top:2px}
+  input[type=range]{width:100%;accent-color:var(--accent);min-height:28px}
+  select{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:14px}
+  .seg{display:flex;gap:6px;flex-wrap:wrap}
+  .seg button{flex:1 1 auto}
+  button{border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:9px;
+    padding:8px 12px;font-size:14px;font-weight:600;cursor:pointer;min-height:40px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  @media (prefers-color-scheme: dark){button.primary{color:#1a1206}}
+  button.teal{background:var(--accent2);border-color:var(--accent2);color:#fff}
+  @media (prefers-color-scheme: dark){button.teal{color:#06231f}}
+  button[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:1px}
+  button:disabled{opacity:.5;cursor:wait}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+  .btnrow button{flex:1 1 120px}
+  canvas{width:100%;height:auto;display:block;background:var(--panel);border-radius:8px}
+  .canvas-wrap{position:relative}
+  .legend{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
+  .bar{flex:1 1 140px;height:10px;border-radius:5px;min-width:120px;
+    background:linear-gradient(90deg,#1e40af,#7db3e8,#f4f4f0,#f0a868,#b91c1c)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-top:10px}
+  .stat{background:var(--panel2);border-radius:9px;padding:8px 11px}
+  .stat .k{font-size:11.5px;color:var(--muted)}
+  .stat .v{font-size:16.5px;font-weight:700;font-variant-numeric:tabular-nums}
+  .note{font-size:12.5px;color:var(--muted)}
+  .warn{background:var(--chip);border-radius:9px;padding:9px 12px;font-size:12.5px;margin-top:10px}
+  .badge{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12px;font-weight:700}
+  .badge.ok{background:#dcfce7;color:#166534}
+  .badge.ng{background:#fee2e2;color:#991b1b}
+  .badge.wait{background:var(--panel2);color:var(--muted)}
+  @media (prefers-color-scheme: dark){.badge.ok{background:#14532d;color:#bbf7d0}.badge.ng{background:#7f1d1d;color:#fecaca}}
+  table.verify{width:100%;border-collapse:collapse;font-size:13px}
+  table.verify th,table.verify td{padding:6px 6px;border-bottom:1px solid var(--grid);text-align:left;vertical-align:top}
+  table.verify th{color:var(--muted);font-weight:600;font-size:12px}
+  progress{width:100%;height:10px;accent-color:var(--accent2)}
+  .hidden{display:none}
+  .figcap{font-size:12px;color:var(--muted);margin-top:5px}
+  table.spec{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.spec td{padding:3px 4px;border-bottom:1px solid var(--grid);vertical-align:top}
+  table.spec td:first-child{color:var(--muted);white-space:nowrap;width:42%}
+  footer{margin-top:22px;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <h1>3D音響 油路圧力伝播 — 試作</h1>
+  <p class="lead">
+    作動油回路を<b>3次元音響（圧力波動方程式）</b>で解く試作です。フルNavier–Stokesではなく、
+    ボクセル格子上の<b>FDTD</b>で圧力波の伝播・反射・分岐・容積での広がりを計算します。
+    流れの細部（絞り損失など）は損失係数に寄せ、形状の3D効果と共鳴を拾う位置づけです。
+    入口からバースト波やインパルスを入れて出口の鈍りを見るモードと、小振幅チャープから
+    伝達関数 <span class="mono">H(f)=P<sub>out</sub>/P<sub>in</sub></span> を同定するモードがあります。
+    インパルス応答から求めた H(f) も、チャープ同定と重ねて比べられます。
+  </p>
+
+  <div class="props" aria-label="有効物性値">
+    <div class="prop"><div class="k">有効体積弾性率 K<sub>eff</sub></div><div class="v" id="pKeff">—</div></div>
+    <div class="prop"><div class="k">波速 a（壁補正込み）</div><div class="v" id="pA">—</div></div>
+    <div class="prop"><div class="k">波速 a₀（流体のみ）</div><div class="v" id="pA0">—</div></div>
+    <div class="prop"><div class="k">時間刻み Δt（CFL）</div><div class="v" id="pDt">—</div></div>
+    <div class="prop"><div class="k">油路長 L / λ/4共鳴（閉端）</div><div class="v" id="pRes">—</div></div>
+    <div class="prop"><div class="k">再生速度（実時間比）</div><div class="v" id="pSlow">—</div></div>
+  </div>
+
+  <div class="layout">
+    <div>
+      <section class="panel" aria-label="形状と物性">
+        <h2>形状・物性</h2>
+        <div class="ctl">
+          <label for="preset">油路形状</label>
+          <select id="preset">
+            <option value="straight">直管</option>
+            <option value="elbow">エルボ（L字）</option>
+            <option value="tee">分岐（T字）</option>
+            <option value="orifice">絞り＋拡大容積（アキュムレータ的）</option>
+          </select>
+          <div class="hint" id="presetHint">内径 約90mm相当の断面をボクセルで表現（格子 80×32×24、Δx=7.5mm）</div>
+        </div>
+        <div class="ctl">
+          <label for="air">エア混入率 <output id="airOut">0.0 %</output></label>
+          <input type="range" id="air" min="0" max="2" step="0.05" value="0">
+          <div class="hint">混合物モデル：1/K<sub>eff</sub>=(1−α)/K<sub>oil</sub>+α/(γP)。低圧ほど空気が柔らかく、波速が大きく下がります。</div>
+        </div>
+        <div class="ctl">
+          <label for="p0">初期圧（ゲージ） <output id="p0Out">5.0 MPa</output></label>
+          <input type="range" id="p0" min="0.2" max="20" step="0.1" value="5">
+        </div>
+        <div class="ctl">
+          <label for="wall">管壁材質</label>
+          <select id="wall">
+            <option value="steel">鋼管（E=206 GPa）</option>
+            <option value="hose">ホース（E≈0.8 GPa・等価）</option>
+            <option value="rigid">剛壁（補正なし）</option>
+          </select>
+          <div class="hint">壁の弾性で波速を補正：a = a₀ / √(1 + (K<sub>eff</sub>/E)·(D/t))</div>
+        </div>
+        <div class="ctl">
+          <label for="loss">損失係数 <output id="lossOut">0.010</output></label>
+          <input type="range" id="loss" min="0" max="0.06" step="0.002" value="0.01">
+          <div class="hint">粘性減衰＋高周波減衰をまとめた単純モデル（周波数依存なし）。大きいほど波が鈍ります。</div>
+        </div>
+        <div class="ctl">
+          <label for="bc">出口境界</label>
+          <select id="bc">
+            <option value="closed">閉端（全反射・同符号）</option>
+            <option value="open">開端（圧力解放・逆符号反射）</option>
+            <option value="absorb">無反射（吸収境界）</option>
+          </select>
+        </div>
+        <div class="ctl">
+          <label for="plane">表示断面</label>
+          <select id="plane">
+            <option value="xy">XY断面（z中央・平面図）</option>
+            <option value="xz">XZ断面（y中央・側面図）</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="入力波">
+        <h2>入力波</h2>
+        <div class="ctl">
+          <label for="waveType">入力波形</label>
+          <select id="waveType">
+            <option value="burst">バースト波（正弦波の有限波束）</option>
+            <option value="impulse">インパルス（単発パルス）</option>
+          </select>
+        </div>
+        <div id="burstCtl">
+          <div class="ctl">
+            <label for="freq">周波数 <output id="freqOut">800 Hz</output></label>
+            <input type="range" id="freq" min="100" max="3000" step="50" value="800">
+          </div>
+          <div class="ctl">
+            <label for="cycles">周期数 <output id="cyclesOut">3</output></label>
+            <input type="range" id="cycles" min="1" max="10" step="1" value="3">
+          </div>
+        </div>
+        <div id="impulseCtl" class="hidden">
+          <div class="ctl">
+            <label for="impWidth">パルス幅 <output id="impWidthOut">0.10 ms</output></label>
+            <input type="range" id="impWidth" min="0.02" max="0.5" step="0.01" value="0.1">
+            <div class="hint">入口境界から入れる半正弦パルスの幅です。理想デルタではなく有限幅なので、励振できる帯域は概ね 1/幅 までです（幅 0.10 ms → 約 10 kHz）。</div>
+          </div>
+          <div class="ctl">
+            <label for="impPol">極性</label>
+            <select id="impPol">
+              <option value="pos">正のみ（半正弦）</option>
+              <option value="neg">負のみ（半正弦）</option>
+              <option value="bi">二相（正→負の1周期）</option>
+            </select>
+            <div class="hint">二相パルスは直流・低域の励振が弱いため、低域の H(f) は信頼度が下がります。</div>
+          </div>
+        </div>
+        <div class="ctl">
+          <label for="amp">振幅 <output id="ampOut">1.0 MPa</output></label>
+          <input type="range" id="amp" min="0.1" max="3" step="0.1" value="1">
+        </div>
+        <div class="btnrow">
+          <button class="primary" id="btnBurst">▶ バースト入射</button>
+          <button id="btnPause">一時停止</button>
+        </div>
+        <div class="btnrow">
+          <button class="teal" id="btnChirp">チャープで伝達関数を同定</button>
+        </div>
+        <div id="chirpProg" class="hidden">
+          <div class="note" id="chirpProgText">チャープ計算中…</div>
+          <progress id="chirpBar" max="100" value="0"></progress>
+        </div>
+        <div class="warn">
+          伝達関数は<b>小振幅まわりの線形化</b>です。キャビテーション／エア析出・崩壊が起きる領域は対象外で、
+          その場合は振幅依存の非線形応答になります。
+        </div>
+      </section>
+
+      <section class="panel" aria-label="計算条件">
+        <h2>計算条件</h2>
+        <table class="spec">
+          <tr><td>解法</td><td>3D圧力波動方程式のFDTD（2階時間微分形＋減衰項）</td></tr>
+          <tr><td>CFL条件</td><td class="mono">Δt ≤ Δx/(a√3)</td></tr>
+          <tr><td>作動油</td><td>ρ=870 kg/m³、K<sub>oil</sub>=1.5 GPa（a≈1313 m/s）</td></tr>
+          <tr><td>格子</td><td class="mono">80 × 32 × 24、Δx = 7.5 mm</td></tr>
+          <tr><td>壁境界</td><td>音響剛壁（反射）＋上記の有効波速補正</td></tr>
+          <tr><td>プローブ</td><td>入口近傍 P<sub>in</sub>／出口近傍 P<sub>out</sub>（断面中心）</td></tr>
+        </table>
+      </section>
+    </div>
+
+    <div>
+      <section class="panel" aria-label="圧力分布">
+        <h2>圧力分布（3D計算の断面表示） <span class="mono" style="font-size:12px;color:var(--muted)" id="simClock">t = 0.00 ms</span></h2>
+        <div class="canvas-wrap">
+          <canvas id="slice" width="880" height="360"></canvas>
+        </div>
+        <div class="legend">
+          <span>−振幅</span><div class="bar"></div><span>＋振幅</span>
+          <span>■ 入口プローブ</span><span>■ 出口プローブ</span>
+          <span id="sliceNote">灰色＝管壁／流体なし</span>
+        </div>
+        <div class="ctl" style="margin-top:8px">
+          <label for="slicePos">断面位置 <output id="slicePosOut">z = 12 / 23（プローブ面）</output></label>
+          <input type="range" id="slicePos" min="0" max="23" step="1" value="12">
+          <div class="hint">計算は 80×32×24 の3次元格子で解いています（2D計算ではありません）。表示はその中から切り出した1断面で、このスライダーで切り出す面を厚み方向に移動できます。</div>
+        </div>
+        <div class="figcap">圧力波の伝播・閉端での反射、エルボでの曲がり、分岐での分配、容積での広がりが断面コンターで見えます。再生は実際の波速に対して大幅なスローモーションです（実時間比は上の数値表示参照）。</div>
+      </section>
+
+      <section class="panel" aria-label="プローブ波形">
+        <h2>プローブ波形 p<sub>in</sub>(t) / p<sub>out</sub>(t)</h2>
+        <canvas id="timeChart" width="880" height="260"></canvas>
+        <div class="stats">
+          <div class="stat"><div class="k">ピーク比 P<sub>out,max</sub>/P<sub>in,max</sub></div><div class="v" id="mPeak">—</div></div>
+          <div class="stat"><div class="k">ピーク遅延</div><div class="v" id="mDelay">—</div></div>
+          <div class="stat"><div class="k">到達時間から求めた波速</div><div class="v" id="mSpeed">—</div></div>
+          <div class="stat"><div class="k" id="mRiseK">立ち上がり時間の鈍り（10–90%）</div><div class="v" id="mRise">—</div></div>
+        </div>
+        <div class="figcap">入力（入口プローブ）と出力（出口プローブ）を重ね描きしています。閉端では反射の重なりで出口ピークが入射の最大で約2倍になります。</div>
+        <div class="warn hidden" id="impulseNote">いま表示しているのは<b>インパルス応答</b>です。入力は理想デルタではなく有限幅パルス（半正弦、幅は入力パネルで設定）なので、励振帯域は概ね 1/幅 までです。応答の記録（10 ms）からFFT比で求めた H(f) を、下のボード線図にチャープ同定と重ねて表示できます（インパルス応答は伝達関数の逆FFTに相当します）。</div>
+      </section>
+
+      <section class="panel" aria-label="伝達関数">
+        <h2>伝達関数 H(f) = P<sub>out</sub>(f) / P<sub>in</sub>(f)（ボード線図）</h2>
+        <div class="seg" role="group" aria-label="ボード線図の表示データ" style="margin-bottom:6px">
+          <button id="viewChirp" aria-pressed="true">チャープ同定</button>
+          <button id="viewImp" aria-pressed="false">インパルス応答</button>
+          <button id="viewBoth" aria-pressed="false">重ね描き</button>
+        </div>
+        <div class="seg" role="group" aria-label="位相の表示方法" style="margin-bottom:6px">
+          <button id="phaseWrap" aria-pressed="true">位相：ラップ（−180°〜+180°）</button>
+          <button id="phaseUnwrap" aria-pressed="false">位相：アンラップ（連続表示）</button>
+        </div>
+        <div class="note" style="margin-bottom:6px">アンラップ表示では、位相遅れを −180°〜+180° に折り返さず連続で表示します。伝播遅れが1周期を超える高周波でも、「何度（何周期分）遅れているか」がそのまま読めます。下の読み出し値と各周波数の位相表示もアンラップ値に切り替わります。</div>
+        <div class="legend">
+          <span style="color:var(--accent);font-weight:700">― チャープ同定</span>
+          <span style="color:var(--blue);font-weight:700">― インパルス応答から算出</span>
+          <span>薄い破線＝入力プローブの節などで入力が弱く、信頼度が低い帯域</span>
+        </div>
+        <canvas id="bodeGain" width="880" height="230"></canvas>
+        <canvas id="bodePhase" width="880" height="200" style="margin-top:8px"></canvas>
+        <div class="stats">
+          <div class="stat"><div class="k">最初の共鳴周波数（ピーク）</div><div class="v" id="bRes">—</div></div>
+          <div class="stat"><div class="k">150 Hz でのゲイン／位相</div><div class="v" id="b150">—</div></div>
+          <div class="stat"><div class="k">500 Hz でのゲイン／位相</div><div class="v" id="b500">—</div></div>
+          <div class="stat"><div class="k">1 kHz でのゲイン／位相</div><div class="v" id="b1000">—</div></div>
+          <div class="stat"><div class="k">2 kHz でのゲイン／位相</div><div class="v" id="b2000">—</div></div>
+        </div>
+        <div class="ctl" style="margin-top:10px">
+          <label for="bodeCursor">読み出し周波数 <output id="bodeCursorOut">150 Hz</output></label>
+          <input type="range" id="bodeCursor" min="0" max="1000" step="1" value="260">
+          <div class="hint" id="bodeReadout">同定を実行すると、任意の周波数のゲイン／位相をここで読み出せます（グラフ上の縦線が読み出し位置です）。</div>
+        </div>
+        <div class="figcap" id="bodeNote">「チャープで伝達関数を同定」を押すと、40 Hz→6 kHz の対数掃引正弦（小振幅 0.1 MPa、48 ms＋減衰尾部 12 ms）を入射し、両プローブのFFT比から H(f) を同定します。対数掃引と長い記録で低域の周波数分解能（約 21 Hz）を確保し、平滑化は対数周波数上でごく狭い範囲に限るため、共鳴の裾が低域に滲んで見かけのゲインになることはありません。直管・閉端では λ/4 共鳴（f ≈ a/(4L)）にピークが現れます。インパルス応答から求めた H(f) も重ねて表示できます。</div>
+      </section>
+
+      <section class="panel" aria-label="自動検証">
+        <h2>自動検証（条件固定の自己チェック）</h2>
+        <p class="note" style="margin-top:0">
+          条件を固定して（直管・エア0%・剛壁＝補正なし・損失0・閉端）ソルバ自体を検証します。
+          ①は単一の半正弦パルス（継続 0.2 ms、入射波と反射波が重ならない条件）での反射、
+          ②は同じパルスのピーク到達時刻差、③はチャープ同定の最初のピークと λ/4 共鳴の理論値の比較です。
+          通常のバースト表示（連続正弦・損失あり）ではピーク比が2倍にならないことがありますが、それは波の重なりと減衰のためで、検証はパルス条件で切り分けて確認します。
+        </p>
+        <table class="verify">
+          <tr><th style="width:34%">項目</th><th>実測</th><th>理論</th><th style="width:76px">判定</th></tr>
+          <tr><td>① 閉端反射：出口ピーク／入射ピーク</td><td id="v1m">—</td><td>2.00 倍</td><td><span class="badge wait" id="v1b">未実行</span></td></tr>
+          <tr><td>② 到達時間から求めた波速</td><td id="v2m">—</td><td id="v2t">1313 m/s</td><td><span class="badge wait" id="v2b">未実行</span></td></tr>
+          <tr><td>③ チャープ同定の最初の共鳴</td><td id="v3m">—</td><td id="v3t">—</td><td><span class="badge wait" id="v3b">未実行</span></td></tr>
+        </table>
+        <div class="btnrow"><button id="btnVerify">自動検証を実行</button></div>
+        <div class="note" id="verifyNote">読み込み後に自動で1回実行します（数秒かかります）。実行中は通常の再生を止め、終わると元の設定に戻ります。</div>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    試作の位置づけ：形状の3D効果（曲がり・分岐・拡大室）と共鳴構造を音響近似で素早く見るためのものです。
+    絞りの流量損失やキャビテーションを含む定量評価には、別途損失モデルの同定やフルCFDとの照合が必要です。
+  </footer>
+</main>
+
+<script>
+"use strict";
+/* ============ 格子と物理定数 ============ */
+var NX=80, NY=32, NZ=24, NCELL=NX*NY*NZ, DX=0.0075;
+var RHO_OIL=870, K_OIL=1.5e9, GAMMA=1.4, P_ATM=101325;
+function idx(x,y,z){ return (z*NY+y)*NX+x; }
+
+var fluid=new Uint8Array(NCELL);
+var fluidList=[];
+var inletCells=[], outletCells=[];
+var probeIn={x:8,y:16,z:12}, probeOut={x:72,y:16,z:12};
+var pathLength=0.51; /* プローブ間距離 [m]（プリセット毎に更新） */
+
+var p=new Float32Array(NCELL), pp=new Float32Array(NCELL), pn=new Float32Array(NCELL);
+
+var props={Keff:K_OIL, a0:1313, a:1313, dt:1e-6, C:0.3};
+var running=false, paused=false;
+var simTime=0, stepCount=0;
+var mode="idle"; /* burst | impulse | free */
+var burst={f:800, cycles:3, amp:1e6};
+var waveType="burst";
+var impulse={width:0.0001, pol:"pos"};
+var hist={t:[], pin:[], pout:[]};
+var HIST_MAX_T=0.004; /* 4 ms まで記録 */
+var bode=null; /* 表示・統計の対象データセット {f:[], db:[], ph:[], rel:[]} */
+var bodeChirp=null, bodeImp=null, bodeView="chirp"; /* chirp | impulse | both */
+var cursorF=150;
+var phaseUnwrap=false; /* 位相表示：false=ラップ（−180〜+180°）／true=アンラップ（連続） */
+var sliceIdx=null; /* 断面位置（null=プローブ面） */
+var impTail=null, impBodeDone=false;
+
+/* ============ 形状（ボクセルマスク） ============ */
+function buildMask(preset){
+  fluid.fill(0); inletCells=[]; outletCells=[];
+  var cy=16, cz=12;
+  function tubeX(x0,x1,yc,zc,r){
+    for(var x=x0;x<=x1;x++)for(var y=0;y<NY;y++)for(var z=0;z<NZ;z++){
+      var dy=y-yc,dz=z-zc; if(dy*dy+dz*dz<=r*r) fluid[idx(x,y,z)]=1;
+    }
+  }
+  function tubeY(y0,y1,xc,zc,r){
+    for(var y=y0;y<=y1;y++)for(var x=0;x<NX;x++)for(var z=0;z<NZ;z++){
+      var dx=x-xc,dz=z-zc; if(dx*dx+dz*dz<=r*r) fluid[idx(x,y,z)]=1;
+    }
+  }
+  function sphere(cx,cy2,cz2,r){
+    for(var x=0;x<NX;x++)for(var y=0;y<NY;y++)for(var z=0;z<NZ;z++){
+      var dx=x-cx,dy=y-cy2,dz=z-cz2; if(dx*dx+dy*dy+dz*dz<=r*r) fluid[idx(x,y,z)]=1;
+    }
+  }
+  if(preset==="straight"){
+    tubeX(4,75,cy,cz,6);
+    probeIn={x:8,y:cy,z:cz}; probeOut={x:72,y:cy,z:cz};
+    markEnds("x");
+    pathLength=(probeOut.x-probeIn.x)*DX;
+  } else if(preset==="elbow"){
+    var y0=9;
+    tubeX(4,58,y0,cz,6);
+    tubeY(y0,28,54,cz,6);
+    sphere(54,y0,cz,6.4);
+    probeIn={x:8,y:y0,z:cz}; probeOut={x:54,y:25,z:cz};
+    markEnds("elbow");
+    pathLength=((54-8)+(25-y0))*DX;
+  } else if(preset==="tee"){
+    tubeX(4,75,cy,cz,6);
+    tubeY(cy,29,40,cz,5);
+    probeIn={x:8,y:cy,z:cz}; probeOut={x:72,y:cy,z:cz};
+    markEnds("tee");
+    pathLength=(probeOut.x-probeIn.x)*DX;
+  } else if(preset==="orifice"){
+    tubeX(4,75,cy,cz,6);
+    /* 絞り：x=38..41 は半径2 */
+    for(var x=38;x<=41;x++)for(var y=0;y<NY;y++)for(var z=0;z<NZ;z++){
+      var dy=y-cy,dz=z-cz; if(dy*dy+dz*dz>4.4) fluid[idx(x,y,z)]=0; else fluid[idx(x,y,z)]=1;
+    }
+    /* 拡大容積：x=48..66 は半径10 */
+    tubeX(48,66,cy,cz,10);
+    probeIn={x:8,y:cy,z:cz}; probeOut={x:72,y:cy,z:cz};
+    markEnds("x");
+    pathLength=(probeOut.x-probeIn.x)*DX;
+  }
+  fluidList=[];
+  for(var i=0;i<NCELL;i++) if(fluid[i]) fluidList.push(i);
+  function markEnds(kind){
+    /* 入口：最小x面の流体セル */
+    var minX=1e9,maxX=-1,maxY=-1;
+    for(var n=0;n<fluidList.length;n++){ /* fluidList未構築なので全走査 */ }
+    for(var c=0;c<NCELL;c++){ if(!fluid[c])continue;
+      var x=c%NX, y=Math.floor(c/NX)%NY;
+      if(x<minX)minX=x; if(x>maxX)maxX=x; if(y>maxY)maxY=y;
+    }
+    for(var c2=0;c2<NCELL;c2++){ if(!fluid[c2])continue;
+      var x2=c2%NX, y2=Math.floor(c2/NX)%NY;
+      if(x2===minX) inletCells.push(c2);
+      if(kind==="x"||kind==="tee"){ if(x2===maxX) outletCells.push(c2); }
+      if(kind==="tee"){ if(y2===maxY) outletCells.push(c2); }
+      if(kind==="elbow"){ if(y2===maxY) outletCells.push(c2); }
+    }
+  }
+}
+
+/* ============ 物性計算 ============ */
+var $=function(id){return document.getElementById(id);};
+function readProps(){
+  var alpha=parseFloat($("air").value)/100;
+  var P0g=parseFloat($("p0").value)*1e6;
+  var Pabs=P0g+P_ATM;
+  var Kair=GAMMA*Pabs;
+  var Keff=1/((1-alpha)/K_OIL + alpha/Kair);
+  var rho=RHO_OIL*(1-alpha)+1.2*alpha;
+  var a0=Math.sqrt(Keff/rho);
+  var wall=$("wall").value, E=Infinity, Dt=6.7;
+  if(wall==="steel"){E=206e9;Dt=6.7;}
+  if(wall==="hose"){E=0.8e9;Dt=3.3;}
+  var a = (E===Infinity)? a0 : a0/Math.sqrt(1+(Keff/E)*Dt);
+  var dt=0.9*DX/(a*Math.sqrt(3));
+  props={Keff:Keff,a0:a0,a:a,dt:dt,C:a*dt/DX,alpha:alpha,Pabs:Pabs};
+  $("airOut").textContent=parseFloat($("air").value).toFixed(2).replace(/\.?0+$/,"")+" %";
+  if($("air").value==="0") $("airOut").textContent="0 %";
+  $("p0Out").textContent=parseFloat($("p0").value).toFixed(1)+" MPa";
+  $("lossOut").textContent=parseFloat($("loss").value).toFixed(3);
+  $("pKeff").innerHTML=(Keff/1e9).toFixed(3)+" <small>GPa</small>";
+  $("pA").innerHTML=Math.round(a)+" <small>m/s</small>";
+  $("pA0").innerHTML=Math.round(a0)+" <small>m/s</small>";
+  $("pDt").innerHTML=(dt*1e6).toFixed(2)+" <small>µs</small>";
+  var Ltot=pathLength+8*DX;
+  var fres=a/(4*Ltot);
+  $("pRes").innerHTML=Ltot.toFixed(2)+" <small>m / 約</small> "+Math.round(fres)+" <small>Hz</small>";
+}
+
+/* ============ FDTD 1ステップ ============ */
+var lossCoef=0.01, bcMode="closed";
+function stepFDTD(srcVal, srcActive){
+  var C2=props.C*props.C, i,k,x,y,z;
+  var damp=lossCoef;
+  for(k=0;k<fluidList.length;k++){
+    i=fluidList[k];
+    x=i%NX; y=Math.floor(i/NX)%NY; z=Math.floor(i/(NX*NY));
+    var c=p[i], lap=0, nb;
+    if(x>0){ nb=fluid[i-1]?p[i-1]:c; lap+=nb-c; }
+    if(x<NX-1){ nb=fluid[i+1]?p[i+1]:c; lap+=nb-c; }
+    if(y>0){ nb=fluid[i-NX]?p[i-NX]:c; lap+=nb-c; }
+    if(y<NY-1){ nb=fluid[i+NX]?p[i+NX]:c; lap+=nb-c; }
+    if(z>0){ nb=fluid[i-NX*NY]?p[i-NX*NY]:c; lap+=nb-c; }
+    if(z<NZ-1){ nb=fluid[i+NX*NY]?p[i+NX*NY]:c; lap+=nb-c; }
+    /* 高周波減衰：ラプラシアンに小さな拡散的減衰を重ねる代わりに速度項減衰で近似 */
+    pn[i]=(2-damp)*c - (1-damp)*pp[i] + C2*lap;
+  }
+  /* 入口：ソース有効時は圧力規定、それ以外は剛壁（反射） */
+  if(srcActive){
+    for(k=0;k<inletCells.length;k++){ pn[inletCells[k]]=srcVal; }
+  }
+  /* 出口境界 */
+  if(bcMode==="open"){
+    for(k=0;k<outletCells.length;k++){ pn[outletCells[k]]=0; }
+  } else if(bcMode==="absorb"){
+    var Cc=props.C;
+    for(k=0;k<outletCells.length;k++){
+      i=outletCells[k];
+      /* 内側隣接セルの代表として -x 方向（エルボは -y も）を探す */
+      var inner=-1;
+      if(i%NX>0 && fluid[i-1]) inner=i-1;
+      else if(Math.floor(i/NX)%NY>0 && fluid[i-NX]) inner=i-NX;
+      if(inner>=0){
+        pn[i]=p[inner]+((Cc-1)/(Cc+1))*(pn[inner]-p[i]);
+      }
+    }
+  }
+  /* closed の場合は通常の剛壁反射（隣接なし＝自分自身）で自動的に実現 */
+  var tmp=pp; pp=p; p=pn; pn=tmp;
+  simTime+=props.dt; stepCount++;
+}
+function resetField(){
+  p.fill(0); pp.fill(0); pn.fill(0);
+  simTime=0; stepCount=0; hist={t:[],pin:[],pout:[]};
+}
+function sourceAt(t){
+  if(mode==="impulse"){
+    var W=impulse.width;
+    if(t>=W) return {v:0,active:false};
+    var s;
+    if(impulse.pol==="bi"){ s=Math.sin(2*Math.PI*t/W); }
+    else { s=Math.sin(Math.PI*t/W); if(impulse.pol==="neg") s=-s; }
+    return {v: burst.amp*s, active:true};
+  }
+  if(mode!=="burst") return {v:0,active:false};
+  var T=burst.cycles/burst.f;
+  if(t>=T) return {v:0,active:false};
+  var env=Math.min(1, Math.min(t, T-t)/(0.15*T)+0.15);
+  return {v: burst.amp*Math.sin(2*Math.PI*burst.f*t)*env, active:true};
+}
+function recordProbe(){
+  if(simTime>HIST_MAX_T) return;
+  hist.t.push(simTime);
+  hist.pin.push(p[idx(probeIn.x,probeIn.y,probeIn.z)]);
+  hist.pout.push(p[idx(probeOut.x,probeOut.y,probeOut.z)]);
+}
+
+/* ============ 描画：断面コンター ============ */
+var sliceCv=$("slice"), sctx=sliceCv.getContext("2d");
+function colorFor(v, vmax){
+  var t=Math.max(-1,Math.min(1, v/vmax));
+  var r,g,b;
+  if(t>=0){ r=255; g=Math.round(245-170*t); b=Math.round(240-215*t); }
+  else { var s=-t; r=Math.round(245-215*s); g=Math.round(245-115*s); b=255; }
+  return "rgb("+r+","+g+","+b+")";
+}
+function drawSlice(){
+  var plane=$("plane").value;
+  var W=sliceCv.width, H=sliceCv.height;
+  sctx.clearRect(0,0,W,H);
+  var vmax=Math.max(1e5, burst.amp)*1.05;
+  var iW, iH, getV, getF;
+  var probeCoord, onProbePlane;
+  if(plane==="xy"){
+    iW=NX; iH=NY;
+    var z=(sliceIdx===null? probeIn.z : sliceIdx);
+    probeCoord=probeIn.z; onProbePlane=(z===probeIn.z);
+    getV=function(x,y){return p[idx(x,y,z)];};
+    getF=function(x,y){return fluid[idx(x,y,z)];};
+  } else {
+    iW=NX; iH=NZ;
+    var y=(sliceIdx===null? probeIn.y : sliceIdx);
+    probeCoord=probeIn.y; onProbePlane=(y===probeIn.y);
+    getV=function(x,z){return p[idx(x,y,z)];};
+    getF=function(x,z){return fluid[idx(x,y,z)];};
+  }
+  $("sliceNote").textContent = onProbePlane? "灰色＝管壁／流体なし" : "灰色＝管壁／流体なし（プローブはこの断面の外にあります）";
+  var cw=W/iW, ch=H/iH, s=Math.min(cw,ch);
+  var ox=(W-s*iW)/2, oy=(H-s*iH)/2;
+  var dark=window.matchMedia("(prefers-color-scheme: dark)").matches;
+  sctx.fillStyle=dark?"#2a3134":"#dfe3de";
+  sctx.fillRect(ox,oy,s*iW,s*iH);
+  for(var a=0;a<iW;a++)for(var b=0;b<iH;b++){
+    if(!getF(a,b)) continue;
+    sctx.fillStyle=colorFor(getV(a,b),vmax);
+    sctx.fillRect(ox+a*s, oy+(iH-1-b)*s, s+0.5, s+0.5);
+  }
+  /* プローブ位置 */
+  function mark(px,py,color){
+    sctx.fillStyle=color; sctx.strokeStyle="#111"; sctx.lineWidth=1;
+    var cx=ox+(px+0.5)*s, cyy=oy+(iH-1-py+0.5)*s;
+    sctx.beginPath(); sctx.arc(cx,cyy,5,0,7); sctx.fill(); sctx.stroke();
+  }
+  if(onProbePlane){
+    if(plane==="xy"){ mark(probeIn.x,probeIn.y,"#facc15"); mark(probeOut.x,probeOut.y,"#111827"); }
+    else { mark(probeIn.x,probeIn.z,"#facc15"); mark(probeOut.x,probeOut.z,"#111827"); }
+  }
+  sctx.fillStyle=dark?"#cfd8d4":"#44504a"; sctx.font="12px sans-serif";
+  sctx.fillText("入口 →", ox+4, oy-6<12?12:oy-6);
+  $("simClock").textContent="t = "+(simTime*1000).toFixed(2)+" ms";
+}
+
+/* ============ 描画：時系列 ============ */
+var timeCv=$("timeChart"), tctx=timeCv.getContext("2d");
+function drawTimeChart(){
+  var W=timeCv.width,H=timeCv.height, padL=58,padR=10,padT=12,padB=30;
+  var dark=window.matchMedia("(prefers-color-scheme: dark)").matches;
+  tctx.clearRect(0,0,W,H);
+  tctx.strokeStyle=dark?"#394245":"#d4d9d4"; tctx.fillStyle=dark?"#a7b3b0":"#5b666d";
+  tctx.font="11px sans-serif"; tctx.lineWidth=1;
+  var tmax=HIST_MAX_T*1000;
+  var vmax=Math.max(0.2, burst.amp/1e6*1.3);
+  for(var g=0;g<=4;g++){
+    var yy=padT+(H-padT-padB)*g/4;
+    tctx.beginPath(); tctx.moveTo(padL,yy); tctx.lineTo(W-padR,yy); tctx.stroke();
+    var val=vmax*(1-g/2);
+    tctx.fillText(val.toFixed(1), 8, yy+4);
+  }
+  tctx.fillText("圧力 [MPa]", 4, 12);
+  for(var gx=0;gx<=4;gx++){
+    var xx=padL+(W-padL-padR)*gx/4;
+    tctx.fillText((tmax*gx/4).toFixed(1)+" ms", xx-14, H-8);
+  }
+  function plot(arr,color){
+    if(arr.length<2)return;
+    tctx.strokeStyle=color; tctx.lineWidth=1.8; tctx.beginPath();
+    for(var i=0;i<arr.length;i++){
+      var xx=padL+(W-padL-padR)*(hist.t[i]*1000/tmax);
+      var yy=padT+(H-padT-padB)/2 - (arr[i]/1e6)/vmax*(H-padT-padB)/2;
+      if(i===0)tctx.moveTo(xx,yy); else tctx.lineTo(xx,yy);
+    }
+    tctx.stroke();
+  }
+  plot(hist.pin, dark?"#f0a840":"#b45309");
+  plot(hist.pout, dark?"#2dd4bf":"#0f766e");
+  tctx.fillStyle=dark?"#f0a840":"#b45309"; tctx.fillText("― P_in（入口）", padL+8, padT+12);
+  tctx.fillStyle=dark?"#2dd4bf":"#0f766e"; tctx.fillText("― P_out（出口）", padL+110, padT+12);
+}
+
+/* ============ バースト指標 ============ */
+function riseTime(t,arr,peak,sgn){
+  var i10=-1,i90=-1;
+  for(var i=0;i<arr.length;i++){
+    if(i10<0 && sgn*arr[i]>=0.1*peak) i10=i;
+    if(i10>=0 && sgn*arr[i]>=0.9*peak){ i90=i; break; }
+  }
+  if(i10<0||i90<0) return null;
+  return (t[i90]-t[i10])*1e6; /* µs */
+}
+function decayTime(t,arr,peak,sgn,iPk){
+  for(var i=iPk+1;i<arr.length;i++){
+    if(sgn*arr[i]<=0.1*peak) return (t[i]-t[iPk])*1e6; /* µs */
+  }
+  return null;
+}
+function updateMetrics(){
+  if(hist.pin.length<10){ return; }
+  /* 主極性（入口の最大振れの符号）で揃えて評価する：負パルス・二相パルスでも同じ指標が使える */
+  var pinAbs=0,poutAbs=0,iIn=0,iOut=0;
+  for(var i=0;i<hist.pin.length;i++){
+    if(Math.abs(hist.pin[i])>pinAbs){pinAbs=Math.abs(hist.pin[i]);iIn=i;}
+    if(Math.abs(hist.pout[i])>poutAbs){poutAbs=Math.abs(hist.pout[i]);iOut=i;}
+  }
+  if(pinAbs<=0) return;
+  var sgn=hist.pin[iIn]>=0?1:-1;
+  $("mPeak").textContent=(poutAbs/pinAbs).toFixed(2)+" 倍";
+  var delay=(hist.t[iOut]-hist.t[iIn]);
+  $("mDelay").textContent=(delay*1e6).toFixed(0)+" µs";
+  /* 波速はピークではなく 10% 立ち上がり到達時刻の差から求める（反射の重なりの影響を受けにくい） */
+  function t10(arr,mx){
+    for(var j=0;j<arr.length;j++){ if(sgn*arr[j]>=0.1*mx) return hist.t[j]; }
+    return null;
+  }
+  var ta=t10(hist.pin,pinAbs), tb=t10(hist.pout,poutAbs);
+  var delayA=(ta!==null&&tb!==null)?(tb-ta):delay;
+  if(delayA>1e-6){
+    var v=pathLength/delayA;
+    var err=((v-props.a)/props.a*100);
+    $("mSpeed").innerHTML=Math.round(v)+" m/s <small style='font-size:11px;color:var(--muted)'>（理論比 "+(err>=0?"+":"")+err.toFixed(1)+"%）</small>";
+  }
+  if(mode==="impulse"){
+    $("mRiseK").textContent="減衰時間（ピーク→10%）";
+    var dIn=decayTime(hist.t,hist.pin,pinAbs,sgn,iIn), dOut=decayTime(hist.t,hist.pout,poutAbs,sgn,iOut);
+    var fD=function(d){ return d===null? "4 ms内で未減衰" : d.toFixed(0)+" µs"; };
+    $("mRise").textContent="入口 "+fD(dIn)+" → 出口 "+fD(dOut);
+  } else {
+    $("mRiseK").textContent="立ち上がり時間の鈍り（10–90%）";
+    var rIn=riseTime(hist.t,hist.pin,pinAbs,sgn), rOut=riseTime(hist.t,hist.pout,poutAbs,sgn);
+    if(rIn&&rOut) $("mRise").textContent="入口 "+rIn.toFixed(0)+" µs → 出口 "+rOut.toFixed(0)+" µs";
+  }
+}
+
+/* ============ アニメーション ============ */
+var STEPS_PER_FRAME=7;
+function frame(){
+  if(running && !paused){
+    for(var s=0;s<STEPS_PER_FRAME;s++){
+      var src=sourceAt(simTime);
+      stepFDTD(src.v, src.active);
+      recordProbe();
+      if(simTime>HIST_MAX_T+0.0005){ running=false; $("btnPause").textContent="一時停止"; break; }
+    }
+    drawSlice(); drawTimeChart(); updateMetrics();
+  }
+  /* インパルス再生が終わったら、応答の尾部（10 ms まで）を高速計算して H(f) を求める */
+  if(!running && mode==="impulse" && !impBodeDone && !impTail && hist.pin.length>50){
+    startImpTail();
+  }
+  requestAnimationFrame(frame);
+}
+function updateSlow(){
+  var ratio=STEPS_PER_FRAME*60*props.dt;
+  $("pSlow").innerHTML="×"+ratio.toExponential(1)+" <small>（約"+Math.round(1/ratio).toLocaleString()+"分の1）</small>";
+}
+
+/* ============ FFT ============ */
+function fft(re, im){
+  var n=re.length, j=0, i;
+  for(i=1;i<n;i++){
+    var bit=n>>1;
+    for(; j&bit; bit>>=1) j^=bit;
+    j^=bit;
+    if(i<j){ var tr=re[i];re[i]=re[j];re[j]=tr; var ti=im[i];im[i]=im[j];im[j]=ti; }
+  }
+  for(var len=2;len<=n;len<<=1){
+    var ang=2*Math.PI/len, wr=Math.cos(ang), wi=-Math.sin(ang);
+    for(i=0;i<n;i+=len){
+      var cwr=1,cwi=0;
+      for(j=0;j<len/2;j++){
+        var ur=re[i+j], ui=im[i+j];
+        var vr=re[i+j+len/2]*cwr - im[i+j+len/2]*cwi;
+        var vi=re[i+j+len/2]*cwi + im[i+j+len/2]*cwr;
+        re[i+j]=ur+vr; im[i+j]=ui+vi;
+        re[i+j+len/2]=ur-vr; im[i+j+len/2]=ui-vi;
+        var nwr=cwr*wr-cwi*wi; cwi=cwr*wi+cwi*wr; cwr=nwr;
+      }
+    }
+  }
+}
+
+/* ============ チャープ同定（チャンク実行） ============ */
+/* 対数掃引：低域に時間を割き、長い記録で周波数分解能を確保する。
+   線形掃引＋短い記録では低域は1周期も捉えられず、Hann窓が掃引開始直後の
+   低域成分を消して分母が小さくなり、見かけの大きなゲインになっていた。 */
+function sweepPhase(t,T,f0,f1){
+  var r=f1/f0;
+  return 2*Math.PI*f0*T/Math.log(r)*(Math.pow(r,t/T)-1);
+}
+function sweepValue(cs,stepIdx){
+  /* 掃引区間のソース値（両端 2 ms はスムーズに立ち上げ／立ち下げ）。尾部は 0 */
+  if(stepIdx>=cs.nSweep) return {v:0,active:false};
+  var t=stepIdx*props.dt, env=1, tR=0.002;
+  if(t<tR){ var u=t/tR; env=u*u*(3-2*u); }
+  if(cs.T-t<tR){ var u2=(cs.T-t)/tR; env=Math.min(env,u2*u2*(3-2*u2)); }
+  return {v: cs.amp*env*Math.sin(sweepPhase(t,cs.T,cs.f0,cs.f1)), active:true};
+}
+var chirpState=null;
+function startChirp(){
+  if(chirpState || impTail) return;
+  readProps();
+  resetField();
+  running=false;
+  var T=0.048, Ttail=0.012, f0=40, f1=6000, ampC=0.1e6;
+  var nSweep=Math.floor(T/props.dt);
+  chirpState={T:T,f0:f0,f1:f1,amp:ampC,nSweep:nSweep,total:nSweep+Math.floor(Ttail/props.dt),done:0,pin:[],pout:[]};
+  $("chirpProg").classList.remove("hidden");
+  $("btnChirp").disabled=true; $("btnBurst").disabled=true;
+  setTimeout(chirpChunk,30);
+}
+function chirpChunk(){
+  var cs=chirpState; if(!cs) return;
+  var chunk=350;
+  for(var s=0;s<chunk && cs.done<cs.total;s++){
+    var sv=sweepValue(cs,cs.done);
+    stepFDTD(sv.v, sv.active);
+    cs.pin.push(p[idx(probeIn.x,probeIn.y,probeIn.z)]);
+    cs.pout.push(p[idx(probeOut.x,probeOut.y,probeOut.z)]);
+    cs.done++;
+  }
+  $("chirpBar").value=Math.round(cs.done/cs.total*100);
+  $("chirpProgText").textContent="チャープ計算中（対数掃引 40 Hz→6 kHz＋減衰尾部）… "+Math.round(cs.done/cs.total*100)+" %（"+cs.done.toLocaleString()+" / "+cs.total.toLocaleString()+" ステップ）";
+  drawSlice();
+  if(cs.done<cs.total){ setTimeout(chirpChunk,0); return; }
+  finishChirp();
+}
+/* FFT比から H(f) を求める。
+   - 窓は Tukey（両端8%だけテーパー）：記録全体へのHann窓は掃引の低域成分を消し、
+     低域で分母が小さくなって比が膨らむ原因になる。インパルス用は末尾のみテーパー
+     （パルス自体が記録先頭にあるため、先頭をテーパーすると励振そのものを消してしまう）。
+   - 出力は対数周波数グリッド（40 Hz〜6.5 kHz、200点）に取り直し、平滑化は
+     ±1点（インパルスは分解能に合わせ±3点）に限る。以前の「線形ビン±3点」は
+     分解能 82 Hz では ±250 Hz 幅になり、共鳴の裾が低域へ滲んでいた。
+   - 入口スペクトルが最大比 -40 dB を下回るビン（プローブ位置の節など）は
+     rel=false（低信頼）として返し、表示を薄くしピーク検出から外す。 */
+function computeBodeFromSignals(pinArr,poutArr,winMode,smoothR){
+  var N=1; while(N<pinArr.length) N<<=1;
+  var fs=1/props.dt, df=fs/N, n=pinArr.length;
+  var reI=new Float64Array(N), imI=new Float64Array(N);
+  var reO=new Float64Array(N), imO=new Float64Array(N);
+  var tap=Math.floor(0.08*n), tapTail=Math.floor(0.12*n);
+  for(var i=0;i<n;i++){
+    var w=1;
+    if(winMode==="tail"){
+      if(i>n-tapTail){ var ut=(n-i)/tapTail; w=0.5-0.5*Math.cos(Math.PI*ut); }
+    } else {
+      if(i<tap){ var u1=i/tap; w=0.5-0.5*Math.cos(Math.PI*u1); }
+      else if(i>n-tap){ var u2=(n-i)/tap; w=0.5-0.5*Math.cos(Math.PI*u2); }
+    }
+    reI[i]=pinArr[i]*w; reO[i]=poutArr[i]*w;
+  }
+  fft(reI,imI); fft(reO,imO);
+  var binF=[],binDb=[],binPh=[],binPow=[],maxPow=0;
+  for(var k=1;k<N/2;k++){
+    var f=k*df;
+    var den=reI[k]*reI[k]+imI[k]*imI[k];
+    binF.push(f); binPow.push(den);
+    if(f>=40&&f<=6500&&den>maxPow) maxPow=den;
+    var hr=(reO[k]*reI[k]+imO[k]*imI[k])/Math.max(den,1e-12);
+    var hi=(imO[k]*reI[k]-reO[k]*imI[k])/Math.max(den,1e-12);
+    binDb.push(20*Math.log10(Math.max(Math.sqrt(hr*hr+hi*hi),1e-3)));
+    binPh.push(Math.atan2(hi,hr)*180/Math.PI);
+  }
+  var NG=200, fmin=40, fmax=6500;
+  var freqs=[],dbs=[],phs=[],rel=[];
+  for(var g=0;g<NG;g++){
+    var fc=fmin*Math.pow(fmax/fmin,g/(NG-1));
+    var bi=0,bd=1e18;
+    for(var j=0;j<binF.length;j++){ var d=Math.abs(Math.log(binF[j]/fc)); if(d<bd){bd=d;bi=j;} }
+    freqs.push(fc); dbs.push(binDb[bi]); phs.push(binPh[bi]);
+    rel.push(binPow[bi]>maxPow*1e-4);
+  }
+  var R=smoothR||1;
+  var odb=dbs.slice(), oph=phs.slice();
+  for(var i2=0;i2<NG;i2++){
+    var sd=0,cd=0,sr=0,si=0,cp=0;
+    for(var j2=-R;j2<=R;j2++){
+      var q=i2+j2; if(q<0||q>=NG||!rel[q]) continue;
+      sd+=dbs[q]; cd++;
+      var rr=phs[q]*Math.PI/180; sr+=Math.cos(rr); si+=Math.sin(rr); cp++;
+    }
+    if(cd>0) odb[i2]=sd/cd;
+    if(cp>0) oph[i2]=Math.atan2(si,sr)*180/Math.PI;
+  }
+  /* アンラップ位相：隣り合う点の差が ±180° を超えたら ±360° 補正して連続化する。
+     対数グリッド200点と密なので、伝播遅れによる滑らかな位相回転を正しくつなげる */
+  var phu=[oph[0]];
+  for(var ui=1;ui<NG;ui++){
+    var dph=oph[ui]-oph[ui-1];
+    while(dph>180) dph-=360;
+    while(dph<-180) dph+=360;
+    phu.push(phu[ui-1]+dph);
+  }
+  return {f:freqs, db:odb, ph:oph, phu:phu, rel:rel};
+}
+function finishChirp(){
+  var cs=chirpState; chirpState=null;
+  bodeChirp=computeBodeFromSignals(cs.pin,cs.pout,"tukey",1);
+  bodeView=bodeImp? "both" : "chirp";
+  syncBodeView();
+  $("bodeNote").textContent="同定完了（チャープ）：対数掃引 40 Hz→6 kHz（48 ms）＋減衰尾部 12 ms、周波数分解能 約 21 Hz。低域でもゲインは共鳴がない限り 0 dB 付近になります。薄い破線は入口プローブの節などで入力が弱く信頼度が低い帯域です。形状・境界・エア混入を変えると共鳴の位置と鋭さが変わります。";
+  $("chirpProg").classList.add("hidden");
+  $("btnChirp").disabled=false; $("btnBurst").disabled=false;
+  resetField(); drawSlice();
+  hist={t:[],pin:[],pout:[]}; drawTimeChart();
+}
+function bodeAtIn(bd,fq){
+  if(!bd) return null;
+  var best=0,bdd=1e18;
+  for(var i=0;i<bd.f.length;i++){ var d=Math.abs(Math.log(bd.f[i]/fq)); if(d<bdd){bdd=d;best=i;} }
+  return {db:bd.db[best], ph:bd.ph[best], phu:(bd.phu?bd.phu[best]:bd.ph[best]), f:bd.f[best], rel:bd.rel?bd.rel[best]:true};
+}
+function bodeAt(fq){ return bodeAtIn(bode,fq); }
+function findFirstPeak(bd){
+  /* 最初の共鳴：低信頼点を除き、±8点（約±0.3オクターブ）で最大となる 3 dB 超の点。
+     小さなうねりをピークと誤認しないための prominence 条件 */
+  if(!bd) return -1;
+  var pk=-1;
+  for(var i=3;i<bd.f.length-3;i++){
+    if(bd.f[i]<120||bd.db[i]<=3) continue;
+    if(bd.rel&&!bd.rel[i]) continue;
+    var ok=true;
+    for(var j=-8;j<=8;j++){
+      var q=i+j; if(q<0||q>=bd.f.length) continue;
+      if(bd.rel&&!bd.rel[q]) continue;
+      if(bd.db[q]>bd.db[i]+0.01){ ok=false; break; }
+    }
+    if(ok){ pk=i; break; }
+  }
+  if(pk<0){
+    var mx=-1e9;
+    for(var j2=0;j2<bd.f.length;j2++){
+      if(bd.f[j2]>120&&(!bd.rel||bd.rel[j2])&&bd.db[j2]>mx){ mx=bd.db[j2]; pk=j2; }
+    }
+  }
+  return pk;
+}
+function updateBodeStats(){
+  if(!bode){ return; }
+  var pk=findFirstPeak(bode);
+  if(pk>=0) $("bRes").textContent=Math.round(bode.f[pk])+" Hz（+"+bode.db[pk].toFixed(1)+" dB）";
+  [150,500,1000,2000].forEach(function(fq){
+    var b=bodeAt(fq); if(!b) return;
+    var pv=phaseUnwrap? b.phu : b.ph;
+    $("b"+fq).textContent=b.db.toFixed(1)+" dB / "+pv.toFixed(0)+"°"+(b.rel?"":"（参考）");
+  });
+}
+function activeBode(){
+  if(bodeView==="impulse") return bodeImp||bodeChirp;
+  return bodeChirp||bodeImp;
+}
+function syncBodeView(){
+  bode=activeBode();
+  $("viewChirp").setAttribute("aria-pressed", bodeView==="chirp"?"true":"false");
+  $("viewImp").setAttribute("aria-pressed", bodeView==="impulse"?"true":"false");
+  $("viewBoth").setAttribute("aria-pressed", bodeView==="both"?"true":"false");
+  drawBode(); updateBodeStats(); updateReadout();
+}
+function setBodeView(v){ bodeView=v; syncBodeView(); }
+function fmtHz(f){ return f>=1000? (f/1000).toFixed(2).replace(/\.?0+$/,"")+" kHz" : Math.round(f)+" Hz"; }
+function updateReadout(){
+  $("bodeCursorOut").textContent=fmtHz(cursorF);
+  var parts=[];
+  var bc=bodeAtIn(bodeChirp,cursorF), bi=bodeAtIn(bodeImp,cursorF);
+  if(bc) parts.push("チャープ "+bc.db.toFixed(1)+" dB / "+(phaseUnwrap?bc.phu:bc.ph).toFixed(0)+"°"+(bc.rel?"":"（低信頼）"));
+  if(bi) parts.push("インパルス "+bi.db.toFixed(1)+" dB / "+(phaseUnwrap?bi.phu:bi.ph).toFixed(0)+"°"+(bi.rel?"":"（低信頼）"));
+  $("bodeReadout").textContent=parts.length? fmtHz(cursorF)+"："+parts.join(" ・ ") :
+    "同定を実行すると、任意の周波数のゲイン／位相をここで読み出せます（グラフ上の縦線が読み出し位置です）。";
+}
+
+/* ============ インパルス応答 → H(f)（尾部を高速計算してから算出） ============ */
+function startImpTail(){
+  var target=Math.floor(0.010/props.dt);
+  impTail={pin:hist.pin.slice(), pout:hist.pout.slice(), target:target};
+  $("chirpProg").classList.remove("hidden");
+  $("btnChirp").disabled=true; $("btnBurst").disabled=true;
+  setTimeout(impTailChunk,30);
+}
+function impTailChunk(){
+  var it=impTail; if(!it) return;
+  var chunk=600;
+  for(var s=0;s<chunk && it.pin.length<it.target;s++){
+    stepFDTD(0,false);
+    it.pin.push(p[idx(probeIn.x,probeIn.y,probeIn.z)]);
+    it.pout.push(p[idx(probeOut.x,probeOut.y,probeOut.z)]);
+  }
+  var pct=Math.round(it.pin.length/it.target*100);
+  $("chirpBar").value=pct;
+  $("chirpProgText").textContent="インパルス応答の減衰尾部を計算中（記録長 10 ms まで）… "+pct+" %";
+  if(it.pin.length<it.target){ setTimeout(impTailChunk,0); return; }
+  bodeImp=computeBodeFromSignals(it.pin,it.pout,"tail",3);
+  impTail=null; impBodeDone=true;
+  bodeView=bodeChirp? "both" : "impulse";
+  syncBodeView();
+  $("bodeNote").textContent="インパルス応答から H(f) を算出しました（記録長 10 ms、周波数分解能 約 100 Hz）。有限幅パルスのため励振帯域は概ね 1/幅 までで、それを超える帯域と入口プローブの節の帯域は信頼度が下がります（薄い破線）。チャープ同定と重ねると、両者がほぼ一致すること＝インパルス応答が伝達関数の逆FFTに対応することが確認できます。";
+  $("impulseNote").classList.remove("hidden");
+  $("chirpProg").classList.add("hidden");
+  $("btnChirp").disabled=false; $("btnBurst").disabled=false;
+}
+function drawBode(){
+  drawBodeOne($("bodeGain"), true);
+  drawBodeOne($("bodePhase"), false);
+}
+function drawBodeOne(cv, isGain){
+  var ctx=cv.getContext("2d"), W=cv.width,H=cv.height;
+  var padL=52,padR=10,padT=12,padB=28;
+  var dark=window.matchMedia("(prefers-color-scheme: dark)").matches;
+  ctx.clearRect(0,0,W,H);
+  ctx.font="11px sans-serif";
+  var fmin=40,fmax=6500;
+  function X(f){ return padL+(W-padL-padR)*(Math.log10(f)-Math.log10(fmin))/(Math.log10(fmax)-Math.log10(fmin)); }
+  var sets=[];
+  if(bodeView!=="impulse"&&bodeChirp) sets.push({bd:bodeChirp,color:dark?"#f0a840":"#b45309"});
+  if(bodeView!=="chirp"&&bodeImp) sets.push({bd:bodeImp,color:dark?"#93c5fd":"#1d4ed8"});
+  var vmin=isGain?-30:-190, vmax=isGain?30:30;
+  var ticks=isGain?[-20,0,20]:[-180,-90,0];
+  if(!isGain&&phaseUnwrap&&sets.length){
+    /* アンラップ時は位相の到達範囲に合わせて縦軸を自動設定し、180°刻みで目盛る */
+    var mn=0,mx=0;
+    sets.forEach(function(st){ if(!st.bd.phu) return;
+      for(var i=0;i<st.bd.phu.length;i++){ if(st.bd.phu[i]<mn)mn=st.bd.phu[i]; if(st.bd.phu[i]>mx)mx=st.bd.phu[i]; }
+    });
+    vmin=Math.floor((mn-30)/90)*90; vmax=Math.ceil((mx+30)/90)*90;
+    if(vmax-vmin<360) vmax=vmin+360;
+    ticks=[];
+    for(var tv=Math.ceil(vmin/180)*180; tv<=vmax; tv+=180) ticks.push(tv);
+  }
+  function Y(v){ return padT+(H-padT-padB)*(1-(v-vmin)/(vmax-vmin)); }
+  ctx.strokeStyle=dark?"#394245":"#d4d9d4"; ctx.fillStyle=dark?"#a7b3b0":"#5b666d"; ctx.lineWidth=1;
+  [50,100,200,500,1000,2000,5000,6000].forEach(function(f){
+    ctx.beginPath(); ctx.moveTo(X(f),padT); ctx.lineTo(X(f),H-padB); ctx.stroke();
+    ctx.fillText(f>=1000?(f/1000)+"k":(""+f), X(f)-8, H-10);
+  });
+  ticks.forEach(function(v){
+    ctx.beginPath(); ctx.moveTo(padL,Y(v)); ctx.lineTo(W-padR,Y(v)); ctx.stroke();
+    ctx.fillText((isGain? v+" dB" : v+"°"), 6, Y(v)+4);
+  });
+  ctx.fillText(isGain?"ゲイン [dB]":(phaseUnwrap?"位相 [deg]（アンラップ）":"位相 [deg]"), padL+4, padT+10);
+  /* 読み出し周波数の縦線 */
+  ctx.strokeStyle=dark?"#2dd4bf":"#0f766e"; ctx.lineWidth=1; ctx.setLineDash([4,3]);
+  ctx.beginPath(); ctx.moveTo(X(cursorF),padT); ctx.lineTo(X(cursorF),H-padB); ctx.stroke();
+  ctx.setLineDash([]);
+  if(sets.length===0){
+    ctx.fillStyle=dark?"#a7b3b0":"#5b666d";
+    ctx.fillText("未同定 — チャープ同定、またはインパルス入射を実行するとここに描画されます", padL+16, H/2);
+    return;
+  }
+  sets.forEach(function(st){
+    var bd=st.bd, arr=isGain?bd.db:((phaseUnwrap&&bd.phu)?bd.phu:bd.ph);
+    ctx.strokeStyle=st.color; ctx.lineWidth=1.8;
+    /* 信頼できる区間は実線、低信頼区間は薄い破線でつなぐ */
+    var pass;
+    for(pass=0;pass<2;pass++){
+      ctx.save();
+      if(pass===0){ ctx.globalAlpha=0.35; ctx.setLineDash([3,3]); }
+      ctx.beginPath();
+      var pen=false;
+      for(var i=0;i<bd.f.length;i++){
+        var reliable=!bd.rel||bd.rel[i];
+        if((pass===0)===reliable){ pen=false; continue; }
+        var xx=X(bd.f[i]), yy=Y(Math.max(vmin,Math.min(vmax,arr[i])));
+        if(!pen){ ctx.moveTo(xx,yy); pen=true; } else ctx.lineTo(xx,yy);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
+}
+
+/* ============ 自動検証 ============ */
+var verifyState=null;
+function setBadge(id, ok, text){
+  var b=$(id); b.className="badge "+(ok?"ok":"ng"); b.textContent=text;
+}
+function runVerification(){
+  if(verifyState || chirpState || impTail) return;
+  running=false; paused=false; $("btnPause").textContent="一時停止";
+  /* テスト条件に固定：直管・剛壁（a=√(K/ρ)）・損失0・閉端 */
+  var aTh=Math.sqrt(K_OIL/RHO_OIL);
+  buildMask("straight");
+  props={Keff:K_OIL,a0:aTh,a:aTh,dt:0.9*DX/(aTh*Math.sqrt(3)),C:0.9/Math.sqrt(3),alpha:0,Pabs:P_ATM};
+  lossCoef=0; bcMode="closed";
+  resetField();
+  ["v1b","v2b","v3b"].forEach(function(id){ var b=$(id); b.className="badge wait"; b.textContent="実行中"; });
+  $("verifyNote").textContent="検証中… まず単一パルスで反射と波速を測ります。";
+  /* --- フェーズ1：半正弦パルス（0.2 ms） --- */
+  var Tp=0.0002, ampP=1e6, totalSteps=Math.floor(0.0016/props.dt);
+  var pinArr=[], poutArr=[], tArr=[];
+  for(var s=0;s<totalSteps;s++){
+    var t=s*props.dt;
+    var v=(t<Tp)? ampP*Math.sin(Math.PI*t/Tp) : 0;
+    stepFDTD(v, t<Tp);
+    pinArr.push(p[idx(probeIn.x,probeIn.y,probeIn.z)]);
+    poutArr.push(p[idx(probeOut.x,probeOut.y,probeOut.z)]);
+    tArr.push(simTime);
+  }
+  /* 入射ピーク：反射が入口プローブに戻る前（往復 2L/a ≈ 0.73 ms 以前） */
+  var pinPk=0,iIn=0,poutPk=0,iOut=0;
+  for(var i=0;i<pinArr.length;i++){
+    if(tArr[i]<0.0006 && pinArr[i]>pinPk){ pinPk=pinArr[i]; iIn=i; }
+    if(tArr[i]<0.0009 && poutArr[i]>poutPk){ poutPk=poutArr[i]; iOut=i; }
+  }
+  var ratio=poutPk/pinPk;
+  $("v1m").textContent=ratio.toFixed(2)+" 倍";
+  setBadge("v1b", ratio>=1.8&&ratio<=2.2, (ratio>=1.8&&ratio<=2.2)?"合格":"要確認");
+  var vMeas=pathLength/(tArr[iOut]-tArr[iIn]);
+  var errV=(vMeas-aTh)/aTh*100;
+  $("v2m").innerHTML=Math.round(vMeas)+" m/s（理論比 "+(errV>=0?"+":"")+errV.toFixed(1)+"%）";
+  $("v2t").textContent=Math.round(aTh)+" m/s";
+  setBadge("v2b", Math.abs(errV)<=5, Math.abs(errV)<=5?"合格":"要確認");
+  /* --- フェーズ2：チャープで λ/4 共鳴（チャンク実行） --- */
+  var Ltot=pathLength+8*DX, fTh=aTh/(4*Ltot);
+  $("v3t").textContent="約 "+Math.round(fTh)+" Hz（a/(4L), L="+Ltot.toFixed(2)+" m）";
+  resetField();
+  verifyState={T:0.030,f0:40,f1:6000,amp:0.1e6,nSweep:Math.floor(0.030/props.dt),total:Math.floor(0.038/props.dt),done:0,pin:[],pout:[],fTh:fTh};
+  $("verifyNote").textContent="検証中… チャープ（対数掃引 40 Hz→6 kHz、30 ms＋尾部 8 ms）で共鳴を同定しています。";
+  setTimeout(verifyChunk,20);
+}
+function verifyChunk(){
+  var vs=verifyState; if(!vs) return;
+  var chunk=500;
+  for(var s=0;s<chunk && vs.done<vs.total;s++){
+    var sv=sweepValue(vs,vs.done);
+    stepFDTD(sv.v, sv.active);
+    vs.pin.push(p[idx(probeIn.x,probeIn.y,probeIn.z)]);
+    vs.pout.push(p[idx(probeOut.x,probeOut.y,probeOut.z)]);
+    vs.done++;
+  }
+  if(vs.done<vs.total){ setTimeout(verifyChunk,0); return; }
+  var bd=computeBodeFromSignals(vs.pin,vs.pout,"tukey",1);
+  var pk=findFirstPeak(bd);
+  if(pk<0){ $("v3m").textContent="ピーク検出不可"; setBadge("v3b", false, "要確認"); verifyState=null; refreshAll(true); mode=(waveType==="impulse")?"impulse":"burst"; running=true; return; }
+  var fMeas=bd.f[pk], errF=(fMeas-vs.fTh)/vs.fTh*100;
+  $("v3m").innerHTML=Math.round(fMeas)+" Hz（+"+bd.db[pk].toFixed(1)+" dB、理論比 "+(errF>=0?"+":"")+errF.toFixed(1)+"%）";
+  setBadge("v3b", Math.abs(errF)<=15, Math.abs(errF)<=15?"合格":"要確認");
+  $("verifyNote").textContent="検証完了。通常表示では入口が圧力源（圧力規定）として働くため、共鳴の鋭さやピーク比は境界・損失条件で変わります。数値分散により高周波ほど位相速度がわずかに低下します。";
+  verifyState=null;
+  /* 元の設定に戻して再生を再開 */
+  buildMask($("preset").value);
+  refreshAll(true);
+  mode=(waveType==="impulse")?"impulse":"burst"; running=true;
+}
+
+/* ============ UI 配線 ============ */
+function resetSliceSlider(){
+  var plane=$("plane").value;
+  var max=(plane==="xy")? NZ-1 : NY-1;
+  var coord=(plane==="xy")? probeIn.z : probeIn.y;
+  var sl=$("slicePos");
+  sl.max=max; sl.value=coord; sliceIdx=coord;
+  updateSliceLabel();
+}
+function updateSliceLabel(){
+  var plane=$("plane").value;
+  var axis=(plane==="xy")? "z" : "y";
+  var max=(plane==="xy")? NZ-1 : NY-1;
+  var coord=(plane==="xy")? probeIn.z : probeIn.y;
+  $("slicePosOut").textContent=axis+" = "+sliceIdx+" / "+max+(sliceIdx===coord?"（プローブ面）":"");
+}
+function refreshAll(rebuild){
+  readProps();
+  lossCoef=parseFloat($("loss").value);
+  bcMode=$("bc").value;
+  burst.f=parseFloat($("freq").value);
+  burst.cycles=parseInt($("cycles").value,10);
+  burst.amp=parseFloat($("amp").value)*1e6;
+  $("freqOut").textContent=burst.f+" Hz";
+  $("cyclesOut").textContent=burst.cycles;
+  $("ampOut").textContent=parseFloat($("amp").value).toFixed(1)+" MPa";
+  waveType=$("waveType").value;
+  impulse.width=parseFloat($("impWidth").value)/1000;
+  impulse.pol=$("impPol").value;
+  $("impWidthOut").textContent=parseFloat($("impWidth").value).toFixed(2)+" ms（約"+Math.round(impulse.width/props.dt)+"ステップ）";
+  $("burstCtl").classList.toggle("hidden", waveType!=="burst");
+  $("impulseCtl").classList.toggle("hidden", waveType!=="impulse");
+  $("impulseNote").classList.toggle("hidden", waveType!=="impulse");
+  $("btnBurst").textContent=(waveType==="impulse")? "▶ インパルス入射" : "▶ バースト入射";
+  if(rebuild){
+    buildMask($("preset").value);
+    readProps(); /* pathLength が変わるため再計算 */
+    resetField();
+    bodeChirp=null; bodeImp=null; impTail=null; impBodeDone=false;
+    bodeView="chirp"; syncBodeView();
+    $("bRes").textContent="—"; $("b150").textContent="—"; $("b500").textContent="—"; $("b1000").textContent="—"; $("b2000").textContent="—";
+    $("mPeak").textContent="—"; $("mDelay").textContent="—"; $("mSpeed").textContent="—"; $("mRise").textContent="—";
+    resetSliceSlider();
+  }
+  updateSlow();
+  drawSlice(); drawTimeChart();
+}
+["air","p0","wall","loss"].forEach(function(id){ $(id).addEventListener("input",function(){refreshAll(false);}); });
+$("bc").addEventListener("change",function(){refreshAll(false);});
+$("plane").addEventListener("change",function(){resetSliceSlider(); drawSlice();});
+["freq","cycles","amp","impWidth"].forEach(function(id){ $(id).addEventListener("input",function(){refreshAll(false);}); });
+$("waveType").addEventListener("change",function(){refreshAll(false);});
+$("impPol").addEventListener("change",function(){refreshAll(false);});
+$("slicePos").addEventListener("input",function(){
+  sliceIdx=parseInt($("slicePos").value,10);
+  updateSliceLabel(); drawSlice();
+});
+$("viewChirp").addEventListener("click",function(){setBodeView("chirp");});
+$("viewImp").addEventListener("click",function(){setBodeView("impulse");});
+$("viewBoth").addEventListener("click",function(){setBodeView("both");});
+function setPhaseMode(un){
+  phaseUnwrap=un;
+  $("phaseWrap").setAttribute("aria-pressed", un?"false":"true");
+  $("phaseUnwrap").setAttribute("aria-pressed", un?"true":"false");
+  drawBode(); updateBodeStats(); updateReadout();
+}
+$("phaseWrap").addEventListener("click",function(){setPhaseMode(false);});
+$("phaseUnwrap").addEventListener("click",function(){setPhaseMode(true);});
+$("bodeCursor").addEventListener("input",function(){
+  cursorF=40*Math.pow(6500/40, parseFloat($("bodeCursor").value)/1000);
+  drawBode(); updateReadout();
+});
+$("preset").addEventListener("change",function(){
+  refreshAll(true);
+  var hints={
+    straight:"内径 約90mm相当の断面をボクセルで表現（格子 80×32×24、Δx=7.5mm）",
+    elbow:"X方向からY方向へ90°曲がるL字路。曲がり部で反射・モード変換が起きます",
+    tee:"主管の途中に枝管を持つT字路。波が主管と枝管に分かれ、枝管端の反射が戻ります",
+    orifice:"途中に絞り（径 約1/3）と拡大容積を持つ形状。容積がコンプライアンスとして働きます"
+  };
+  $("presetHint").textContent=hints[$("preset").value];
+});
+$("btnBurst").addEventListener("click",function(){
+  refreshAll(false);
+  resetField();
+  impBodeDone=false; impTail=null;
+  mode=(waveType==="impulse")? "impulse" : "burst";
+  running=true; paused=false;
+  $("btnPause").textContent="一時停止";
+  drawSlice();
+});
+$("btnPause").addEventListener("click",function(){
+  paused=!paused;
+  $("btnPause").textContent=paused?"再開":"一時停止";
+});
+$("btnChirp").addEventListener("click",startChirp);
+$("btnVerify").addEventListener("click",runVerification);
+
+/* 初期化 */
+buildMask("straight");
+refreshAll(true);
+mode="burst"; running=true;
+requestAnimationFrame(frame);
+setTimeout(runVerification, 1200);
+</script>
+</body>
+</html>
