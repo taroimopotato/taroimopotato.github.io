@@ -175,12 +175,15 @@
       .vertex-dot { stroke-width: 3; cursor: pointer; }
       .panel.l .vertex-dot { fill: var(--accent-l); stroke: var(--accent-l); }
       .panel.r .vertex-dot { fill: var(--accent-r); stroke: var(--accent-r); }
-      .vertex-dot.rest { fill: transparent; stroke: var(--ink-dim); stroke-dasharray: 4 3; opacity: 0.18; }
+      /* OFF表示は4つ版に合わせる：中抜き＋破線の輪郭だけを薄く残す。
+         .panel.l/.panel.r .vertex-dot（特異度が高い）に勝てるよう .panel を付けた指定にする
+         （付けないとベタ塗りのまま薄くなり、4つ版の見た目にならない） */
+      .panel .vertex-dot.rest { fill: transparent; stroke: var(--ink-dim); stroke-dasharray: 4 3; opacity: 0.18; }
       /* 辺の中間点：ひし形で頂点と区別する。デフォルト OFF（中抜き）→タップで ON（塗り） */
       .mid-dot { stroke-width: 2.5; cursor: pointer; }
       .panel.l .mid-dot { fill: var(--accent-l); stroke: var(--accent-l); }
       .panel.r .mid-dot { fill: var(--accent-r); stroke: var(--accent-r); }
-      .mid-dot.off { fill: transparent; stroke: var(--ink-dim); stroke-dasharray: 3 3; opacity: 0.18; }
+      .panel .mid-dot.off { fill: transparent; stroke: var(--ink-dim); stroke-dasharray: 3 3; opacity: 0.18; }
       .mid-dot.note-pulse { animation: vpulse 0.22s ease-out; }
       .vertex-num { font-size: 10px; font-weight: 700; fill: var(--panel); text-anchor: middle; pointer-events: none; }
       .vertex-num.rest { fill: var(--ink-dim); opacity: 0.22; }
@@ -472,7 +475,7 @@
       打ち方は <b>PC：Fキー＝左、Jキー＝右</b>、<b>ゲームパッド（Xbox系）：L1／L2＝左、R1／R2＝右</b>、<b>スマホ：図形の下にある「左 TAP／右 TAP」のスペースをタップ</b>（指で図形が隠れません。パネルを直接タップ・クリックでも打てます）。
       ゲームパッドは、上の<b>ゲームパッド表示</b>で接続とボタンの反応を確認できます。開始前でも L1／L2／R1／R2 を押せば表示とパネルが光ります。反応しないときは、ページを1回クリックしてからボタンを押し直してみてください（ブラウザがパッドを見せるのは、ページにフォーカスがありボタンが押されてからです）。Xbox純正パッドは USB 接続＋Chrome／Edge が一番相性が良い組み合わせです。この埋め込み画面の中でどうしても認識されない場合は、単体ファイルとしてブラウザで直接開くか GitHub Pages に置いて試してください（埋め込み枠越しだとブラウザがパッドを見せないことがあります）。
       <b>頂点をタップすると休符</b>に切り替わります（休符は音も判定もなし）。頂点はデフォルト ON です。各辺の<b>中間点（ひし形）</b>はデフォルト OFF で、タップすると ON になり、頂点と同じように打つ場所が1つ増えます（もう一度タップで OFF）。中間点が ON のときは、頂点と中間点が交互にタイミングになります。判定は PERFECT / GOOD / BAD / MISS で、テンポ・角数・有効な打点の多さで1打の点数が上がります。
-      スタートを押すと、まず<b>3周の助走</b>が流れ、画面に <b>3・2・1</b> と1周ごとにカウントダウンが出て、そのあと本番が始まります（助走中は打っても判定されず、ミスにもなりません）。角数は左右とも<b>1〜12</b>から選べます。
+      スタートを押すと、まず<b>3周の助走</b>が流れ、画面に <b>3・2・1</b> と1周ごとにカウントダウンが出て、そのあと本番が始まります（助走中の入力は原則判定されませんが、本番一発目のタイミング直前の早押しは、判定窓内なら保持されて開始時に通常どおり評価されます）。角数は左右とも<b>1〜12</b>から選べます。
       打った瞬間には、そのときマーカーがあった位置に<b>判定色のマーカー</b>（PERFECT＝オレンジ／GOOD＝緑／BAD＝グレー）が残り、約半周かけてフワッと消えます。
       エンドレス／どのモードでも <b>ESC</b> で終了できます。音程は全頂点・左右とも同じ（ド）で、左右の違いは楽器の音色だけです。
       背景のリズムは小さな電子音（ピッ）で流れ、<b>自分が打てたときだけ設定した楽器の音</b>が鳴ります。
@@ -523,7 +526,9 @@
         misses: 0,
         startTime: 0, curLoopStart: 0, endTime: 0,
         raf: 0, schedTimer: 0, judgeTimers: {}, judgeAnims: {}, judgeSeq: {},
-        padPrev: { L: false, R: false }, padSeen: false
+        padPrev: { L: false, R: false }, padSeen: false,
+        /* 助走終盤（本番一発目の判定窓内）に入った早押しの保持場所。開始時に評価する */
+        pendingEarly: { L: null, R: null }
       };
 
       function loopT() { return 1 / state.tempo; }
@@ -971,7 +976,23 @@
 
       function hit(sideKey) {
         if (!state.running || !state.ctx) return;
-        if (state.phase !== "playing") { flashPanel(sideKey); return; } /* 助走中は判定しない */
+        if (state.phase !== "playing") {
+          /* 助走中は原則判定しない。ただし本番開始（助走明け一発目）の判定窓に
+             入る早押しだけは捨てずに保持し、開始時に通常と同じ基準で評価する。
+             以前はここで無条件に捨てていたため、一発目だけ早押しが効かず、
+             窓を過ぎるとそのままミスになっていた */
+          if (state.phase === "countdown") {
+            var cNow = state.ctx.currentTime;
+            var playStart = state.curLoopStart + (3 - state.countLoops) * loopT();
+            var cBw = badWin(sideKey);
+            var cCfg = state.sides[sideKey];
+            if (!cCfg.rests[0] && Math.abs(cNow - playStart) <= cBw && state.pendingEarly[sideKey] === null) {
+              state.pendingEarly[sideKey] = cNow;
+            }
+          }
+          flashPanel(sideKey);
+          return;
+        }
         var now = state.ctx.currentTime;
         var cfg = state.sides[sideKey];
         var bw = badWin(sideKey);
@@ -1081,6 +1102,33 @@
           cfg.cursorStep = 0;
         });
         genEvents("L"); genEvents("R");
+        /* 助走終盤に保持した早押しを、一発目の打点に対して通常と同じ窓・基準で評価する */
+        ["L", "R"].forEach(function (sideKey) {
+          var pTime = state.pendingEarly[sideKey];
+          state.pendingEarly[sideKey] = null;
+          if (pTime === null || pTime === undefined) return;
+          var cfg = state.sides[sideKey];
+          var bw = badWin(sideKey);
+          var best = null, bd = Infinity;
+          for (var i = 0; i < cfg.events.length; i++) {
+            var ev = cfg.events[i];
+            if (ev.done) continue;
+            var d = Math.abs(pTime - ev.time);
+            if (d <= bw && d < bd) { bd = d; best = ev; }
+          }
+          if (!best) return;
+          best.done = true;
+          playNote(sideKey, best.k, state.ctx.currentTime);
+          var kind = bd <= bw * 0.32 ? "perfect" : bd <= bw * 0.65 ? "good" : "bad";
+          dropHitMarker(sideKey, kind);
+          state.counts[kind]++;
+          if (kind === "bad") state.combo = 0;
+          else { state.combo++; if (state.combo > state.maxCombo) state.maxCombo = state.combo; }
+          addScore(kind);
+          pulseEvent(sideKey, best);
+          showJudge(sideKey, kind, kind.toUpperCase() + "!");
+          updateHUD();
+        });
       }
 
       function tick() {
@@ -1149,6 +1197,7 @@
         state.score = 0; state.combo = 0; state.maxCombo = 0;
         state.counts = { perfect: 0, good: 0, bad: 0, miss: 0 };
         state.misses = 0;
+        state.pendingEarly = { L: null, R: null };
         /* まず3周の助走（カウントダウン 3・2・1）→ そのあと本番開始 */
         state.phase = "countdown";
         state.countLoops = 0;
@@ -1182,6 +1231,7 @@
         state.running = false;
         state.phase = "idle";
         cancelCountdownTicks();
+        state.pendingEarly = { L: null, R: null };
         hideCount();
         clearInterval(state.schedTimer);
         cancelAnimationFrame(state.raf);
