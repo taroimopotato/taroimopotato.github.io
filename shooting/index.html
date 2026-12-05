@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>WebXR 射的試作 — 的を撃ってスコアを競う</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0a0c14;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  #hud{position:fixed;left:12px;top:12px;z-index:10;background:rgba(10,12,24,.75);border:1px solid rgba(255,255,255,.18);
+       border-radius:12px;padding:10px 14px;line-height:1.55;font-size:14px;max-width:min(94vw,470px);backdrop-filter:blur(6px)}
+  #hud h1{font-size:16px;margin:0 0 4px}
+  #hud .score{font-size:20px;font-weight:700}
+  #hud .row{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+  #hud button{font-size:14px;font-weight:700;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.35);
+       background:#22304d;color:#eef;cursor:pointer}
+  #hud button.primary{background:#ffd23f;color:#221a00;border:0}
+  #enter{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:10;
+         font-size:17px;font-weight:700;padding:13px 26px;border-radius:999px;border:0;cursor:pointer;
+         background:#ffd23f;color:#221a00;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+  #enter:disabled{background:#556;color:#ccd;cursor:default}
+  #note{position:fixed;right:12px;bottom:12px;z-index:10;font-size:12px;color:#aab;background:rgba(10,12,24,.6);
+        padding:6px 10px;border-radius:8px}
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <h1>🎯 WebXR 射的試作</h1>
+  <div class="score">スコア <span id="score">0</span> ／ 残り <span id="time">60</span> 秒 ／ 弾 <span id="ammo">12</span></div>
+  <div>奥の壁の「スタート」を照準で撃つ（またはボタン）→ 60秒ゲーム開始。出てきた的を人差し指トリガーで撃ってください。中心に近いほど高得点（中心100点）。<br>
+  弾は12発まで。撃ち尽くしたら<b>中指ボタン（グリップ）</b>でリロード。後半は的が速く消え、横に動く的も出ます。</div>
+  <div class="row">
+    <button id="btn-start" class="primary">▶ スタート</button>
+    <button id="btn-exit">VR終了</button>
+  </div>
+</div>
+<button id="enter" disabled>VR 対応を確認中…</button>
+<div id="note">Three.js + WebXR / 要 HTTPS（GitHub Pages 可）</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ================= 基本 =================
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0c14);
+scene.fog = new THREE.Fog(0x0a0c14, 10, 22);
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 60);
+const rig = new THREE.Group(); scene.add(rig); rig.add(camera);
+camera.position.set(0, 1.55, 2.8); camera.lookAt(0, 1.4, -6);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.getElementById('app').appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xdfeaff, 0x202838, 1.15));
+const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(2,4,2); scene.add(dl);
+
+// 射撃場：床と奥の壁
+const RANGE_Z = -6.5;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(9, 12),
+  new THREE.MeshStandardMaterial({ color:0x1a2030, roughness:0.95 }));
+floor.rotation.x = -Math.PI/2; floor.position.set(0, 0, -2.5); scene.add(floor);
+const rangeWall = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 3.4),
+  new THREE.MeshStandardMaterial({ color:0x27324e, roughness:0.9 }));
+rangeWall.position.set(0, 1.7, RANGE_Z); scene.add(rangeWall);
+const wallFrame = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.08, 0.06),
+  new THREE.MeshBasicMaterial({ color:0xffd23f }));
+wallFrame.position.set(0, 3.42, RANGE_Z + 0.02); scene.add(wallFrame);
+for (const sx of [-1.9, 0, 1.9]){
+  const lane = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 9),
+    new THREE.MeshBasicMaterial({ color:0x35507a }));
+  lane.position.set(sx, 0.02, -2.5); scene.add(lane);
+}
+
+// ================= スコア看板 =================
+let score = 0, shots = 0, hitsCount = 0, timeLeft = 60, playing = false;
+const el = id => document.getElementById(id);
+const panelCanvas = document.createElement('canvas'); panelCanvas.width = 640; panelCanvas.height = 240;
+const pctx = panelCanvas.getContext('2d');
+const panelTex = new THREE.CanvasTexture(panelCanvas);
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.86),
+  new THREE.MeshBasicMaterial({ map:panelTex, transparent:true }));
+panel.position.set(0, 2.95, RANGE_Z + 0.03); scene.add(panel);
+const MAG = 12;
+let ammo = MAG, reloading = false;
+let panelMsg = '「スタート」を撃って開始';
+function drawPanel(){
+  pctx.fillStyle = 'rgba(6,8,20,0.9)'; pctx.fillRect(0,0,640,240);
+  pctx.strokeStyle = '#ffd23f'; pctx.lineWidth = 6; pctx.strokeRect(4,4,632,232);
+  pctx.textAlign = 'center'; pctx.fillStyle = '#fff';
+  pctx.font = 'bold 56px sans-serif';
+  pctx.fillText(`スコア ${score}`, 320, 80);
+  pctx.font = 'bold 40px sans-serif'; pctx.fillStyle = '#9fe8ff';
+  pctx.fillText(playing ? `残り ${Math.ceil(timeLeft)} 秒 ／ 弾 ${ammo}` : panelMsg, 320, 144);
+  pctx.font = '28px sans-serif'; pctx.fillStyle = '#ffd23f';
+  pctx.fillText(`命中 ${hitsCount} / 発射 ${shots}`, 320, 198);
+  panelTex.needsUpdate = true;
+  el('score').textContent = score;
+  el('time').textContent = Math.max(0, Math.ceil(timeLeft));
+  el('ammo').textContent = reloading ? '…' : ammo;
+}
+drawPanel();
+
+// ================= 音 =================
+let actx = null, noiseBuf = null;
+function ensureAudio(){
+  if (!actx){
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.5, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (actx.state === 'suspended') actx.resume();
+}
+function shotSound(){
+  if (!actx) return; const t = actx.currentTime;
+  const src = actx.createBufferSource(); src.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type = 'lowpass';
+  f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.09);
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+  src.connect(f).connect(g).connect(actx.destination); src.start(t); src.stop(t + 0.11);
+  const o = actx.createOscillator(), g2 = actx.createGain();
+  o.type = 'square'; o.frequency.setValueAtTime(720, t);
+  o.frequency.exponentialRampToValueAtTime(160, t + 0.07);
+  g2.gain.setValueAtTime(0.16, t); g2.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+  o.connect(g2).connect(actx.destination); o.start(t); o.stop(t + 0.09);
+}
+function hitSound(bull){
+  if (!actx) return; const t = actx.currentTime;
+  const freqs = bull ? [1318, 1760] : [990];
+  freqs.forEach((fq, i) => {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.value = fq;
+    const st = t + i * 0.07;
+    g.gain.setValueAtTime(0.001, st);
+    g.gain.exponentialRampToValueAtTime(0.3, st + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, st + 0.22);
+    o.connect(g).connect(actx.destination); o.start(st); o.stop(st + 0.24);
+  });
+}
+function clickSound(){
+  if (!actx) return; const t = actx.currentTime;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = 'square'; o.frequency.value = 190;
+  g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.05);
+}
+function vibrate(src, strength = 0.7, ms = 40){
+  try{ const a = src && src.gamepad && src.gamepad.hapticActuators && src.gamepad.hapticActuators[0]; if (a) a.pulse(strength, ms); }catch(_){}
+}
+
+// ================= 的 =================
+function targetTexture(){
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d');
+  const rings = [ [128,'#f4f4f4'], [102,'#e33'], [76,'#f4f4f4'], [50,'#e33'], [24,'#ffd23f'] ];
+  for (const [r, col] of rings){ x.fillStyle = col; x.beginPath(); x.arc(128,128,r,0,Math.PI*2); x.fill(); }
+  x.strokeStyle = '#222'; x.lineWidth = 4; x.beginPath(); x.arc(128,128,126,0,Math.PI*2); x.stroke();
+  return new THREE.CanvasTexture(c);
+}
+const targetTex = targetTexture();
+const TARGET_R = 0.28;
+const targets = [];
+function makeTarget(){
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(TARGET_R, 40),
+    new THREE.MeshStandardMaterial({ map:targetTex, roughness:0.6 }));
+  disc.name = 'disc';
+  const back = new THREE.Mesh(new THREE.CylinderGeometry(TARGET_R + 0.015, TARGET_R + 0.015, 0.03, 40),
+    new THREE.MeshStandardMaterial({ color:0x333a4d, roughness:0.7 }));
+  back.rotation.x = Math.PI/2; back.position.z = -0.02;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 8),
+    new THREE.MeshStandardMaterial({ color:0x555f75 }));
+  pole.position.y = -TARGET_R - 0.3;
+  g.add(back, disc, pole);
+  g.visible = false;
+  scene.add(g);
+  const t = { group:g, disc, active:false, born:0, life:2, moving:false, baseX:0, phase:0, speed:0 };
+  targets.push(t); return t;
+}
+for (let i = 0; i < 5; i++) makeTarget();
+function spawnTarget(now){
+  const t = targets.find(t => !t.active);
+  if (!t) return;
+  // 既存の的と近すぎない位置を選ぶ
+  let x = 0, y = 0, ok = false, tries = 0;
+  while (!ok && tries++ < 12){
+    x = -1.55 + Math.random() * 3.1;
+    y = 0.75 + Math.random() * 1.35;
+    ok = targets.every(o => !o.active || Math.hypot(o.group.position.x - x, o.group.position.y - y) > 0.75);
+  }
+  const elapsed = 60 - timeLeft;
+  t.life = Math.max(1.05, 2.2 - elapsed * 0.02);
+  t.moving = elapsed > 20 && Math.random() < 0.55;
+  t.baseX = x; t.phase = Math.random() * Math.PI * 2;
+  t.speed = 0.5 + Math.random() * 0.5;
+  t.born = now;
+  t.group.position.set(x, y, RANGE_Z + 0.06);
+  t.group.visible = true;
+  t.group.scale.setScalar(0.01);
+  t.active = true;
+}
+function scoreFor(dist){
+  if (dist < 0.055) return 100;
+  if (dist < 0.12) return 50;
+  if (dist < 0.20) return 30;
+  return 10;
+}
+// ヒット表示（浮かぶ得点文字）
+const floaters = [];
+const floaterCanvas = document.createElement('canvas'); floaterCanvas.width = 256; floaterCanvas.height = 128;
+function spawnFloater(pos, text, color = '#ffd23f'){
+  const x = floaterCanvas.getContext('2d');
+  x.clearRect(0,0,256,128);
+  x.fillStyle = color; x.font = 'bold 72px sans-serif'; x.textAlign = 'center';
+  x.fillText(text, 128, 84);
+  const tex = new THREE.CanvasTexture(floaterCanvas);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.275),
+    new THREE.MeshBasicMaterial({ map:tex, transparent:true, depthWrite:false }));
+  m.position.copy(pos); m.position.z += 0.15;
+  scene.add(m);
+  floaters.push({ mesh:m, life:0.8 });
+}
+function stepFloaters(dt){
+  for (let i = floaters.length - 1; i >= 0; i--){
+    const f = floaters[i];
+    f.life -= dt;
+    f.mesh.position.y += dt * 0.55;
+    f.mesh.material.opacity = Math.max(0, f.life / 0.8);
+    if (f.life <= 0){ scene.remove(f.mesh); f.mesh.material.map.dispose(); f.mesh.material.dispose(); floaters.splice(i, 1); }
+  }
+}
+
+// ================= 銃（コントローラー） =================
+let lastShotAt = 0;
+const guns = [], pointers = [], sources = [null, null];
+function makeGun(){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.07, 0.22),
+    new THREE.MeshStandardMaterial({ color:0x2b2f3a, roughness:0.45, metalness:0.5 }));
+  body.position.z = -0.08;
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.16, 10),
+    new THREE.MeshStandardMaterial({ color:0x14161c, roughness:0.35, metalness:0.7 }));
+  barrel.rotation.x = Math.PI/2; barrel.position.z = -0.26;
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.012),
+    new THREE.MeshStandardMaterial({ color:0xffd23f }));
+  tip.position.set(0, 0.045, -0.17);
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8),
+    new THREE.MeshBasicMaterial({ color:0xffcf4d, transparent:true, opacity:0 }));
+  flash.position.z = -0.36; flash.name = 'flash';
+  g.add(body, barrel, tip, flash);
+  return g;
+}
+for (let i = 0; i < 2; i++){
+  const pointer = renderer.xr.getController(i);   // ターゲットレイ空間：-Z が照準方向
+  const gun = makeGun();
+  pointer.add(gun);
+  const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,-0.3), new THREE.Vector3(0,0,-8)]);
+  pointer.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color:0xff8a8a, transparent:true, opacity:0.35 })));
+  rig.add(pointer);
+  pointer.addEventListener('connected', e => sources[i] = e.data);
+  pointer.addEventListener('disconnected', () => sources[i] = null);
+  pointer.addEventListener('selectstart', () => {
+    ensureAudio();
+    const origin = new THREE.Vector3(), dir = new THREE.Vector3(0,0,-1);
+    pointer.getWorldPosition(origin);
+    dir.applyQuaternion(pointer.getWorldQuaternion(new THREE.Quaternion()));
+    if (pressButtonIfHit(origin, dir)) return;
+    if (playing) shoot(origin, dir, sources[i], gun);
+  });
+  pointers.push(pointer); guns.push(gun);
+}
+function startReload(src){
+  if (reloading || ammo === MAG) return;
+  reloading = true; drawPanel();
+  clickSound();
+  setTimeout(() => { ammo = MAG; reloading = false; clickSound(); drawPanel(); }, 800);
+  vibrate(src, 0.4, 30);
+}
+// 中指ボタン（グリップ）でリロードを監視
+function pollReload(){
+  for (let i = 0; i < 2; i++){
+    const src = sources[i];
+    try{
+      const pressed = !!(src && src.gamepad && src.gamepad.buttons && src.gamepad.buttons[1] && src.gamepad.buttons[1].pressed);
+      if (pressed && !pollReload.prev[i]) startReload(src);
+      pollReload.prev[i] = pressed;
+    }catch(_){}
+  }
+}
+pollReload.prev = [false, false];
+
+// ================= VR内ボタン =================
+function makeLabelTexture(text){
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.font = 'bold 60px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(text, 256, 84);
+  return new THREE.CanvasTexture(c);
+}
+const vrButtons = [];
+function makeButton(text, color, onPress){
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.27, 0.05),
+    new THREE.MeshStandardMaterial({ color, roughness:0.5 }));
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.26),
+    new THREE.MeshBasicMaterial({ map:makeLabelTexture(text), transparent:true }));
+  label.position.z = 0.028;
+  g.add(box, label);
+  g.userData = { onPress, box, baseColor:color, lastPress:0 };
+  scene.add(g); vrButtons.push(g); return g;
+}
+function exitVR(){ const s = renderer.xr.getSession(); if (s) s.end(); }
+const btnStart3D = makeButton('▶ スタート', 0x2f9e5f, () => startGame());
+const btnExit3D = makeButton('VR 終了', 0xb23a3a, () => exitVR());
+btnStart3D.position.set(-0.48, 2.32, RANGE_Z + 0.05);
+btnExit3D.position.set(0.48, 2.32, RANGE_Z + 0.05);
+const raycaster = new THREE.Raycaster();
+function pressButtonIfHit(origin, dir){
+  raycaster.set(origin, dir);
+  const hitsRay = raycaster.intersectObjects(vrButtons, true);
+  if (!hitsRay.length) return false;
+  let o = hitsRay[0].object;
+  while (o && !o.userData.onPress) o = o.parent;
+  if (o && performance.now() - o.userData.lastPress > 500){
+    o.userData.lastPress = performance.now();
+    o.userData.box.material.color.set(0xffd23f);
+    setTimeout(() => o.userData.box.material.color.set(o.userData.baseColor), 180);
+    ensureAudio();
+    o.userData.onPress();
+  }
+  return true;
+}
+
+// ================= 発射 =================
+const _hitP = new THREE.Vector3();
+function shoot(origin, dir, src, gun){
+  const nowMs = performance.now();
+  if (nowMs - lastShotAt < 140) return;
+  lastShotAt = nowMs;
+  if (reloading) return;
+  if (ammo <= 0){ clickSound(); spawnFloater(origin.clone().addScaledVector(dir, 1.2), 'リロード!', '#ff8a8a'); return; }
+  ammo--; shots++;
+  shotSound(); vibrate(src, 0.85, 45);
+  if (gun){
+    const flash = gun.getObjectByName('flash');
+    if (flash){ flash.material.opacity = 0.95; setTimeout(() => flash.material.opacity = 0, 45); }
+  }
+  raycaster.set(origin, dir);
+  const discs = targets.filter(t => t.active).map(t => t.disc);
+  const hitsRay = raycaster.intersectObjects(discs, false);
+  if (hitsRay.length){
+    const h = hitsRay[0];
+    const t = targets.find(t => t.disc === h.object);
+    const center = new THREE.Vector3(); t.group.getWorldPosition(center);
+    const dist = _hitP.copy(h.point).sub(center).setZ(0).length();
+    const pts = scoreFor(dist);
+    score += pts; hitsCount++;
+    hitSound(pts === 100);
+    spawnFloater(center, `+${pts}`, pts === 100 ? '#ffd23f' : '#ffffff');
+    t.active = false; t.group.visible = false;
+    vibrate(src, 1.0, 60);
+  }
+  drawPanel();
+}
+
+// ================= ゲーム進行 =================
+let spawnTimer = 0;
+function startGame(){
+  ensureAudio();
+  score = 0; shots = 0; hitsCount = 0; timeLeft = 60; ammo = MAG; reloading = false;
+  spawnTimer = 0;
+  for (const t of targets){ t.active = false; t.group.visible = false; }
+  playing = true;
+  panelMsg = '';
+  drawPanel();
+}
+function endGame(){
+  playing = false;
+  for (const t of targets){ t.active = false; t.group.visible = false; }
+  const acc = shots ? Math.round(hitsCount / shots * 100) : 0;
+  panelMsg = `終了！ 命中率 ${acc}% ／ もう一度はスタート`;
+  drawPanel();
+}
+el('btn-start').onclick = () => startGame();
+el('btn-exit').onclick = () => exitVR();
+// 非VR確認用：クリックでボタン／発射
+renderer.domElement.addEventListener('click', e => {
+  if (renderer.xr.isPresenting) return;
+  ensureAudio();
+  const ndc = new THREE.Vector2((e.clientX/innerWidth)*2-1, -(e.clientY/innerHeight)*2+1);
+  raycaster.setFromCamera(ndc, camera);
+  if (pressButtonIfHit(raycaster.ray.origin, raycaster.ray.direction)) return;
+  if (playing) shoot(raycaster.ray.origin, raycaster.ray.direction, null, null);
+});
+
+// ================= VR入室 =================
+const enterBtn = el('enter');
+(async () => {
+  if (!('xr' in navigator)){ enterBtn.textContent = 'このブラウザは WebXR 非対応です'; return; }
+  try{
+    const ok = await navigator.xr.isSessionSupported('immersive-vr');
+    if (!ok){ enterBtn.textContent = 'この端末では VR モード非対応です'; return; }
+    enterBtn.disabled = false; enterBtn.textContent = '🥽 VR に入る';
+    enterBtn.onclick = async () => {
+      try{
+        const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures:['local-floor','bounded-floor'] });
+        await renderer.xr.setSession(session);
+      }catch(e){ enterBtn.textContent = 'VR を開始できませんでした'; }
+    };
+  }catch(_){ enterBtn.textContent = 'VR 対応を確認できませんでした'; }
+})();
+
+// ================= ループ =================
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = clock.elapsedTime;
+  if (!renderer.xr.isPresenting){
+    camera.position.x = Math.sin(now * 0.22) * 0.4;
+    camera.lookAt(0, 1.4, -6);
+  }
+  pollReload();
+  if (playing){
+    timeLeft -= dt;
+    if (timeLeft <= 0){ timeLeft = 0; endGame(); }
+    else {
+      spawnTimer -= dt;
+      const activeCount = targets.filter(t => t.active).length;
+      if (spawnTimer <= 0 && activeCount < 3){
+        spawnTarget(now);
+        spawnTimer = 0.45 + Math.random() * 0.5;
+      }
+      let dirty = false;
+      for (const t of targets){
+        if (!t.active) continue;
+        const age = now - t.born;
+        const grow = Math.min(1, age / 0.18);
+        t.group.scale.setScalar(grow);
+        if (t.moving) t.group.position.x = t.baseX + Math.sin(now * t.speed * 2 + t.phase) * 0.45;
+        if (age > t.life){ t.active = false; t.group.visible = false; dirty = true; }
+      }
+      // 秒表示の更新
+      if (Math.ceil(timeLeft) !== Number(el('time').textContent)) dirty = true;
+      if (dirty) drawPanel();
+    }
+  }
+  stepFloaters(dt);
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
