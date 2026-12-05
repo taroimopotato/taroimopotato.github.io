@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTMLデモ置き場 — リンク集</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b1020;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+       padding:20px 16px 40px}
+  main{max-width:760px;margin:0 auto}
+  h1{font-size:22px;margin:6px 0 2px}
+  p.sub{color:#9aa7c2;margin:0 0 22px;font-size:14px}
+  h2{font-size:15px;color:#ffd23f;margin:26px 0 10px;letter-spacing:.04em}
+  a.card{display:flex;align-items:center;gap:14px;min-height:72px;margin:10px 0;padding:14px 18px;
+         background:#182238;border:1px solid #2b3a5f;border-radius:14px;color:#eef;text-decoration:none}
+  a.card:active{background:#243457}
+  a.card .icon{font-size:30px;line-height:1}
+  a.card .name{font-size:18px;font-weight:700}
+  a.card .desc{font-size:13px;color:#9aa7c2;margin-top:2px}
+  a.card .arrow{margin-left:auto;font-size:22px;color:#5f7195}
+</style>
+</head>
+<body>
+<main>
+  <h1>🎮 HTMLデモ置き場</h1>
+  <p class="sub">taroimopotato のシミュレーターとブラウザゲーム集。タップで開けます。</p>
+
+  <h2>🔴 シミュレーター</h2>
+  <a class="card" href="3D音響_油路圧力伝播/">
+    <span class="icon">🌊</span>
+    <span><span class="name">3D音響 油路圧力伝播</span>
+    <span class="desc" style="display:block">3D音響FDTDで油路の圧力伝播と伝達関数を確かめる</span></span>
+    <span class="arrow">›</span>
+  </a>
+  <a class="card" href="complex-phasor/">
+    <span class="icon">🌀</span>
+    <span><span class="name">複素フェーザ・デモ</span>
+    <span class="desc" style="display:block">バネマス／アキュムレータ／コイル／キャパシタの応答を触って確かめる</span></span>
+    <span class="arrow">›</span>
+  </a>
+
+  <h2>🔵 ブラウザゲーム</h2>
+  <a class="card" href="2048Blocks/">
+    <span class="icon">🧱</span>
+    <span><span class="name">2048 Blocks（物理版）</span>
+    <span class="desc" style="display:block">物理で積み上がるブロックを合体させて大きくする。形と難易度が選べる</span></span>
+    <span class="arrow">›</span>
+  </a>
+  <a class="card" href="polyrhythm/">
+    <span class="icon">🥁</span>
+    <span><span class="name">ポリリズム・リズムゲーム（2つ版）</span>
+    <span class="desc" style="display:block">左右の多角形の頂点タイミングで叩く。F / J キー、パッド対応</span></span>
+    <span class="arrow">›</span>
+  </a>
+  <a class="card" href="polyrhythm_4/">
+    <span class="icon">🎵</span>
+    <span><span class="name">ポリリズム・リズムゲーム（4つ版）</span>
+    <span class="desc" style="display:block">4つの図形版。D / F / J / K キー、パッド対応</span></span>
+    <span class="arrow">›</span>
+  </a>
+  <a class="card" href="vector_race/">
+    <span class="icon">🏎️</span>
+    <span><span class="name">ベクトルレース</span>
+    <span class="desc" style="display:block">ボールに力のベクトルを与えてトラックを一周する物理ゲーム</span></span>
+    <span class="arrow">›</span>
+  </a>
+
+  <h2>🥽 Quest用ゲーム（WebXR）</h2>
+  <a class="card" href="Quest3_Racket/">
+    <span class="icon">🏓</span>
+    <span><span class="name">VRラケット</span>
+    <span class="desc" style="display:block">コントローラーでボールを打ち返すスカッシュ式。中指ボタンで持ち直し</span></span>
+    <span class="arrow">›</span>
+  </a>
+  <a class="card" href="Quest3_beat/">
+    <span class="icon">⚔️</span>
+    <span><span class="name">VRビート試作</span>
+    <span class="desc" style="display:block">飛んでくるブロックをセイバーで斬る。内蔵曲＋MP3自動譜面</span></span>
+    <span class="arrow">›</span>
+  </a>
+  <a class="card" href="Quest3_shooting/">
+    <span class="icon">🎯</span>
+    <span><span class="name">VR射的</span>
+    <span class="desc" style="display:block">60秒で的を撃つ。中心100点、グリップでリロード</span></span>
+    <span class="arrow">›</span>
+  </a>
+</main>
+</body>
+</html>
