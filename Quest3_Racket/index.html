@@ -3,15 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>WebXR ラケット試作 — ボールを打ち返そう</title>
+<title>WebXR ラケット試作 v2 — 持ち直し＋ボタン付き</title>
 <style>
   html,body{margin:0;padding:0;height:100%;background:#0b1020;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
   #app{position:fixed;inset:0}
   canvas{display:block}
   #hud{position:fixed;left:12px;top:12px;z-index:10;background:rgba(10,14,28,.72);border:1px solid rgba(255,255,255,.18);
-       border-radius:12px;padding:10px 14px;line-height:1.55;font-size:14px;max-width:min(92vw,430px);backdrop-filter:blur(6px)}
+       border-radius:12px;padding:10px 14px;line-height:1.55;font-size:14px;max-width:min(92vw,460px);backdrop-filter:blur(6px)}
   #hud h1{font-size:16px;margin:0 0 4px}
   #hud .score{font-size:20px;font-weight:700}
+  #hud .btns{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+  #hud .btns button{font-size:14px;font-weight:700;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.35);
+       background:#22304d;color:#eef;cursor:pointer}
+  #hud .btns button:active{background:#ffd23f;color:#221a00}
   #enter{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:10;
          font-size:17px;font-weight:700;padding:13px 26px;border-radius:999px;border:0;cursor:pointer;
          background:#ffd23f;color:#221a00;box-shadow:0 6px 24px rgba(0,0,0,.45)}
@@ -26,11 +30,15 @@
 <body>
 <div id="app"></div>
 <div id="hud">
-  <h1>🏓 WebXR ラケット試作</h1>
-  <div class="score">ヒット <span id="hits">0</span> 回 ／ ラリー <span id="rally">0</span></div>
-  <div>Quest 3 のブラウザでこのページを開き、下のボタンから VR に入ってください。<br>
-  コントローラーがラケットになります。飛んでくるボールを打ち返すと、正面の壁で跳ね返って戻ってきます（スカッシュ式）。<br>
-  PC / スマホではマウス・指で動かす予備ラケットで雰囲気を試せます。</div>
+  <h1>🏓 WebXR ラケット試作 v2</h1>
+  <div class="score">ヒット <span id="hits">0</span> 回 ／ ラリー <span id="rally">0</span> ／ ボール <span id="nballs">1</span> 個</div>
+  <div><b>中指ボタン（グリップ）を押している間だけ</b>、ラケットがその手に追従します。離すとラケットはその場に留まるので、手だけ動かして持ち直せます。<br>
+  左手側のパネルにある3つのボタンは、<b>コントローラーの照準（光線）を合わせて人差し指トリガー</b>で押せます（リセット／ボール追加／VR終了）。ボールが床で止まったら自動で出し直します。</div>
+  <div class="btns">
+    <button id="btn-reset">↺ リセット</button>
+    <button id="btn-add">＋ ボール追加</button>
+    <button id="btn-exit">VR終了</button>
+  </div>
 </div>
 <button id="enter" disabled>VR 対応を確認中…</button>
 <div id="note">Three.js + WebXR / 要 HTTPS（GitHub Pages 可）</div>
@@ -45,22 +53,21 @@ scene.background = new THREE.Color(0x0b1020);
 scene.fog = new THREE.Fog(0x0b1020, 9, 16);
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 60);
-const rig = new THREE.Group();               // プレイヤーの立ち位置
+const rig = new THREE.Group();
 rig.position.set(0, 0, 0.6);
 rig.add(camera);
 scene.add(rig);
-camera.position.set(0, 1.6, 2.6);             // 非VRプレビューのカメラ
+camera.position.set(0, 1.6, 2.6);
 camera.lookAt(0, 1.2, -2);
 
 const renderer = new THREE.WebGLRenderer({ antialias:true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.shadowMap.enabled = false;           // 軽さ優先：影は使わない
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 container.appendChild(renderer.domElement);
 
-scene.add(new THREE.HemisphereLight(0xdfeaff, 0x223, 1.1));
+scene.add(new THREE.HemisphereLight(0xdfeaff, 0x223344, 1.1));
 const key = new THREE.DirectionalLight(0xffffff, 1.6);
 key.position.set(2, 4, 1); scene.add(key);
 
@@ -75,9 +82,8 @@ const grid = new THREE.GridHelper(6, 12, 0x3f7d55, 0x2a5a3c);
 grid.position.set(0, 0.002, -1.45); grid.scale.z = 8.6/6; scene.add(grid);
 
 function wall(w, h, color, opacity){
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h),
     new THREE.MeshStandardMaterial({ color, transparent:true, opacity, side:THREE.DoubleSide, roughness:0.9 }));
-  return m;
 }
 const frontWall = wall(ROOM.x*2, ROOM.ceil, 0x33507a, 0.55);
 frontWall.position.set(0, ROOM.ceil/2, ROOM.front); scene.add(frontWall);
@@ -86,7 +92,6 @@ backWall.position.set(0, ROOM.ceil/2, ROOM.back); backWall.rotation.y = Math.PI;
 const leftWall = wall(8.6, ROOM.ceil, 0x2a4460, 0.35);
 leftWall.position.set(-ROOM.x, ROOM.ceil/2, -1.45); leftWall.rotation.y = Math.PI/2; scene.add(leftWall);
 const rightWall = leftWall.clone(); rightWall.position.x = ROOM.x; rightWall.rotation.y = -Math.PI/2; scene.add(rightWall);
-// 正面壁の的（当たると気持ちいい目印）
 const target = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.42, 40),
   new THREE.MeshBasicMaterial({ color:0xffd23f, side:THREE.DoubleSide }));
 target.position.set(0, 1.4, ROOM.front + 0.01); scene.add(target);
@@ -94,7 +99,9 @@ const target2 = new THREE.Mesh(new THREE.RingGeometry(0.10, 0.16, 32),
   new THREE.MeshBasicMaterial({ color:0xff6b6b, side:THREE.DoubleSide }));
 target2.position.copy(target.position); scene.add(target2);
 
-// ---------- VR内スコア看板 ----------
+// ---------- スコア ----------
+let hits = 0, rally = 0, bestRally = 0;
+const elHits = document.getElementById('hits'), elRally = document.getElementById('rally'), elBalls = document.getElementById('nballs');
 const hudCanvas = document.createElement('canvas'); hudCanvas.width = 512; hudCanvas.height = 192;
 const hudCtx = hudCanvas.getContext('2d');
 const hudTex = new THREE.CanvasTexture(hudCanvas);
@@ -109,45 +116,66 @@ function drawHud(){
   hudCtx.font = 'bold 40px sans-serif'; hudCtx.fillStyle = '#9fe8ff';
   hudCtx.fillText(`ラリー ${rally} ／ 最高 ${bestRally}`, 256, 148);
   hudTex.needsUpdate = true;
+  elHits.textContent = hits; elRally.textContent = rally;
+  elBalls.textContent = balls.filter(b => b.live).length || balls.length;
 }
 
-// ---------- ボール ----------
-const BALL_R = 0.11;
-const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 28, 20),
-  new THREE.MeshStandardMaterial({ color:0xffd23f, roughness:0.35, emissive:0x443300 }));
-scene.add(ball);
-const ballPos = new THREE.Vector3(), ballVel = new THREE.Vector3();
-let hits = 0, rally = 0, bestRally = 0, ballLive = false, respawnTimer = 0;
-
-function serve(){
-  ballPos.set((Math.random()*1.6-0.8), 1.25 + Math.random()*0.45, ROOM.front + 0.35);
-  ballVel.set((Math.random()*0.7-0.35), 1.1 + Math.random()*0.4, 3.1 + Math.random()*0.5); // プレイヤーへ
-  ballLive = true;
+// ---------- ボール（複数対応） ----------
+const BALL_R = 0.11, MAX_BALLS = 5;
+const balls = [];
+function createBall(isMain){
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 28, 20),
+    new THREE.MeshStandardMaterial({ color: isMain ? 0xffd23f : 0x7ee08a, roughness:0.35, emissive:0x332200 }));
+  scene.add(mesh);
+  const b = { mesh, isMain, pos:new THREE.Vector3(0,-1,0), vel:new THREE.Vector3(),
+              live:false, respawnTimer:0, stuckTime:0 };
+  balls.push(b); return b;
 }
-serve();
+function serveBall(b){
+  b.pos.set((Math.random()*1.6-0.8), 1.25 + Math.random()*0.45, ROOM.front + 0.35);
+  b.vel.set((Math.random()*0.7-0.35), 1.1 + Math.random()*0.4, 3.1 + Math.random()*0.5);
+  b.live = true; b.stuckTime = 0; b.mesh.visible = true;
+}
+const mainBall = createBall(true);
+serveBall(mainBall);
+function addBall(){
+  if (balls.length >= MAX_BALLS){ flashButton(btnAdd3D, 0xff5555); return; }
+  serveBall(createBall(false)); drawHud();
+}
+function resetAll(){
+  for (let i = balls.length - 1; i >= 0; i--){
+    if (!balls[i].isMain){ scene.remove(balls[i].mesh); balls.splice(i, 1); }
+  }
+  rally = 0; serveBall(mainBall); drawHud();
+}
 
 // ---------- ラケット ----------
 function makeRacket(color){
   const g = new THREE.Group();
   const face = new THREE.Mesh(new THREE.CircleGeometry(0.28, 36),
     new THREE.MeshStandardMaterial({ color, side:THREE.DoubleSide, roughness:0.6 }));
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.016, 10, 40),
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.017, 10, 40),
     new THREE.MeshStandardMaterial({ color:0xf2f2f2, roughness:0.4 }));
   const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.024, 0.17, 12),
     new THREE.MeshStandardMaterial({ color:0x8a5a2b, roughness:0.8 }));
   handle.position.y = -0.36;
   g.add(face, rim, handle);
-  g.userData = { prev:new THREE.Vector3(), vel:new THREE.Vector3(), cooldown:0, ready:false };
+  g.userData = { prev:new THREE.Vector3(), vel:new THREE.Vector3(), cooldown:0,
+                 rim, holding:false, offsetPos:new THREE.Vector3(), offsetQuat:new THREE.Quaternion() };
   return g;
 }
-const rackets = [];
+// XR用ラケットはシーン直下に置く（＝離すとその場に留まれる）
+const xrRackets = [], grips = [];
+const startPos = [ new THREE.Vector3(0.34, 1.22, -0.15), new THREE.Vector3(-0.34, 1.22, -0.15) ];
 for (let i = 0; i < 2; i++){
   const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
   const racket = makeRacket(i === 0 ? 0xff6b6b : 0x4ecdc4);
-  grip.add(racket); rig.add(grip);
-  grip.addEventListener('connected', e => { racket.userData.source = e.data; racket.userData.ready = true; });
-  grip.addEventListener('disconnected', () => { racket.userData.ready = false; });
-  rackets.push(racket);
+  racket.position.copy(startPos[i]);
+  scene.add(racket);
+  grip.addEventListener('connected', e => { racket.userData.source = e.data; });
+  grip.addEventListener('disconnected', () => { racket.userData.source = null; racket.userData.holding = false; });
+  grips.push(grip); xrRackets.push(racket);
 }
 // 非VR用：マウス/タッチで動かす予備ラケット
 const mouseRacket = makeRacket(0xffd23f);
@@ -158,9 +186,33 @@ addEventListener('pointermove', e => {
   mouseTarget.x = (e.clientX/innerWidth - 0.5) * 3.4;
   mouseTarget.y = (0.5 - e.clientY/innerHeight) * 2.2 + 1.3;
 });
-rackets.push(mouseRacket);
+const allRackets = [...xrRackets, mouseRacket];
 
-// ---------- 音（ヒット時の小さなポンッ） ----------
+// 持ち直し（クラッチ）：中指ボタン（グリップ／squeeze = buttons[1]）を押した瞬間の相対姿勢を保持し、押している間だけ追従
+const _gp = new THREE.Vector3(), _gq = new THREE.Quaternion(), _inv = new THREE.Quaternion();
+function updateClutch(racket, grip){
+  const src = racket.userData.source;
+  let pressed = false;
+  try{ pressed = !!(src && src.gamepad && src.gamepad.buttons && src.gamepad.buttons[1] && src.gamepad.buttons[1].pressed); }catch(_){}
+  grip.getWorldPosition(_gp); grip.getWorldQuaternion(_gq);
+  const u = racket.userData;
+  if (pressed && !u.holding){
+    // 掴んだ瞬間：今のラケット姿勢と手の相対関係を記録（ラケットは吸着しない）
+    _inv.copy(_gq).invert();
+    u.offsetPos.copy(racket.position).sub(_gp).applyQuaternion(_inv);
+    u.offsetQuat.copy(_inv).multiply(racket.quaternion);
+    u.holding = true;
+    u.rim.material.color.set(0xffd23f);           // 保持中は縁が黄色
+  } else if (pressed && u.holding){
+    racket.quaternion.copy(_gq).multiply(u.offsetQuat);
+    racket.position.copy(_gp).add(u.offsetPos.clone().applyQuaternion(_gq));
+  } else if (!pressed && u.holding){
+    u.holding = false;                            // 離したらその場に留まる
+    u.rim.material.color.set(0xf2f2f2);
+  }
+}
+
+// ---------- 音と振動 ----------
 let audioCtx = null;
 function pong(vol = 0.25){
   try{
@@ -170,79 +222,170 @@ function pong(vol = 0.25){
     g.gain.setValueAtTime(vol, audioCtx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.09);
     o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.1);
-  }catch(_){ /* 音が出なくても続行 */ }
+  }catch(_){}
 }
 function vibrate(racket){
   const src = racket.userData.source;
   try{
     const act = src && src.gamepad && src.gamepad.hapticActuators && src.gamepad.hapticActuators[0];
     if (act) act.pulse(0.9, 45);
-  }catch(_){ /* 振動非対応でも続行 */ }
+  }catch(_){}
 }
 
 // ---------- 衝突判定：ボール × ラケット（面） ----------
-const _wp = new THREE.Vector3(), _n = new THREE.Vector3(), _proj = new THREE.Vector3(), _rel = new THREE.Vector3();
-function hitRacket(racket, dt){
+const _wp = new THREE.Vector3(), _n = new THREE.Vector3(), _proj = new THREE.Vector3(), _tmp = new THREE.Vector3(), _rq = new THREE.Quaternion();
+function hitRacket(racket, b, dt){
   racket.getWorldPosition(_wp);
   const u = racket.userData;
-  if (u.ready === false && racket !== mouseRacket) { u.prev.copy(_wp); return; }
-  // コントローラーの速度（前フレームとの差分、少し平滑化）
-  if (dt > 0) _rel.copy(_wp).sub(u.prev).divideScalar(dt);
-  u.vel.lerp(_rel, 0.65);
+  if (dt > 0) _tmp.copy(_wp).sub(u.prev).divideScalar(dt);
+  u.vel.lerp(_tmp, 0.65);
   u.prev.copy(_wp);
   u.cooldown = Math.max(0, u.cooldown - dt);
-  if (!ballLive || u.cooldown > 0) return;
-
-  _n.set(0,0,1).applyQuaternion(racket.getWorldQuaternion(new THREE.Quaternion()));
-  // 法線はボールのいる側へ向ける
-  const toBall = _rel.copy(ballPos).sub(_wp);
-  if (_n.dot(toBall) < 0) _n.negate();
-  const d = toBall.dot(_n);                                   // 面までの符号付き距離
-  _proj.copy(ballPos).addScaledVector(_n, -d);              // 面への投影点
+  if (!b.live || u.cooldown > 0) return;
+  _n.set(0,0,1).applyQuaternion(racket.getWorldQuaternion(_rq));
+  const d0 = _tmp.copy(b.pos).sub(_wp).dot(_n);
+  if (d0 < 0) _n.negate();
+  const d = _tmp.copy(b.pos).sub(_wp).dot(_n);
+  _proj.copy(b.pos).addScaledVector(_n, -d);
   const radial = _proj.distanceTo(_wp);
-  const relVel = _rel.copy(ballVel).sub(u.vel);
+  const relVel = _tmp.copy(b.vel).sub(u.vel);
   const vn = relVel.dot(_n);
   if (Math.abs(d) < BALL_R + 0.035 && radial < 0.28 + BALL_R*0.6 && vn < 0){
-    // 反射：相対速度の法線成分を跳ね返し、ラケットの速度を少し上乗せ
     relVel.addScaledVector(_n, -(1 + 0.92) * vn);
-    ballVel.copy(relVel).addScaledVector(u.vel, 1.12);
-    if (ballVel.length() > 11) ballVel.setLength(11);        // 暴走防止
-    ballPos.copy(_proj).addScaledVector(_n, BALL_R + 0.04);  // めり込み解消
+    b.vel.copy(relVel).addScaledVector(u.vel, 1.12);
+    if (b.vel.length() > 11) b.vel.setLength(11);
+    b.pos.copy(_proj).addScaledVector(_n, BALL_R + 0.04);
     u.cooldown = 0.12;
     hits++; rally++; bestRally = Math.max(bestRally, rally);
-    document.getElementById('hits').textContent = hits;
-    document.getElementById('rally').textContent = rally;
     drawHud(); pong(); vibrate(racket);
     target.scale.setScalar(1.25); setTimeout(()=>target.scale.setScalar(1), 90);
   }
 }
 
-// ---------- 物理 ----------
-const GRAV = -6.0;   // 少しふんわり（実重力より弱くして打ちやすく）
-function stepBall(dt){
-  if (!ballLive){
-    respawnTimer -= dt; if (respawnTimer <= 0) serve();
-    ball.visible = false; return;
+// ---------- ボールの物理 ----------
+const GRAV = -6.0;
+function stepBall(b, dt){
+  if (!b.live){
+    if (b.isMain){ b.respawnTimer -= dt; if (b.respawnTimer <= 0){ serveBall(b); drawHud(); } }
+    b.mesh.visible = false; return;
   }
-  ball.visible = true;
-  ballVel.y += GRAV * dt;
-  ballPos.addScaledVector(ballVel, dt);
-  // 床
-  if (ballPos.y < BALL_R){ ballPos.y = BALL_R; ballVel.y = Math.abs(ballVel.y) * 0.82; ballVel.x *= 0.985; ballVel.z *= 0.985; if (Math.abs(ballVel.y) > 0.8) pong(0.08); }
-  if (ballPos.y > ROOM.ceil - BALL_R){ ballPos.y = ROOM.ceil - BALL_R; ballVel.y = -Math.abs(ballVel.y) * 0.8; }
-  // 左右
-  if (ballPos.x < -ROOM.x + BALL_R){ ballPos.x = -ROOM.x + BALL_R; ballVel.x = Math.abs(ballVel.x) * 0.85; }
-  if (ballPos.x >  ROOM.x - BALL_R){ ballPos.x =  ROOM.x - BALL_R; ballVel.x = -Math.abs(ballVel.x) * 0.85; }
-  // 正面の壁（打ち返したボールが跳ね返ってくる）
-  if (ballPos.z < ROOM.front + BALL_R){ ballPos.z = ROOM.front + BALL_R; ballVel.z = Math.abs(ballVel.z) * 0.88; pong(0.12); }
-  // 後ろへ抜けたらミス → 少し置いて再サーブ
-  if (ballPos.z > ROOM.back){
-    rally = 0; document.getElementById('rally').textContent = 0; drawHud();
-    ballLive = false; respawnTimer = 0.9;
+  b.vel.y += GRAV * dt;
+  b.pos.addScaledVector(b.vel, dt);
+  if (b.pos.y < BALL_R){ b.pos.y = BALL_R; b.vel.y = Math.abs(b.vel.y) * 0.82; b.vel.x *= 0.985; b.vel.z *= 0.985; if (Math.abs(b.vel.y) > 0.8) pong(0.08); }
+  if (b.pos.y > ROOM.ceil - BALL_R){ b.pos.y = ROOM.ceil - BALL_R; b.vel.y = -Math.abs(b.vel.y) * 0.8; }
+  if (b.pos.x < -ROOM.x + BALL_R){ b.pos.x = -ROOM.x + BALL_R; b.vel.x = Math.abs(b.vel.x) * 0.85; }
+  if (b.pos.x >  ROOM.x - BALL_R){ b.pos.x =  ROOM.x - BALL_R; b.vel.x = -Math.abs(b.vel.x) * 0.85; }
+  if (b.pos.z < ROOM.front + BALL_R){ b.pos.z = ROOM.front + BALL_R; b.vel.z = Math.abs(b.vel.z) * 0.88; pong(0.12); }
+  if (b.pos.z > ROOM.back){
+    if (b.isMain){ rally = 0; b.live = false; b.respawnTimer = 0.9; }
+    else { b.live = false; const i = balls.indexOf(b); if (i >= 0){ scene.remove(b.mesh); balls.splice(i, 1); } }
+    drawHud(); return;
   }
-  ball.position.copy(ballPos);
-  ball.rotation.x += ballVel.z * dt * 2; ball.rotation.z -= ballVel.x * dt * 2;
+  // 床の上で止まってしまったら自動で救済
+  if (b.pos.y <= BALL_R + 0.005 && b.vel.length() < 0.25){
+    b.stuckTime += dt;
+    if (b.stuckTime > 1.6){
+      if (b.isMain){ serveBall(b); }
+      else { b.live = false; const i = balls.indexOf(b); if (i >= 0){ scene.remove(b.mesh); balls.splice(i, 1); } }
+      drawHud(); return;
+    }
+  } else b.stuckTime = 0;
+  b.mesh.position.copy(b.pos);
+  b.mesh.rotation.x += b.vel.z * dt * 2; b.mesh.rotation.z -= b.vel.x * dt * 2;
 }
+
+// ---------- VR内 3Dボタン（照準＋人差し指トリガーで押す） ----------
+function makeLabelTexture(text){
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgba(0,0,0,0)'; x.fillRect(0,0,512,160);
+  x.fillStyle = '#fff'; x.font = 'bold 62px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(text, 256, 84);
+  return new THREE.CanvasTexture(c);
+}
+const vrButtons = [];
+function makeButton(text, color, onPress){
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.115, 0.045),
+    new THREE.MeshStandardMaterial({ color, roughness:0.5 }));
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.10),
+    new THREE.MeshBasicMaterial({ map:makeLabelTexture(text), transparent:true }));
+  label.position.z = 0.024;
+  g.add(box, label);
+  g.userData = { onPress, cooldown:0, box, baseColor:color };
+  scene.add(g); vrButtons.push(g); return g;
+}
+function flashButton(btn, color = 0xffd23f){
+  if (!btn) return;
+  btn.userData.box.material.color.set(color);
+  setTimeout(()=>btn.userData.box.material.color.set(btn.userData.baseColor), 180);
+}
+function exitVR(){
+  const s = renderer.xr.getSession();
+  if (s) s.end();
+}
+const btnReset3D = makeButton('↺ リセット', 0x2a6fb2, () => resetAll());
+const btnAdd3D   = makeButton('＋ ボール追加', 0x2f9e5f, () => addBall());
+const btnExit3D  = makeButton('VR 終了', 0xb23a3a, () => exitVR());
+// パネル配置：左手側・腰〜胸の高さ、プレイヤーを向く
+const panelPos = [ new THREE.Vector3(-0.88, 1.32, -0.55), new THREE.Vector3(-0.88, 1.16, -0.55), new THREE.Vector3(-0.88, 1.00, -0.55) ];
+[btnReset3D, btnAdd3D, btnExit3D].forEach((b, i) => {
+  b.position.copy(panelPos[i]);
+  b.lookAt(0, 1.25, 0.9);
+});
+const panelBack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.52, 0.02),
+  new THREE.MeshStandardMaterial({ color:0x141c30, roughness:0.8 }));
+panelBack.position.set(-0.88, 1.16, -0.575); panelBack.lookAt(0, 1.25, 0.9); scene.add(panelBack);
+
+function pressButton(btn){
+  if (!btn || btn.userData.cooldown > 0) return;
+  btn.userData.cooldown = 0.5;
+  flashButton(btn);
+  pong(0.18);
+  btn.userData.onPress();
+}
+function updateButtons(dt){
+  for (const btn of vrButtons) btn.userData.cooldown = Math.max(0, btn.userData.cooldown - dt);
+}
+// 照準レイ＋人差し指トリガー（select）でボタンを押す
+const raycaster = new THREE.Raycaster();
+const _mat = new THREE.Matrix4();
+function pickButton(origin, direction){
+  raycaster.set(origin, direction);
+  const hitsRay = raycaster.intersectObjects(vrButtons, true);
+  if (!hitsRay.length) return null;
+  let o = hitsRay[0].object;
+  while (o && !o.userData.onPress) o = o.parent;
+  return o;
+}
+for (let i = 0; i < 2; i++){
+  const pointer = renderer.xr.getController(i);   // ターゲットレイ空間（照準の向き）
+  const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0), new THREE.Vector3(0,0,-3)]);
+  const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color:0x9fe8ff, transparent:true, opacity:0.55 }));
+  pointer.add(line);
+  rig.add(pointer);
+  pointer.addEventListener('selectstart', () => {
+    const origin = new THREE.Vector3(), dir = new THREE.Vector3(0,0,-1);
+    pointer.getWorldPosition(origin);
+    dir.applyQuaternion(pointer.getWorldQuaternion(new THREE.Quaternion()));
+    pressButton(pickButton(origin, dir));
+  });
+}
+// 非VR確認用：画面クリックでも3Dボタンを押せる
+renderer.domElement.addEventListener('click', e => {
+  if (renderer.xr.isPresenting) return;
+  const ndc = new THREE.Vector2((e.clientX/innerWidth)*2-1, -(e.clientY/innerHeight)*2+1);
+  raycaster.setFromCamera(ndc, camera);
+  const hitsRay = raycaster.intersectObjects(vrButtons, true);
+  if (!hitsRay.length) return;
+  let o = hitsRay[0].object;
+  while (o && !o.userData.onPress) o = o.parent;
+  pressButton(o);
+});
+// 画面側ボタン（非VR用・VR中は見えない）
+document.getElementById('btn-reset').onclick = () => resetAll();
+document.getElementById('btn-add').onclick = () => addBall();
+document.getElementById('btn-exit').onclick = () => exitVR();
 
 // ---------- VR 入室ボタン ----------
 const enterBtn = document.getElementById('enter');
@@ -268,7 +411,6 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (!renderer.xr.isPresenting){
-    // 非VRプレビュー：カメラをゆっくり左右に振って雰囲気を出す＋予備ラケットを追随
     const t = clock.elapsedTime;
     camera.position.x = Math.sin(t * 0.25) * 0.5;
     camera.lookAt(0, 1.2, -2);
@@ -277,8 +419,10 @@ renderer.setAnimationLoop(() => {
   } else {
     mouseRacket.visible = false;
   }
-  for (const r of rackets) hitRacket(r, dt);
-  stepBall(dt);
+  for (let i = 0; i < 2; i++) updateClutch(xrRackets[i], grips[i]);
+  for (const r of allRackets) for (const b of [...balls]) hitRacket(r, b, dt);
+  for (const b of [...balls]) stepBall(b, dt);
+  updateButtons(dt);
   renderer.render(scene, camera);
 });
 addEventListener('resize', () => {
