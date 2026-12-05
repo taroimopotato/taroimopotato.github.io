@@ -118,11 +118,15 @@ function makeSaber(color){
   handle.position.y = 0.08;
   const bladeMat = new THREE.MeshBasicMaterial({ color });
   const blade = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.95, 0.038), bladeMat);
-  blade.position.y = 0.18 + 0.475;
+  blade.position.y = 0.55;
   const glow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.95, 0.075),
     new THREE.MeshBasicMaterial({ color, transparent:true, opacity:0.28 }));
   glow.position.copy(blade.position);
-  g.add(handle, blade, glow);
+  // 刃はグリップの -Z（まっすぐ前に向けた方向）へ出す：ピボットを X軸まわりに -90°回す
+  const pivot = new THREE.Group();
+  pivot.rotation.x = -Math.PI / 2;
+  pivot.add(blade, glow);
+  g.add(handle, pivot);
   g.userData = { prev:new THREE.Vector3(), vel:new THREE.Vector3(), source:null };
   return g;
 }
@@ -136,7 +140,7 @@ for (let i = 0; i < 2; i++){
   grip.addEventListener('connected', e => {
     saber.userData.source = e.data;
     const c = e.data.handedness === 'left' ? 0x19d3ff : 0xff3d7e;
-    saber.children.forEach(ch => { if (ch.material && ch.material.color && ch.geometry.type === 'BoxGeometry') ch.material = new THREE.MeshBasicMaterial({ color:c, transparent: ch.material.transparent, opacity: ch.material.opacity }); });
+    saber.traverse(ch => { if (ch.isMesh && ch.geometry.type === 'BoxGeometry') ch.material = new THREE.MeshBasicMaterial({ color:c, transparent: ch.material.transparent, opacity: ch.material.opacity }); });
   });
   grip.addEventListener('disconnected', () => saber.userData.source = null);
   grips.push(grip); sabers.push(saber);
@@ -220,7 +224,7 @@ function tryCut(){
     const p = n.mesh.position;
     for (const s of sabers){
       s.getWorldPosition(_base);
-      _up.set(0, 1, 0).applyQuaternion(s.getWorldQuaternion(new THREE.Quaternion()));
+      _up.set(0, 0, -1).applyQuaternion(s.getWorldQuaternion(new THREE.Quaternion()));
       _tip.copy(_base).addScaledVector(_up, 1.1);
       const speed = s.userData.vel.length();
       if (speed > 1.1 && segPointDist(_base, _tip, p) < NOTE * 0.78){
@@ -228,7 +232,7 @@ function tryCut(){
         score += 100 + Math.min(combo, 50) * 2;
         combo++; bestCombo = Math.max(bestCombo, combo);
         spawnHalves(p, n.mesh.material, s.userData.vel);
-        vibrate(s); blip();
+        vibrate(s, 1.0, 85); setTimeout(() => vibrate(s, 0.7, 45), 70); blip();
         removeNote(i);
         drawPanel();
         break;
@@ -251,12 +255,30 @@ function ensureAudio(){
 }
 function blip(){
   if (!actx) return;
-  const o = actx.createOscillator(), g = actx.createGain();
-  o.type = 'triangle'; o.frequency.setValueAtTime(880 + Math.random()*220, actx.currentTime);
-  o.frequency.exponentialRampToValueAtTime(220, actx.currentTime + 0.08);
-  g.gain.setValueAtTime(0.18, actx.currentTime);
-  g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.09);
-  o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.1);
+  const t = actx.currentTime;
+  // ズバッ：ノイズの帯域を上から下へ掃引する「斬撃音」
+  const src = actx.createBufferSource(); src.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.1;
+  f.frequency.setValueAtTime(3400, t);
+  f.frequency.exponentialRampToValueAtTime(280, t + 0.14);
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.65, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+  src.connect(f).connect(g).connect(actx.destination); src.start(t); src.stop(t + 0.17);
+  // 芯の音：短い下降音で「手応え」を足す
+  const o = actx.createOscillator(), g2 = actx.createGain();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(620 + Math.random()*120, t);
+  o.frequency.exponentialRampToValueAtTime(140, t + 0.09);
+  g2.gain.setValueAtTime(0.20, t);
+  g2.gain.exponentialRampToValueAtTime(0.001, t + 0.10);
+  o.connect(g2).connect(actx.destination); o.start(t); o.stop(t + 0.11);
+  // 低いドンッ：斬れた物の重み
+  const o2 = actx.createOscillator(), g3 = actx.createGain();
+  o2.type = 'sine'; o2.frequency.setValueAtTime(150, t);
+  o2.frequency.exponentialRampToValueAtTime(55, t + 0.10);
+  g3.gain.setValueAtTime(0.35, t);
+  g3.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+  o2.connect(g3).connect(actx.destination); o2.start(t); o2.stop(t + 0.13);
 }
 
 // ---- 内蔵曲：ステップシーケンサ（BPM 116、16小節） ----
