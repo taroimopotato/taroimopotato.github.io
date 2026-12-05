@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>WebXR ビート試作 — 飛んでくるブロックを斬る</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#07060e;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  #hud{position:fixed;left:12px;top:12px;z-index:10;background:rgba(10,10,24,.75);border:1px solid rgba(255,255,255,.18);
+       border-radius:12px;padding:10px 14px;line-height:1.55;font-size:14px;max-width:min(94vw,480px);backdrop-filter:blur(6px)}
+  #hud h1{font-size:16px;margin:0 0 4px}
+  #hud .score{font-size:20px;font-weight:700}
+  #hud .row{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #hud button{font-size:14px;font-weight:700;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.35);
+       background:#262048;color:#eef;cursor:pointer}
+  #hud button.primary{background:#ffd23f;color:#221a00;border:0}
+  #hud button:disabled{opacity:.45;cursor:default}
+  #hud input[type=file]{font-size:12px;max-width:210px}
+  #enter{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:10;
+         font-size:17px;font-weight:700;padding:13px 26px;border-radius:999px;border:0;cursor:pointer;
+         background:#ffd23f;color:#221a00;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+  #enter:disabled{background:#556;color:#ccd;cursor:default}
+  #note{position:fixed;right:12px;bottom:12px;z-index:10;font-size:12px;color:#aab;background:rgba(10,10,24,.6);
+        padding:6px 10px;border-radius:8px}
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <h1>⚔️ WebXR ビート試作</h1>
+  <div class="score">スコア <span id="score">0</span> ／ コンボ <span id="combo">0</span> ／ ミス <span id="miss">0</span></div>
+  <div>両手のセイバーで、音楽に合わせて飛んでくるブロックを斬ってください。色は左右の目安で、どちらのセイバーで斬ってもOK。斬るには刃を速く振る必要があります。<br>
+  VR内では<b>トリガーを引くと内蔵曲でスタート</b>します。</div>
+  <div class="row">
+    <button id="btn-builtin" class="primary">▶ 内蔵曲でスタート</button>
+    <button id="btn-stop">■ 停止</button>
+  </div>
+  <div class="row">
+    <input type="file" id="file" accept="audio/*">
+    <button id="btn-mp3" disabled>▶ MP3でスタート</button>
+    <span id="mp3info" style="font-size:12px;color:#aab">MP3を選ぶと自動で譜面を作ります</span>
+  </div>
+</div>
+<button id="enter" disabled>VR 対応を確認中…</button>
+<div id="note">Three.js + WebXR / 要 HTTPS（GitHub Pages 可）</div>
+<audio id="mp3" preload="auto" style="display:none"></audio>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ================= 基本 =================
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07060e);
+scene.fog = new THREE.Fog(0x07060e, 8, 20);
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 60);
+const rig = new THREE.Group(); scene.add(rig); rig.add(camera);
+camera.position.set(0, 1.55, 2.8); camera.lookAt(0, 1.3, -4);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.getElementById('app').appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xcfd8ff, 0x181028, 1.2));
+const dl = new THREE.DirectionalLight(0xffffff, 1.4); dl.position.set(2,4,2); scene.add(dl);
+
+// ステージ：床グリッドと両サイドのネオン帯、足元の台
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 22),
+  new THREE.MeshStandardMaterial({ color:0x11142a, roughness:0.9 }));
+floor.rotation.x = -Math.PI/2; floor.position.set(0, 0, -8); scene.add(floor);
+const grid = new THREE.GridHelper(4.4, 8, 0x3a4a8a, 0x232a52);
+grid.position.set(0, 0.002, -0.2); grid.scale.z = 0.5; scene.add(grid);
+for (const sx of [-1, 1]){
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 20),
+    new THREE.MeshBasicMaterial({ color: sx < 0 ? 0x19d3ff : 0xff3d7e }));
+  strip.position.set(sx * 1.15, 0.03, -8); scene.add(strip);
+  const rail = strip.clone(); rail.position.y = 2.15; scene.add(rail);
+}
+const platform = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.04, 1.5),
+  new THREE.MeshStandardMaterial({ color:0x1c2140, roughness:0.7 }));
+platform.position.set(0, 0.02, 0); scene.add(platform);
+
+// ================= スコア看板 =================
+let score = 0, combo = 0, bestCombo = 0, miss = 0;
+const el = id => document.getElementById(id);
+const panelCanvas = document.createElement('canvas'); panelCanvas.width = 640; panelCanvas.height = 240;
+const pctx = panelCanvas.getContext('2d');
+const panelTex = new THREE.CanvasTexture(panelCanvas);
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.86),
+  new THREE.MeshBasicMaterial({ map:panelTex, transparent:true }));
+panel.position.set(0, 2.6, -6.5); scene.add(panel);
+let panelMsg = 'トリガーでスタート（内蔵曲）';
+function drawPanel(){
+  pctx.fillStyle = 'rgba(6,8,20,0.88)'; pctx.fillRect(0,0,640,240);
+  pctx.strokeStyle = '#19d3ff'; pctx.lineWidth = 6; pctx.strokeRect(4,4,632,232);
+  pctx.textAlign = 'center'; pctx.fillStyle = '#fff';
+  pctx.font = 'bold 58px sans-serif';
+  pctx.fillText(`スコア ${score}`, 320, 82);
+  pctx.font = 'bold 42px sans-serif'; pctx.fillStyle = '#ffd23f';
+  pctx.fillText(`コンボ ${combo} ／ ミス ${miss}`, 320, 146);
+  pctx.font = '28px sans-serif'; pctx.fillStyle = '#9fe8ff';
+  pctx.fillText(panelMsg, 320, 200);
+  panelTex.needsUpdate = true;
+  el('score').textContent = score; el('combo').textContent = combo; el('miss').textContent = miss;
+}
+drawPanel();
+
+// ================= セイバー =================
+function makeSaber(color){
+  const g = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.20, 10),
+    new THREE.MeshStandardMaterial({ color:0x22242c, roughness:0.5, metalness:0.6 }));
+  handle.position.y = 0.08;
+  const bladeMat = new THREE.MeshBasicMaterial({ color });
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.95, 0.038), bladeMat);
+  blade.position.y = 0.18 + 0.475;
+  const glow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.95, 0.075),
+    new THREE.MeshBasicMaterial({ color, transparent:true, opacity:0.28 }));
+  glow.position.copy(blade.position);
+  g.add(handle, blade, glow);
+  g.userData = { prev:new THREE.Vector3(), vel:new THREE.Vector3(), source:null };
+  return g;
+}
+const sabers = [], grips = [];
+const saberColors = [0xff3d7e, 0x19d3ff];   // index 0/1（接続時に handedness で色を付け直す）
+for (let i = 0; i < 2; i++){
+  const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
+  const saber = makeSaber(saberColors[i]);
+  grip.add(saber);
+  grip.addEventListener('connected', e => {
+    saber.userData.source = e.data;
+    const c = e.data.handedness === 'left' ? 0x19d3ff : 0xff3d7e;
+    saber.children.forEach(ch => { if (ch.material && ch.material.color && ch.geometry.type === 'BoxGeometry') ch.material = new THREE.MeshBasicMaterial({ color:c, transparent: ch.material.transparent, opacity: ch.material.opacity }); });
+  });
+  grip.addEventListener('disconnected', () => saber.userData.source = null);
+  grips.push(grip); sabers.push(saber);
+}
+const _sv = new THREE.Vector3();
+function updateSaberVel(dt){
+  for (const s of sabers){
+    s.getWorldPosition(_sv);
+    const u = s.userData;
+    if (dt > 0 && u.prev.lengthSq() > 0) u.vel.lerp(_sv.clone().sub(u.prev).divideScalar(dt), 0.7);
+    u.prev.copy(_sv);
+  }
+}
+function vibrate(saber, strength = 0.8, ms = 50){
+  const src = saber.userData.source;
+  try{ const a = src && src.gamepad && src.gamepad.hapticActuators && src.gamepad.hapticActuators[0]; if (a) a.pulse(strength, ms); }catch(_){}
+}
+
+// ================= ノーツ =================
+const LANES_X = [-0.54, -0.18, 0.18, 0.54];
+const ROWS_Y  = [0.92, 1.28, 1.64];
+const NOTE = 0.30, SPEED = 4.6, TRAVEL = 3.0;   // 到着の3秒前に出現
+const noteGeo = new THREE.BoxGeometry(NOTE, NOTE, NOTE);
+const noteMats = {
+  L: new THREE.MeshStandardMaterial({ color:0x0e6d8c, emissive:0x19d3ff, emissiveIntensity:0.55, roughness:0.35 }),
+  R: new THREE.MeshStandardMaterial({ color:0x8c1440, emissive:0xff3d7e, emissiveIntensity:0.55, roughness:0.35 })
+};
+const dotGeo = new THREE.PlaneGeometry(0.11, 0.11);
+const dotMat = new THREE.MeshBasicMaterial({ color:0xffffff });
+let chart = [];           // {t, x, y}
+let duration = 0;
+let spawnIdx = 0;
+const active = [];        // {mesh, t, cut}
+function spawnNote(def){
+  const mesh = new THREE.Mesh(noteGeo, def.x < 0 ? noteMats.L : noteMats.R);
+  const dot = new THREE.Mesh(dotGeo, dotMat); dot.position.z = NOTE/2 + 0.001; mesh.add(dot);
+  mesh.position.set(def.x, def.y, -20);
+  scene.add(mesh);
+  active.push({ mesh, t:def.t, cut:false });
+}
+function removeNote(i){
+  scene.remove(active[i].mesh);
+  active.splice(i, 1);
+}
+// 斬れた破片
+const halves = [];
+const halfGeo = new THREE.BoxGeometry(NOTE, NOTE/2, NOTE);
+function spawnHalves(pos, mat, saberVel){
+  for (const sgn of [-1, 1]){
+    const m = new THREE.Mesh(halfGeo, mat);
+    m.position.copy(pos); m.position.y += sgn * NOTE/4;
+    m.rotation.z = sgn * 0.4;
+    scene.add(m);
+    halves.push({ mesh:m, vel:new THREE.Vector3(saberVel.x*0.4 + sgn*0.6, 1.2 + Math.random()*0.5, saberVel.z*0.4 - 0.5),
+                   rot:(Math.random()*6-3), life:0.45 });
+  }
+}
+function stepHalves(dt){
+  for (let i = halves.length - 1; i >= 0; i--){
+    const h = halves[i];
+    h.life -= dt;
+    h.vel.y -= 6 * dt;
+    h.mesh.position.addScaledVector(h.vel, dt);
+    h.mesh.rotation.x += h.rot * dt; h.mesh.rotation.z += h.rot * 0.7 * dt;
+    if (h.life <= 0){ scene.remove(h.mesh); halves.splice(i, 1); }
+  }
+}
+
+// 刃（線分）と点の最短距離
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _ab = new THREE.Vector3(), _ap = new THREE.Vector3();
+function segPointDist(a, b, p){
+  _ab.copy(b).sub(a); _ap.copy(p).sub(a);
+  const t = THREE.MathUtils.clamp(_ap.dot(_ab) / Math.max(_ab.lengthSq(), 1e-6), 0, 1);
+  return _a.copy(a).addScaledVector(_ab, t).distanceTo(p);
+}
+const _tip = new THREE.Vector3(), _base = new THREE.Vector3(), _up = new THREE.Vector3();
+function tryCut(){
+  for (let i = active.length - 1; i >= 0; i--){
+    const n = active[i];
+    if (n.cut) continue;
+    const p = n.mesh.position;
+    for (const s of sabers){
+      s.getWorldPosition(_base);
+      _up.set(0, 1, 0).applyQuaternion(s.getWorldQuaternion(new THREE.Quaternion()));
+      _tip.copy(_base).addScaledVector(_up, 1.1);
+      const speed = s.userData.vel.length();
+      if (speed > 1.1 && segPointDist(_base, _tip, p) < NOTE * 0.78){
+        n.cut = true;
+        score += 100 + Math.min(combo, 50) * 2;
+        combo++; bestCombo = Math.max(bestCombo, combo);
+        spawnHalves(p, n.mesh.material, s.userData.vel);
+        vibrate(s); blip();
+        removeNote(i);
+        drawPanel();
+        break;
+      }
+    }
+  }
+}
+
+// ================= 音 =================
+let actx = null, noiseBuf = null;
+function ensureAudio(){
+  if (!actx){
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.5, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function blip(){
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = 'triangle'; o.frequency.setValueAtTime(880 + Math.random()*220, actx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(220, actx.currentTime + 0.08);
+  g.gain.setValueAtTime(0.18, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.09);
+  o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.1);
+}
+
+// ---- 内蔵曲：ステップシーケンサ（BPM 116、16小節） ----
+const BPM = 116, BARS = 16;
+const stepDur = 60 / BPM / 4;
+let seqTimer = null, nextStep = 0, nextStepTime = 0, songStartCtx = 0;
+const BASS = [55, 0, 55, 0, 65.41, 0, 55, 0, 49, 0, 49, 0, 73.42, 0, 82.41, 0]; // A1 C2 G1 D2 E2…
+const PENTA = [440, 523.25, 587.33, 659.25, 783.99, 880];
+function seededRand(seed){ let s = seed; return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; }
+function buildBuiltinChart(){
+  const rnd = seededRand(20261205);
+  const list = [];
+  let lastKey = -1;
+  for (let bar = 0; bar < BARS; bar++){
+    for (let step = 0; step < 16; step++){
+      const onBeat = step % 4 === 0;
+      const off8 = step % 4 === 2 && bar >= 4;
+      const extra16 = bar >= 11 && step === 14;
+      if (!onBeat && !off8 && !extra16) continue;
+      if (off8 && rnd() < 0.35) continue;
+      let xi = Math.floor(rnd() * 4), yi = rnd() < 0.62 ? 1 : (rnd() < 0.5 ? 0 : 2);
+      let keyv = xi * 3 + yi;
+      if (keyv === lastKey){ xi = (xi + 1 + Math.floor(rnd() * 2)) % 4; keyv = xi * 3 + yi; }
+      lastKey = keyv;
+      list.push({ t: (bar * 16 + step) * stepDur + 0.001, x: LANES_X[xi], y: ROWS_Y[yi], step: bar * 16 + step });
+    }
+  }
+  return list;
+}
+function playStep(step, when){
+  const bar = Math.floor(step / 16), s = step % 16;
+  const t = when;
+  // キック（各拍）
+  if (s % 4 === 0){
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.11);
+    g.gain.setValueAtTime(0.85, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.14);
+  }
+  // ハット（裏拍）
+  if (s % 4 === 2){
+    const src = actx.createBufferSource(); src.buffer = noiseBuf;
+    const f = actx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 7000;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.16, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    src.connect(f).connect(g).connect(actx.destination); src.start(t); src.stop(t + 0.06);
+  }
+  // スネア（2・4拍目）
+  if (s === 4 || s === 12){
+    const src = actx.createBufferSource(); src.buffer = noiseBuf;
+    const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.4, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    src.connect(f).connect(g).connect(actx.destination); src.start(t); src.stop(t + 0.12);
+  }
+  // ベース
+  const bf = BASS[s];
+  if (bf){
+    const o = actx.createOscillator(), f = actx.createBiquadFilter(), g = actx.createGain();
+    o.type = 'sawtooth'; o.frequency.value = bf;
+    f.type = 'lowpass'; f.frequency.value = 500;
+    g.gain.setValueAtTime(0.22, t); g.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 1.8);
+    o.connect(f).connect(g).connect(actx.destination); o.start(t); o.stop(t + stepDur * 2);
+  }
+  // リード（ノーツのあるステップで鳴らす）
+  if (chart.some(c => c.step === step)){
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'square'; o.frequency.value = PENTA[step % PENTA.length];
+    g.gain.setValueAtTime(0.07, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.17);
+  }
+}
+function startBuiltin(){
+  ensureAudio();
+  stopSong();
+  chart = buildBuiltinChart();
+  duration = BARS * 16 * stepDur;
+  spawnIdx = 0; score = 0; combo = 0; miss = 0; bestCombo = 0;
+  panelMsg = '内蔵曲 プレイ中';
+  songStartCtx = actx.currentTime + 0.15;
+  nextStep = 0; nextStepTime = songStartCtx;
+  mode = 'builtin'; playing = true;
+  seqTimer = setInterval(() => {
+    while (nextStepTime < actx.currentTime + 0.18 && nextStep < BARS * 16){
+      playStep(nextStep, nextStepTime);
+      nextStep++; nextStepTime += stepDur;
+    }
+  }, 40);
+  drawPanel();
+}
+
+// ---- MP3：波形解析で譜面を自動生成 ----
+let mode = null, playing = false;
+const mp3el = el('mp3');
+let mp3Ready = false;
+el('file').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  el('mp3info').textContent = '解析中…';
+  ensureAudio();
+  try{
+    const buf = await file.arrayBuffer();
+    const audioBuf = await actx.decodeAudioData(buf);
+    chart = analyzeChart(audioBuf);
+    duration = audioBuf.duration;
+    mp3el.src = URL.createObjectURL(file);
+    mp3Ready = true;
+    el('btn-mp3').disabled = false;
+    el('mp3info').textContent = `${file.name}：${Math.round(duration)}秒／ノーツ ${chart.length} 個`;
+  }catch(_){
+    el('mp3info').textContent = '読み込みに失敗しました';
+  }
+});
+function analyzeChart(audioBuf){
+  const sr = audioBuf.sampleRate;
+  const ch0 = audioBuf.getChannelData(0);
+  const ch1 = audioBuf.numberOfChannels > 1 ? audioBuf.getChannelData(1) : ch0;
+  const hop = 512, frame = 1024;
+  const energies = [];
+  for (let start = 0; start + frame < ch0.length; start += hop){
+    let e = 0;
+    for (let i = 0; i < frame; i += 4){ const v = (ch0[start+i] + ch1[start+i]) * 0.5; e += v * v; }
+    energies.push(e);
+  }
+  const onsets = [];
+  for (let i = 2; i < energies.length; i++){
+    const d = energies[i] - energies[i-1];
+    if (d > 0) onsets.push(d); else onsets.push(0);
+  }
+  const sorted = [...onsets].sort((a,b) => a-b);
+  const threshold = sorted[Math.floor(sorted.length * 0.90)] * 1.15 + 1e-9;
+  const times = [];
+  let lastT = -1;
+  for (let i = 2; i < onsets.length - 2; i++){
+    const t = i * hop / sr;
+    if (onsets[i] > threshold && onsets[i] >= onsets[i-1] && onsets[i] >= onsets[i+1] && t - lastT >= 0.24 && t > 0.4){
+      times.push({ t, strength: onsets[i] / threshold });
+      lastT = t;
+    }
+  }
+  const rnd = seededRand(777);
+  let lastKey = -1;
+  return times.slice(0, 900).map(o => {
+    let xi = Math.floor(rnd() * 4), yi = o.strength > 2.0 ? (rnd() < 0.5 ? 0 : 2) : 1;
+    let keyv = xi * 3 + yi;
+    if (keyv === lastKey){ xi = (xi + 2) % 4; keyv = xi * 3 + yi; }
+    lastKey = keyv;
+    return { t:o.t, x:LANES_X[xi], y:ROWS_Y[yi] };
+  });
+}
+function startMp3(){
+  if (!mp3Ready) return;
+  stopSong();
+  spawnIdx = 0; score = 0; combo = 0; miss = 0; bestCombo = 0;
+  panelMsg = 'MP3 プレイ中';
+  mode = 'mp3'; playing = true;
+  mp3el.currentTime = 0;
+  mp3el.play();
+  drawPanel();
+}
+function songTime(){
+  if (mode === 'builtin') return actx ? actx.currentTime - songStartCtx : 0;
+  if (mode === 'mp3') return mp3el.currentTime;
+  return 0;
+}
+function stopSong(){
+  playing = false; mode = null;
+  if (seqTimer){ clearInterval(seqTimer); seqTimer = null; }
+  if (!mp3el.paused) mp3el.pause();
+  for (let i = active.length - 1; i >= 0; i--) removeNote(i);
+  spawnIdx = 0;
+  panelMsg = 'トリガーでスタート（内蔵曲）';
+  drawPanel();
+}
+el('btn-builtin').onclick = () => startBuiltin();
+el('btn-mp3').onclick = () => startMp3();
+el('btn-stop').onclick = () => stopSong();
+
+// VR内トリガーで内蔵曲スタート／リスタート
+for (let i = 0; i < 2; i++){
+  const pointer = renderer.xr.getController(i);
+  rig.add(pointer);
+  pointer.addEventListener('selectstart', () => { if (!playing) startBuiltin(); });
+}
+
+// ================= VR入室 =================
+const enterBtn = el('enter');
+(async () => {
+  if (!('xr' in navigator)){ enterBtn.textContent = 'このブラウザは WebXR 非対応です'; return; }
+  try{
+    const ok = await navigator.xr.isSessionSupported('immersive-vr');
+    if (!ok){ enterBtn.textContent = 'この端末では VR モード非対応です'; return; }
+    enterBtn.disabled = false; enterBtn.textContent = '🥽 VR に入る';
+    enterBtn.onclick = async () => {
+      try{
+        const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures:['local-floor','bounded-floor'] });
+        await renderer.xr.setSession(session);
+      }catch(e){ enterBtn.textContent = 'VR を開始できませんでした'; }
+    };
+  }catch(_){ enterBtn.textContent = 'VR 対応を確認できませんでした'; }
+})();
+
+// ================= ループ =================
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (!renderer.xr.isPresenting){
+    const t = clock.elapsedTime;
+    camera.position.x = Math.sin(t * 0.22) * 0.45;
+    camera.lookAt(0, 1.3, -4);
+  }
+  updateSaberVel(dt);
+  if (playing){
+    const now = songTime();
+    while (spawnIdx < chart.length && chart[spawnIdx].t - now <= TRAVEL){
+      if (chart[spawnIdx].t - now > -0.1) spawnNote(chart[spawnIdx]);
+      spawnIdx++;
+    }
+    for (let i = active.length - 1; i >= 0; i--){
+      const n = active[i];
+      n.mesh.position.z = -(n.t - now) * SPEED;
+      if (now > n.t + 0.38){
+        combo = 0; miss++;
+        removeNote(i); drawPanel();
+      }
+    }
+    tryCut();
+    if (now > duration + 0.5 && active.length === 0){
+      playing = false;
+      if (seqTimer){ clearInterval(seqTimer); seqTimer = null; }
+      panelMsg = `終了！ 最高コンボ ${bestCombo} ／ トリガーでもう一度`;
+      drawPanel();
+    }
+  }
+  stepHalves(dt);
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
