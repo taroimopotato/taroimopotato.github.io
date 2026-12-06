@@ -364,7 +364,7 @@ import loadMujoco from 'mujoco';
 
 // ---- パラメータ定義 ----
 const PARAM_DEFS = [
-  { key: 'gam',  label: '坂',           min: 1.0,  max: 6.0,  step: 0.5,  def: 3.0,  fmt: v => v.toFixed(1) + '°' },
+  { key: 'gam',  label: '坂',           min: 1.0,  max: 6.0,  step: 0.5,  def: 1.0,  fmt: v => v.toFixed(1) + '°' },
   { key: 'L',    label: '脚長',         min: 0.10, max: 0.24, step: 0.01, def: 0.15, fmt: v => (v * 100).toFixed(0) + 'cm' },
   { key: 'al',   label: '太もも比',     min: 0.40, max: 0.70, step: 0.01, def: 0.55, fmt: v => v.toFixed(2) },
   { key: 'rho',  label: '半円足半径比', min: 0.0,  max: 0.10, step: 0.005, def: 0.05, fmt: v => v.toFixed(3) },
@@ -392,18 +392,24 @@ paramsEl.addEventListener('input', (e) => {
 
 // ---- 2D周期歩容から初期条件を計算（compute_ic_pair15.js の移植） ----
 function computeIC(){
-  const gam = P.gam * Math.PI / 180;
-  const P2 = { al: P.al, be: P.be, mu: P.mu, gam, rho: P.rho };
-  let g = null;
-  for (const r of [0, P.rho / 2, P.rho]){
-    g = findGait({ ...P2, rho: r });
-    if (!g || !g.ok) return null;
+  // 指定した坂で周期歩容を探し、なければ2°の歩容で代用する（Python版 sim3d.py と同じ方式。
+  // 動画 sim_g1 はこの方式で1°を長く歩いた）
+  for (const gamDeg of [P.gam, 2.0]){
+    const gam = gamDeg * Math.PI / 180;
+    const P2 = { al: P.al, be: P.be, mu: P.mu, gam, rho: P.rho };
+    let g = null, ok = true;
+    for (const r of [0, P.rho / 2, P.rho]){
+      g = findGait({ ...P2, rho: r });
+      if (!g || !g.ok){ ok = false; break; }
+    }
+    if (!ok) continue;
+    const s0 = [-g.a, g.a, g.a, g.u, g.w, g.w];
+    const fl = flowStep(s0, P2, true);
+    if (!fl.ok) continue;
+    const idx = Math.min(fl.traj.length - 1, Math.round(0.15 * fl.T / 0.001));
+    return { s: fl.traj[idx], fallback: gamDeg !== P.gam };
   }
-  const s0 = [-g.a, g.a, g.a, g.u, g.w, g.w];
-  const fl = flowStep(s0, P2, true);
-  if (!fl.ok) return null;
-  const idx = Math.min(fl.traj.length - 1, Math.round(0.15 * fl.T / 0.001));
-  return fl.traj[idx];
+  return null;
 }
 
 // ---- MuJoCoモデルXML生成（sim3d.py build_xml の移植） ----
@@ -651,8 +657,9 @@ function rebuild(){
       msg.textContent = 'この条件では2D周期歩容が見つかりませんでした。坂を緩くするか、半円足を大きめにすると見つかりやすいです。';
       return;
     }
-    currentIC = ic;
+    currentIC = ic.s;
     reset();
+    if (ic.fallback) msg.textContent = 'この坂そのものの周期歩容はないため、2°の歩容の初期条件でスタートしています（Python版と同じ方式）。';
     stat.textContent = '再生中';
   }, 30);
 }
