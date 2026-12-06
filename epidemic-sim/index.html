@@ -86,6 +86,9 @@
       <input type="range" id="p_infectious" min="2" max="14" step="0.5" value="5"></div>
     <div class="ctl"><label>人の移動の速さ <output id="o_move">×1.0</output></label>
       <input type="range" id="p_move" min="0.2" max="3" step="0.1" value="1"></div>
+    <div class="ctl"><label>部屋での滞在時間（平均）<output id="o_dwell">3.0 時間</output></label>
+      <input type="range" id="p_dwell" min="0" max="24" step="0.5" value="3">
+      <div class="note">目的地に着いたら、この時間だけその場に滞在する（指数分布でばらつく）</div></div>
     <div class="ctl"><label>外部からの持ち込み <output id="o_import">0.03 /日</output></label>
       <input type="range" id="p_import" min="0" max="0.3" step="0.01" value="0.03">
       <div class="note">たまに外から感染が持ち込まれる頻度</div></div>
@@ -152,7 +155,7 @@ function doorBetween(r1, r2){
 
 // ===== モデル =====
 const P = { pop: 600, initInf: 5, initImmFrac: 0, beta: 0.30, roomFactor: 0.03,
-  latent: 2, infectious: 5, immStrength: 0.9, immHalfLife: 120, moveSpeed: 1.0, importRate: 0.03 };
+  latent: 2, infectious: 5, immStrength: 0.9, immHalfLife: 120, moveSpeed: 1.0, importRate: 0.03, dwellHours: 3 };
 let agents = [], day = 0, history = [];
 
 function route(a, destRoom){
@@ -189,7 +192,7 @@ function reset(){
   agents = []; day = 0; history = [];
   for (let i = 0; i < P.pop; i++){
     const a = { x: 1 + Math.random() * (W - 2), y: 1 + Math.random() * (H - 2),
-      tx: 0, ty: 0, path: [], state: 'S',
+      tx: 0, ty: 0, path: [], state: 'S', waiting: false, waitUntil: 0, roomNow: -1,
       imm: Math.random() < P.initImmFrac ? 1 : 0, tState: 0 };
     a.tx = a.x; a.ty = a.y;
     agents.push(a);
@@ -197,6 +200,26 @@ function reset(){
   for (let i = 0; i < P.initInf && i < agents.length; i++){ agents[i].state = 'I'; agents[i].tState = 0; }
   pushHistory();
   fitCanvas();
+}
+function pickTarget(a){
+  const cur = roomOf(a.x, a.y);
+  let destRoom = cur;
+  if (Math.random() < 0.3){
+    // 近い部屋ほど選ばれやすい（マンハッタン距離で重み付け）
+    let sum = 0; const weights = [];
+    for (let r = 0; r < NROOMS; r++){
+      if (r === cur){ weights.push(0); continue; }
+      const md = Math.abs((r % COLS) - (cur % COLS)) + Math.abs(Math.floor(r / COLS) - Math.floor(cur / COLS));
+      const w = 1 / (1 + md); weights.push(w); sum += w;
+    }
+    let x = Math.random() * sum;
+    for (let r = 0; r < NROOMS; r++){ x -= weights[r]; if (x <= 0){ destRoom = r; break; } }
+  }
+  a.path = route(a, destRoom);
+  const fx = (destRoom % COLS) * ROOM_W + 0.8 + Math.random() * (ROOM_W - 1.6);
+  const fy = Math.floor(destRoom / COLS) * ROOM_H + 0.8 + Math.random() * (ROOM_H - 1.6);
+  if (a.path.length){ const p = a.path.shift(); a.tx = p.x; a.ty = p.y; a.path.push({ x: fx, y: fy }); }
+  else { a.tx = fx; a.ty = fy; }
 }
 function importCase(dt){
   if (Math.random() < P.importRate * dt){
@@ -212,24 +235,33 @@ function step(dt){
   importCase(dt);
   const speed = 24 * P.moveSpeed; // m/日
   for (const a of agents){
-    const dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.hypot(dx, dy);
-    if (dist < 0.4){
-      if (a.path.length){ const p = a.path.shift(); a.tx = p.x; a.ty = p.y; }
-      else {
-        const cur = roomOf(a.x, a.y);
-        const destRoom = Math.random() < 0.3 ? Math.floor(Math.random() * NROOMS) : cur;
-        a.path = route(a, destRoom);
-        const fx = (destRoom % COLS) * ROOM_W + 0.8 + Math.random() * (ROOM_W - 1.6);
-        const fy = Math.floor(destRoom / COLS) * ROOM_H + 0.8 + Math.random() * (ROOM_H - 1.6);
-        if (a.path.length){ const p = a.path.shift(); a.tx = p.x; a.ty = p.y; a.path.push({ x: fx, y: fy }); }
-        else { a.tx = fx; a.ty = fy; }
-      }
+    if (a.waiting){
+      if (day >= a.waitUntil){ a.waiting = false; pickTarget(a); }
     } else {
-      const mv = Math.min(speed * dt, dist);
-      a.x += dx / dist * mv;
-      a.y += dy / dist * mv;
+      const dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.hypot(dx, dy);
+      if (dist < 0.4){
+        if (a.path.length){ const p = a.path.shift(); a.tx = p.x; a.ty = p.y; }
+        else {
+          // 最終目標に到着 → しばらく滞在する（指数分布、平均 dwellHours 時間）
+          a.waiting = true;
+          a.waitUntil = day + (-Math.log(1 - Math.random())) * (P.dwellHours / 24);
+          if (day >= a.waitUntil){ a.waiting = false; pickTarget(a); }
+        }
+      } else {
+        const mv = Math.min(speed * dt, dist);
+        a.x += dx / dist * mv;
+        a.y += dy / dist * mv;
+      }
     }
     collide(a);
+    // 部屋の出入り検知: 移動中に立ち寄った部屋で、たまにそのまま滞在に切り替える
+    const rNow = roomOf(a.x, a.y);
+    if (a.roomNow >= 0 && rNow !== a.roomNow && a.path.length && Math.random() < 0.2){
+      a.path = [];
+      a.tx = (rNow % COLS) * ROOM_W + 0.8 + Math.random() * (ROOM_W - 1.6);
+      a.ty = Math.floor(rNow / COLS) * ROOM_H + 0.8 + Math.random() * (ROOM_H - 1.6);
+    }
+    a.roomNow = rNow;
     if (a.imm > 0) a.imm *= Math.exp(-Math.LN2 * dt / P.immHalfLife);
     a.tState += dt;
     if (a.state === 'E' && a.tState >= P.latent){ a.state = 'I'; a.tState = 0; }
@@ -362,6 +394,7 @@ bind('p_room', 'o_room', v => v.toFixed(3), v => P.roomFactor = v);
 bind('p_latent', 'o_latent', v => `${v.toFixed(1)} 日`, v => P.latent = v);
 bind('p_infectious', 'o_infectious', v => `${v.toFixed(1)} 日`, v => P.infectious = v);
 bind('p_move', 'o_move', v => `×${v.toFixed(1)}`, v => P.moveSpeed = v);
+bind('p_dwell', 'o_dwell', v => `${v.toFixed(1)} 時間`, v => P.dwellHours = v);
 bind('p_import', 'o_import', v => `${v.toFixed(2)} /日`, v => P.importRate = v);
 bind('p_immStr', 'o_immStr', v => `${v}%`, v => P.immStrength = v / 100);
 bind('p_immHalf', 'o_immHalf', v => `${v} 日`, v => P.immHalfLife = v);
