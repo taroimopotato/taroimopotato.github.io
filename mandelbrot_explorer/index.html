@@ -109,10 +109,11 @@ void main(){
 
 const FS2 = `#version 300 es
 precision highp float;
-uniform vec2 uCenterHi;
-uniform vec2 uCenterLo;
-uniform vec2 uSpan;    // (spanX_hi, spanX_lo)
-uniform vec2 uSpanY;   // (spanY_hi, spanY_lo)
+uniform sampler2D uRef;     // 参照軌道（中心ピクセルの軌道, RG32F）
+uniform int uRefLen;
+uniform vec2 uCenterF;      // 中心（float）
+uniform float uSpanX;
+uniform float uSpanY;
 uniform vec2 uRes;
 uniform int uIter;
 uniform int uPalette;
@@ -120,45 +121,43 @@ out vec4 fragColor;
 
 vec3 pal(float t, vec3 a, vec3 b, vec3 c, vec3 d){ return a + b * cos(6.2831853 * (c * t + d)); }
 
-// double-single (倍精度エミュレーション)
-vec2 ds_renorm(vec2 a){ float s = a.x + a.y; float e = a.y - (s - a.x); return vec2(s, e); }
-vec2 ds_add(vec2 a, vec2 b){
-  float s = a.x + b.x;
-  float bb = s - a.x;
-  float err = (a.x - (s - bb)) + (b.x - bb);
-  return ds_renorm(vec2(s, a.y + b.y + err));
-}
-vec2 ds_split(float a){ float c = 8193.0 * a; float hi = c - (c - a); return vec2(hi, a - hi); }
-vec2 ds_mul(vec2 a, vec2 b){
-  float p = a.x * b.x;
-  vec2 sa = ds_split(a.x), sb = ds_split(b.x);
-  float err = ((sa.x * sb.x - p) + sa.x * sb.y + sa.y * sb.x) + sa.y * sb.y;
-  return ds_renorm(vec2(p, err + a.x * b.y + a.y * b.x));
-}
-
 void main(){
-  vec2 t = vec2(gl_FragCoord.x / uRes.x - 0.5, gl_FragCoord.y / uRes.y - 0.5);
-  vec2 cre = ds_add(vec2(uCenterHi.x, uCenterLo.x), ds_mul(uSpan, vec2(t.x, 0.0)));
-  vec2 cim = ds_add(vec2(uCenterHi.y, uCenterLo.y), ds_mul(uSpanY, vec2(t.y, 0.0)));
-  vec2 zx = vec2(0.0), zy = vec2(0.0);
+  vec2 dc = vec2((gl_FragCoord.x / uRes.x - 0.5) * uSpanX,
+                 (gl_FragCoord.y / uRes.y - 0.5) * uSpanY);
+  vec2 delta = vec2(0.0);
+  vec2 z = vec2(0.0);
   int i = 0;
-  float zzf = 0.0;
-  for (int k = 0; k < 3000; k++){
-    if (k >= uIter) break;
-    vec2 x2 = ds_mul(zx, zx);
-    vec2 y2 = ds_mul(zy, zy);
-    vec2 xy = ds_mul(zx, zy);
-    zx = ds_add(ds_add(x2, vec2(-y2.x, -y2.y)), cre);
-    zy = ds_add(ds_add(xy, xy), cim);
-    zzf = zx.x * zx.x + zy.x * zy.x;
+  float zz = 0.0;
+  bool done = false;
+  // 摂動フェーズ: z = Z + delta の delta だけを float で追う
+  for (int k = 0; k < 4096; k++){
+    if (k >= uIter || k >= uRefLen - 1) break;
+    vec2 Z = texelFetch(uRef, ivec2(k, 0), 0).rg;
+    vec2 Zn = texelFetch(uRef, ivec2(k + 1, 0), 0).rg;
+    vec2 d2 = vec2(delta.x * delta.x - delta.y * delta.y, 2.0 * delta.x * delta.y);
+    vec2 twoZd = 2.0 * vec2(Z.x * delta.x - Z.y * delta.y, Z.x * delta.y + Z.y * delta.x);
+    delta = twoZd + d2 + dc;
+    z = Zn + delta;
+    zz = dot(z, z);
     i = k + 1;
-    if (zzf > 256.0) break;
+    if (zz > 256.0){ done = true; break; }
   }
-  if (zzf <= 256.0){
+  // 参照軌道が尽きたら、そこから通常反復で継続（少数ピクセル向けの保険）
+  if (!done && i < uIter){
+    vec2 cf = uCenterF + dc;
+    for (int k = i; k < 4096; k++){
+      if (k >= uIter) break;
+      z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + cf;
+      zz = dot(z, z);
+      i = k + 1;
+      if (zz > 256.0){ done = true; break; }
+    }
+  }
+  if (!done){
     fragColor = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
-  float sn = float(i) - log2(log(sqrt(zzf)) / log(2.0)) + 4.0;
+  float sn = float(i) - log2(log(sqrt(zz)) / log(2.0)) + 4.0;
   float tt = sn * 0.012;
   vec3 col;
   if (uPalette == 0)      col = pal(fract(tt), vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.00, 0.10, 0.20));
@@ -199,10 +198,32 @@ const U = {};
 for (const n of ['uCenter','uSpanX','uRes','uIter','uPalette'])
   U[n] = gl.getUniformLocation(prog, n);
 const U2 = {};
-for (const n of ['uCenterHi','uCenterLo','uSpan','uSpanY','uRes','uIter','uPalette'])
+for (const n of ['uRef','uRefLen','uCenterF','uSpanX','uSpanY','uRes','uIter','uPalette'])
   U2[n] = gl.getUniformLocation(prog2, n);
+// 参照軌道（中心の軌道を JS の倍精度で計算してテクスチャで渡す）
+const REF_MAX = 4096;
+const refData = new Float32Array(REF_MAX * 2);
+let refTex = null, refLen = 0;
+function buildReference(){
+  const maxN = Math.min(autoIter(), REF_MAX - 1);
+  let zx = 0, zy = 0, n = 0;
+  refData[0] = 0; refData[1] = 0; n = 1;
+  for (let k = 0; k < maxN; k++){
+    const x2 = zx * zx, y2 = zy * zy;
+    zy = 2 * zx * zy + view.cy; zx = x2 - y2 + view.cx;
+    refData[n * 2] = zx; refData[n * 2 + 1] = zy; n++;
+    if (zx * zx + zy * zy > 256) break;
+  }
+  refLen = n;
+  if (!refTex) refTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, refTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, REF_MAX, 1, 0, gl.RG, gl.FLOAT, refData);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
 let precMode = 'auto';
-function splitD(x){ const hi = Math.fround(x); return [hi, Math.fround(x - hi)]; }
 function useDouble(){
   if (precMode === 'double') return true;
   if (precMode === 'single') return false;
@@ -217,7 +238,7 @@ let palette = 0;
 
 function autoIter(){
   const zoom = HOME.spanX / view.spanX;
-  return Math.min(3000, Math.round(150 + 130 * Math.log10(Math.max(1, zoom))));
+  return Math.min(4000, Math.round(150 + 150 * Math.log10(Math.max(1, zoom))));
 }
 
 function render(){
@@ -227,15 +248,15 @@ function render(){
   gl.viewport(0, 0, w, h);
   const dbl = useDouble();
   if (dbl){
+    buildReference();
     gl.useProgram(prog2);
-    const [chx, clx] = splitD(view.cx), [chy, cly] = splitD(view.cy);
-    const [sh, sl] = splitD(view.spanX);
-    const spanY = view.spanX * h / w;
-    const [syh, syl] = splitD(spanY);
-    gl.uniform2f(U2.uCenterHi, chx, chy);
-    gl.uniform2f(U2.uCenterLo, clx, cly);
-    gl.uniform2f(U2.uSpan, sh, sl);
-    gl.uniform2f(U2.uSpanY, syh, syl);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, refTex);
+    gl.uniform1i(U2.uRef, 0);
+    gl.uniform1i(U2.uRefLen, refLen);
+    gl.uniform2f(U2.uCenterF, Math.fround(view.cx), Math.fround(view.cy));
+    gl.uniform1f(U2.uSpanX, view.spanX);
+    gl.uniform1f(U2.uSpanY, view.spanX * h / w);
     gl.uniform2f(U2.uRes, w, h);
     gl.uniform1i(U2.uIter, autoIter());
     gl.uniform1i(U2.uPalette, palette);
@@ -252,6 +273,7 @@ function render(){
   const precLabel = dbl ? '倍精度' : '単精度';
   stat.textContent = `中心 (${view.cx.toPrecision(8)}, ${view.cy.toPrecision(8)})　倍率 ×${zoom < 100 ? zoom.toFixed(1) : zoom.toExponential(2)}　計算回数 ${autoIter()}　${precLabel}`;
   btnBack.disabled = history.length === 0;
+  window.history.replaceState(null, '', `#${view.cx},${view.cy},${view.spanX}`);
 }
 
 function pushHistory(){ history.push({ ...view }); if (history.length > 100) history.shift(); }
@@ -367,6 +389,14 @@ document.getElementById('selPalette').addEventListener('change', (e) => {
   palette = +e.target.value; render();
 });
 addEventListener('resize', render);
+// URLハッシュ (#中心re,中心im,span) で場所を復元
+(function initFromHash(){
+  const m = location.hash.match(/#(-?[\d.eE+]+),(-?[\d.eE+]+),([\d.eE+]+)/);
+  if (m){
+    const cx = parseFloat(m[1]), cy = parseFloat(m[2]), sp = parseFloat(m[3]);
+    if (isFinite(cx) && isFinite(cy) && isFinite(sp) && sp > 0) view = { cx, cy, spanX: sp };
+  }
+})();
 render();
 </script>
 </body>
