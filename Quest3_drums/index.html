@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>WebXR 電子ドラム v1 — Quest 3</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0b1020;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  #hud{position:fixed;left:12px;top:12px;z-index:10;background:rgba(10,14,28,.72);border:1px solid rgba(255,255,255,.18);
+       border-radius:12px;padding:10px 14px;line-height:1.55;font-size:14px;max-width:min(92vw,480px);backdrop-filter:blur(6px)}
+  #hud h1{font-size:16px;margin:0 0 4px}
+  #hud .score{font-size:20px;font-weight:700}
+  #hud .btns{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+  #hud .btns button{font-size:14px;font-weight:700;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.35);
+       background:#22304d;color:#eef;cursor:pointer}
+  #hud .btns button:active{background:#ffd23f;color:#221a00}
+  #enter{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:10;
+         font-size:17px;font-weight:700;padding:13px 26px;border-radius:999px;border:0;cursor:pointer;
+         background:#ffd23f;color:#221a00;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+  #enter:disabled{background:#556;color:#ccd;cursor:default}
+  #note{position:fixed;right:12px;bottom:12px;z-index:10;font-size:12px;color:#aab;background:rgba(10,14,28,.6);
+        padding:6px 10px;border-radius:8px}
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <h1>🥁 WebXR 電子ドラム v1</h1>
+  <div class="score">ヒット <span id="hits">0</span> 回 ／ 最後に叩いた: <span id="last">—</span></div>
+  <div>両手のコントローラーがスティックです。パッドを叩くと、<b>叩く速さで音量が変わります</b>。<br>
+  <b>ハイハット</b>は、どちらかの<b>中指ボタン（グリップ）を押している間オープン</b>になります。<br>
+  <b>キック</b>は正面下のパッドを叩くか、<b>人差し指トリガー</b>でも鳴らせます（足ペダル代わり）。<br>
+  PCではパッドをマウスでクリックしても鳴らせます。</div>
+  <div class="btns">
+    <button id="btn-exit">VR終了</button>
+  </div>
+</div>
+<button id="enter" disabled>VR 対応を確認中…</button>
+<div id="note">Three.js + WebXR + Web Audio（音は全て合成） / 要 HTTPS（GitHub Pages 可）</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// === PURE HELPERS START ===
+// 純粋関数（THREEに依存しない）。Nodeで単体テストできるよう {x,y,z} の素のオブジェクトで計算する。
+function _sub(a,b){ return { x:a.x-b.x, y:a.y-b.y, z:a.z-b.z }; }
+function _dot(a,b){ return a.x*b.x + a.y*b.y + a.z*b.z; }
+function _len(a){ return Math.sqrt(_dot(a,a)); }
+// 線分 p0→p1 が、中心 c・法線 n（単位ベクトル）・半径 r の円盤を「表側（法線側）から」貫くか。
+// 表側から裏側へ抜けたときだけヒットとするので、離れていく動きや裏側からの貫通では鳴らない。
+// 戻り値: null（ヒットなし）または { t, point, radial }
+function segmentDiscHit(p0, p1, c, n, r){
+  const d0 = _dot(_sub(p0, c), n);
+  const d1 = _dot(_sub(p1, c), n);
+  if (!(d0 > 0 && d1 <= 0)) return null;          // 表→裏への貫通だけを拾う
+  const denom = d0 - d1;
+  if (denom === 0) return null;
+  const t = d0 / denom;
+  const point = { x:p0.x + (p1.x-p0.x)*t, y:p0.y + (p1.y-p0.y)*t, z:p0.z + (p1.z-p0.z)*t };
+  const rel = _sub(point, c);
+  const along = _dot(rel, n);
+  const radialVec = { x:rel.x - n.x*along, y:rel.y - n.y*along, z:rel.z - n.z*along };
+  const radial = _len(radialVec);
+  if (radial > r) return null;
+  return { t, point, radial };
+}
+// 叩く速さ (m/s) → 音量ゲイン。0.3 m/s 以下は 0（鳴らさない）、4 m/s で最大。
+function speedToGain(speed){
+  const t = (speed - 0.3) / (4.0 - 0.3);
+  const c = Math.max(0, Math.min(1, t));
+  if (c <= 0) return 0;
+  return 0.15 + 0.85 * c;
+}
+// === PURE HELPERS END ===
+
+// ---------- 基本セットアップ ----------
+const container = document.getElementById('app');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1020);
+scene.fog = new THREE.Fog(0x0b1020, 9, 16);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 60);
+const rig = new THREE.Group();
+rig.position.set(0, 0, 0.6);
+rig.add(camera);
+scene.add(rig);
+camera.position.set(0, 1.55, 1.15);
+camera.lookAt(0, 1.05, -0.4);
+
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+container.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xdfeaff, 0x223344, 1.15));
+const key = new THREE.DirectionalLight(0xffffff, 1.7);
+key.position.set(2, 4, 1.5); scene.add(key);
+const fill = new THREE.DirectionalLight(0x88aaff, 0.5);
+fill.position.set(-2, 2, -1); scene.add(fill);
+
+// ---------- 部屋 ----------
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(7, 9),
+  new THREE.MeshStandardMaterial({ color:0x1a2436, roughness:0.95 })
+);
+floor.rotation.x = -Math.PI/2; floor.position.set(0, 0, -1.2); scene.add(floor);
+const grid = new THREE.GridHelper(7, 14, 0x3a5a8a, 0x24365a);
+grid.position.set(0, 0.002, -1.2); grid.scale.z = 9/7; scene.add(grid);
+
+// ---------- スコア / VR内HUD ----------
+let totalHits = 0, lastPadName = '—';
+const elHits = document.getElementById('hits'), elLast = document.getElementById('last');
+const hudCanvas = document.createElement('canvas'); hudCanvas.width = 640; hudCanvas.height = 256;
+const hudCtx = hudCanvas.getContext('2d');
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+const hudPanel = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.68),
+  new THREE.MeshBasicMaterial({ map:hudTex, transparent:true }));
+hudPanel.position.set(0, 2.15, -1.35); scene.add(hudPanel);
+function drawHud(){
+  hudCtx.fillStyle = 'rgba(8,12,26,0.88)'; hudCtx.fillRect(0,0,640,256);
+  hudCtx.strokeStyle = '#ffd23f'; hudCtx.lineWidth = 6; hudCtx.strokeRect(4,4,632,248);
+  hudCtx.fillStyle = '#fff'; hudCtx.font = 'bold 56px sans-serif'; hudCtx.textAlign = 'center';
+  hudCtx.fillText(`ヒット ${totalHits} 回`, 320, 82);
+  hudCtx.font = 'bold 38px sans-serif'; hudCtx.fillStyle = '#9fe8ff';
+  hudCtx.fillText(`最後: ${lastPadName}`, 320, 148);
+  hudCtx.font = '30px sans-serif'; hudCtx.fillStyle = '#cdd';
+  hudCtx.fillText('グリップ長押し: ハイハット オープン', 320, 198);
+  hudCtx.fillText('トリガー: キック', 320, 234);
+  hudTex.needsUpdate = true;
+  elHits.textContent = totalHits; elLast.textContent = lastPadName;
+}
+
+// ---------- Web Audio（全て合成、外部サンプルなし） ----------
+let audioCtx = null, masterGain = null, noiseBuf = null;
+function ensureAudio(){
+  try{
+    if (!audioCtx){
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = audioCtx.createGain(); masterGain.gain.value = 0.9;
+      masterGain.connect(audioCtx.destination);
+      const len = audioCtx.sampleRate * 2;
+      noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }catch(_){}
+}
+function noiseSrc(){
+  const s = audioCtx.createBufferSource(); s.buffer = noiseBuf;
+  s.loop = true; s.loopStart = Math.random() * 1.2; return s;
+}
+function envGain(t0, peak, decay){
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(peak, t0);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + decay);
+  g.connect(masterGain); return g;
+}
+// キック: サインのピッチドロップ 150→45Hz + クリック
+function synthKick(v){
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator(), g = envGain(t, v, 0.25);
+  o.type = 'sine';
+  o.frequency.setValueAtTime(150, t);
+  o.frequency.exponentialRampToValueAtTime(45, t + 0.11);
+  o.connect(g); o.start(t); o.stop(t + 0.27);
+  const n = noiseSrc(), hp = audioCtx.createBiquadFilter(), ng = envGain(t, v * 0.35, 0.02);
+  hp.type = 'highpass'; hp.frequency.value = 1200;
+  n.connect(hp).connect(ng); n.start(t); n.stop(t + 0.03);
+}
+// スネア: ノイズ（バンドパス1800Hz）+ 180Hzの胴鳴り
+function synthSnare(v){
+  const t = audioCtx.currentTime;
+  const n = noiseSrc(), bp = audioCtx.createBiquadFilter(), ng = envGain(t, v * 0.9, 0.13);
+  bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 0.9;
+  n.connect(bp).connect(ng); n.start(t); n.stop(t + 0.16);
+  const o = audioCtx.createOscillator(), og = envGain(t, v * 0.55, 0.09);
+  o.type = 'triangle'; o.frequency.value = 185;
+  o.connect(og); o.start(t); o.stop(t + 0.1);
+}
+// ハイハット: ハイパスノイズ。クローズ 0.05s / オープン 0.4s
+function synthHihat(v, open){
+  const t = audioCtx.currentTime, dur = open ? 0.42 : 0.055;
+  const n = noiseSrc(), hp = audioCtx.createBiquadFilter(), ng = envGain(t, v * 0.6, dur);
+  hp.type = 'highpass'; hp.frequency.value = 7800;
+  n.connect(hp).connect(ng); n.start(t); n.stop(t + dur + 0.05);
+  const o = audioCtx.createOscillator(), og = envGain(t, v * 0.12, open ? 0.2 : 0.03);
+  o.type = 'square'; o.frequency.value = 10200;
+  o.connect(og); o.start(t); o.stop(t + (open ? 0.22 : 0.04));
+}
+// タム: サインのピッチドロップ（大きさで基本周波数が変わる）
+function synthTom(v, base){
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator(), g = envGain(t, v, 0.3);
+  o.type = 'sine';
+  o.frequency.setValueAtTime(base * 1.45, t);
+  o.frequency.exponentialRampToValueAtTime(base, t + 0.07);
+  o.connect(g); o.start(t); o.stop(t + 0.32);
+  const n = noiseSrc(), bp = audioCtx.createBiquadFilter(), ng = envGain(t, v * 0.18, 0.03);
+  bp.type = 'bandpass'; bp.frequency.value = 2500; bp.Q.value = 1;
+  n.connect(bp).connect(ng); n.start(t); n.stop(t + 0.04);
+}
+// クラッシュ: ハイパスノイズ + 金属音、約1.2s
+function synthCrash(v){
+  const t = audioCtx.currentTime;
+  const n = noiseSrc(), hp = audioCtx.createBiquadFilter(), ng = envGain(t, v * 0.75, 1.25);
+  hp.type = 'highpass'; hp.frequency.value = 5200;
+  n.connect(hp).connect(ng); n.start(t); n.stop(t + 1.35);
+  for (const f of [4230, 5470, 6890]){
+    const o = audioCtx.createOscillator(), og = envGain(t, v * 0.07, 0.7);
+    o.type = 'square'; o.frequency.value = f * (0.98 + Math.random() * 0.04);
+    o.connect(og); o.start(t); o.stop(t + 0.75);
+  }
+}
+// ライド: ノイズ + ピン（高音サイン）、約0.8s
+function synthRide(v){
+  const t = audioCtx.currentTime;
+  const n = noiseSrc(), hp = audioCtx.createBiquadFilter(), ng = envGain(t, v * 0.4, 0.22);
+  hp.type = 'highpass'; hp.frequency.value = 8000;
+  n.connect(hp).connect(ng); n.start(t); n.stop(t + 0.28);
+  for (const f of [3380, 4760]){
+    const o = audioCtx.createOscillator(), og = envGain(t, v * 0.16, 0.8);
+    o.type = 'sine'; o.frequency.value = f;
+    o.connect(og); o.start(t); o.stop(t + 0.85);
+  }
+}
+const SYNTHS = {
+  kick:    (v) => synthKick(v),
+  snare:   (v) => synthSnare(v),
+  hihat:   (v, open) => synthHihat(v, open),
+  tomHigh: (v) => synthTom(v, 165),
+  tomLow:  (v) => synthTom(v, 130),
+  floorTom:(v) => synthTom(v, 98),
+  crash:   (v) => synthCrash(v),
+  ride:    (v) => synthRide(v),
+};
+
+// ---------- パッド（8面） ----------
+function makeLabelSprite(text){
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgba(6,10,22,0.72)'; x.fillRect(0,0,512,128);
+  x.strokeStyle = 'rgba(255,255,255,0.5)'; x.lineWidth = 4; x.strokeRect(4,4,504,120);
+  x.fillStyle = '#fff'; x.font = 'bold 56px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(text, 256, 68);
+  const tex = new THREE.CanvasTexture(c);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map:tex, transparent:true }));
+  sp.scale.set(0.34, 0.085, 1);
+  return sp;
+}
+function makeStand(x, z, topY){
+  if (topY <= 0.1) return;
+  const h = topY - 0.04;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, h, 8),
+    new THREE.MeshStandardMaterial({ color:0x99a3b5, roughness:0.4, metalness:0.7 }));
+  pole.position.set(x, h/2, z); scene.add(pole);
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.02, 16),
+    new THREE.MeshStandardMaterial({ color:0x555f73, roughness:0.6, metalness:0.5 }));
+  foot.position.set(x, 0.01, z); scene.add(foot);
+}
+// kind: 'drum'（上向きの打面） / 'cymbal'（薄い金色） / 'kick'（正面を向いた大判）
+const PAD_DEFS = [
+  { id:'hihat',    label:'ハイハット', kind:'cymbal', pos:[-0.62, 1.02, -0.30], radius:0.17, color:0xd8b25a, tilt:0.28 },
+  { id:'crash',    label:'クラッシュ', kind:'cymbal', pos:[-0.55, 1.40, -0.48], radius:0.20, color:0xe3bc5e, tilt:0.32 },
+  { id:'snare',    label:'スネア',     kind:'drum',   pos:[-0.30, 0.86, -0.16], radius:0.17, color:0xc23b3b, tilt:0.38 },
+  { id:'tomHigh',  label:'ハイタム',   kind:'drum',   pos:[-0.15, 1.20, -0.44], radius:0.14, color:0x2a6fb2, tilt:0.42 },
+  { id:'tomLow',   label:'ロータム',   kind:'drum',   pos:[ 0.17, 1.16, -0.44], radius:0.15, color:0x2a6fb2, tilt:0.42 },
+  { id:'ride',     label:'ライド',     kind:'cymbal', pos:[ 0.60, 1.32, -0.48], radius:0.21, color:0xd8b25a, tilt:0.30 },
+  { id:'floorTom', label:'フロアタム', kind:'drum',   pos:[ 0.56, 0.84, -0.20], radius:0.18, color:0x2f9e5f, tilt:0.36 },
+  { id:'kick',     label:'キック',     kind:'kick',   pos:[ 0.00, 0.52, -0.58], radius:0.29, color:0x333a4a, tilt:0 },
+];
+const pads = [], padHitMeshes = [];
+for (const def of PAD_DEFS){
+  const g = new THREE.Group();
+  g.position.set(def.pos[0], def.pos[1], def.pos[2]);
+  let headMat, headMesh, normalLocal;
+  if (def.kind === 'kick'){
+    normalLocal = new THREE.Vector3(0, 0, 1);
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(def.radius, def.radius, 0.20, 36),
+      new THREE.MeshStandardMaterial({ color:def.color, roughness:0.6 }));
+    shell.rotation.x = Math.PI/2; g.add(shell);
+    headMat = new THREE.MeshStandardMaterial({ color:0xe8e4da, roughness:0.85, emissive:0x000000 });
+    headMesh = new THREE.Mesh(new THREE.CircleGeometry(def.radius * 0.94, 36), headMat);
+    headMesh.position.z = 0.105; g.add(headMesh);
+    const logo = new THREE.Mesh(new THREE.CircleGeometry(def.radius * 0.35, 24),
+      new THREE.MeshBasicMaterial({ color:0x22304d }));
+    logo.position.z = 0.107; g.add(logo);
+  } else if (def.kind === 'cymbal'){
+    g.rotation.x = def.tilt;
+    normalLocal = new THREE.Vector3(0, 1, 0);
+    headMat = new THREE.MeshStandardMaterial({ color:def.color, roughness:0.3, metalness:0.85, emissive:0x000000 });
+    headMesh = new THREE.Mesh(new THREE.CylinderGeometry(def.radius, def.radius * 0.96, 0.012, 36), headMat);
+    g.add(headMesh);
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(def.radius * 0.28, 18, 10, 0, Math.PI*2, 0, Math.PI/2), headMat);
+    bell.position.y = 0.006; bell.scale.y = 0.5; g.add(bell);
+  } else { // drum
+    g.rotation.x = def.tilt;
+    normalLocal = new THREE.Vector3(0, 1, 0);
+    const depth = 0.15;
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(def.radius, def.radius * 0.94, depth, 32),
+      new THREE.MeshStandardMaterial({ color:def.color, roughness:0.45 }));
+    g.add(shell);
+    headMat = new THREE.MeshStandardMaterial({ color:0xf0ece2, roughness:0.85, emissive:0x000000 });
+    headMesh = new THREE.Mesh(new THREE.CircleGeometry(def.radius * 0.95, 32), headMat);
+    headMesh.rotation.x = -Math.PI/2; headMesh.position.y = depth/2 + 0.002; g.add(headMesh);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(def.radius * 0.97, 0.008, 8, 36),
+      new THREE.MeshStandardMaterial({ color:0xd8dde6, roughness:0.3, metalness:0.8 }));
+    rim.rotation.x = Math.PI/2; rim.position.y = depth/2 + 0.002; g.add(rim);
+  }
+  const label = makeLabelSprite(def.label);
+  label.position.set(def.pos[0], def.pos[1] + def.radius + 0.13, def.pos[2]);
+  scene.add(label);
+  scene.add(g);
+  makeStand(def.pos[0], def.pos[2], def.kind === 'kick' ? 0 : def.pos[1]);
+  const pad = { ...def, group:g, headMesh, headMat, normalLocal,
+                center:new THREE.Vector3(def.pos[0], def.pos[1], def.pos[2]),
+                normal:new THREE.Vector3(), flash:0, count:0,
+                sticks:[{ armed:true, cooldownUntil:0 }, { armed:true, cooldownUntil:0 }] };
+  g.updateWorldMatrix(true, false);
+  pad.normal.copy(normalLocal).applyQuaternion(g.getWorldQuaternion(new THREE.Quaternion())).normalize();
+  // 打面の中心（ドラムは上面、キックは前面）もワールド座標で持つ
+  headMesh.getWorldPosition(pad.center);
+  headMesh.userData.pad = pad;
+  padHitMeshes.push(headMesh);
+  if (def.kind !== 'kick'){ // シンバル/ドラムはシェル側からもクリックで鳴らせるよう全体を対象に
+    g.traverse(o => { if (o.isMesh){ o.userData.pad = pad; if (!padHitMeshes.includes(o)) padHitMeshes.push(o); } });
+  }
+  pads.push(pad);
+}
+const kickPad = pads.find(p => p.id === 'kick');
+
+// ---------- 発音とフィードバック ----------
+function haptic(source, strength, ms){
+  try{
+    const act = source && source.gamepad && source.gamepad.hapticActuators && source.gamepad.hapticActuators[0];
+    if (act) act.pulse(Math.min(1, Math.max(0.15, strength)), ms || 50);
+  }catch(_){}
+}
+let hihatOpen = false;
+function playPad(pad, gain, source){
+  if (gain <= 0) return;
+  ensureAudio();
+  if (!audioCtx) return;
+  try{ SYNTHS[pad.id](gain, pad.id === 'hihat' ? hihatOpen : undefined); }catch(_){}
+  pad.flash = 1; pad.count++;
+  totalHits++; lastPadName = pad.id === 'hihat' && hihatOpen ? 'ハイハット（オープン）' : pad.label;
+  drawHud();
+  if (source) haptic(source, gain, 35 + gain * 45);
+}
+
+// ---------- スティック（両コントローラー） ----------
+function makeStick(color){
+  const g = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0105, 0.40, 10),
+    new THREE.MeshStandardMaterial({ color, roughness:0.7 }));
+  shaft.rotation.x = Math.PI/2;          // 棒を -Z（照準方向）へ向ける
+  shaft.position.z = -0.20;
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.017, 14, 10),
+    new THREE.MeshStandardMaterial({ color:0xf5eeda, roughness:0.5 }));
+  tip.position.z = -0.41;
+  const gripBall = new THREE.Mesh(new THREE.SphereGeometry(0.021, 12, 8),
+    new THREE.MeshStandardMaterial({ color:0x222222, roughness:0.6 }));
+  g.add(shaft, tip, gripBall);
+  g.userData = { tip, tipPos:new THREE.Vector3(), tipPrev:new THREE.Vector3(),
+                 tipVel:new THREE.Vector3(), source:null, hasPrev:false };
+  return g;
+}
+const sticks = [], grips = [];
+for (let i = 0; i < 2; i++){
+  const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
+  const stick = makeStick(i === 0 ? 0xd9a066 : 0xb57e4a);
+  grip.add(stick);
+  grip.addEventListener('connected', e => { stick.userData.source = e.data; });
+  grip.addEventListener('disconnected', () => { stick.userData.source = null; stick.userData.hasPrev = false; });
+  sticks.push(stick); grips.push(grip);
+}
+// トリガー（select）= キック（足ペダル代わり）。3Dボタンは置かないので競合しない
+for (let i = 0; i < 2; i++){
+  const pointer = renderer.xr.getController(i);
+  rig.add(pointer);
+  pointer.addEventListener('selectstart', () => {
+    playPad(kickPad, 0.85, sticks[i].userData.source);
+    kickPad.sticks[i].cooldownUntil = performance.now() / 1000 + 0.07;
+  });
+}
+function anySqueezePressed(){
+  for (const s of sticks){
+    const src = s.userData.source;
+    try{
+      const b = src && src.gamepad && src.gamepad.buttons;
+      if (b && b[1] && b[1].pressed) return true;
+    }catch(_){}
+  }
+  return false;
+}
+
+// ---------- ヒット判定 ----------
+const _tipNow = new THREE.Vector3();
+function updateStick(stick, dt){
+  const u = stick.userData;
+  u.tip.getWorldPosition(_tipNow);
+  if (!u.hasPrev){ u.tipPrev.copy(_tipNow); u.tipPos.copy(_tipNow); u.hasPrev = true; return; }
+  u.tipPos.copy(_tipNow);
+  if (dt > 0){
+    const raw = _tipNow.clone().sub(u.tipPrev).divideScalar(dt);
+    u.tipVel.lerp(raw, 0.65);      // ラケット試作と同じ平滑化
+  }
+}
+function checkHits(stick, stickIdx, now){
+  const u = stick.userData;
+  if (!u.hasPrev) return;
+  const p0 = { x:u.tipPrev.x, y:u.tipPrev.y, z:u.tipPrev.z };
+  const p1 = { x:u.tipPos.x, y:u.tipPos.y, z:u.tipPos.z };
+  for (const pad of pads){
+    const st = pad.sticks[stickIdx];
+    // 再アーム: 先端がパッドの範囲から十分離れたら次の一打を受け付ける
+    if (!st.armed){
+      if (u.tipPos.distanceTo(pad.center) > pad.radius + 0.10) st.armed = true;
+      else continue;
+    }
+    if (now < st.cooldownUntil) continue;
+    const c = { x:pad.center.x, y:pad.center.y, z:pad.center.z };
+    const n = { x:pad.normal.x, y:pad.normal.y, z:pad.normal.z };
+    const hit = segmentDiscHit(p0, p1, c, n, pad.radius);
+    if (!hit) continue;
+    const approach = -(u.tipVel.x * n.x + u.tipVel.y * n.y + u.tipVel.z * n.z); // 法線へ向かう速さ
+    const gain = speedToGain(approach);
+    if (gain <= 0) continue;                    // ゆっくり触れただけでは鳴らさない
+    st.armed = false;
+    st.cooldownUntil = now + 0.07;              // 最低70msのクールダウン
+    playPad(pad, gain, u.source);
+  }
+  u.tipPrev.copy(u.tipPos);
+}
+
+// ---------- 非VR: マウスでパッドをクリックして鳴らす ----------
+const raycaster = new THREE.Raycaster();
+renderer.domElement.addEventListener('pointerdown', e => {
+  ensureAudio();
+  if (renderer.xr.isPresenting) return;
+  const ndc = new THREE.Vector2((e.clientX/innerWidth)*2-1, -(e.clientY/innerHeight)*2+1);
+  raycaster.setFromCamera(ndc, camera);
+  const hitsRay = raycaster.intersectObjects(padHitMeshes, false);
+  if (hitsRay.length && hitsRay[0].object.userData.pad) playPad(hitsRay[0].object.userData.pad, 0.8, null);
+});
+
+// ---------- VR 入室 / 終了 ----------
+function exitVR(){
+  const s = renderer.xr.getSession();
+  if (s) s.end();
+}
+document.getElementById('btn-exit').onclick = () => exitVR();
+const enterBtn = document.getElementById('enter');
+(async () => {
+  if (!('xr' in navigator)){ enterBtn.textContent = 'このブラウザは WebXR 非対応です'; return; }
+  try{
+    const ok = await navigator.xr.isSessionSupported('immersive-vr');
+    if (!ok){ enterBtn.textContent = 'この端末では VR モード非対応です'; return; }
+    enterBtn.disabled = false; enterBtn.textContent = '🥽 VR に入る';
+    enterBtn.onclick = async () => {
+      ensureAudio();   // AudioContext はユーザー操作の中で作る/再開する
+      try{
+        const session = await navigator.xr.requestSession('immersive-vr',
+          { optionalFeatures:['local-floor','bounded-floor'] });
+        await renderer.xr.setSession(session);
+      }catch(e){ enterBtn.textContent = 'VR を開始できませんでした'; }
+    };
+  }catch(_){ enterBtn.textContent = 'VR 対応を確認できませんでした'; }
+})();
+
+// ---------- ループ ----------
+drawHud();
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = performance.now() / 1000;
+  if (!renderer.xr.isPresenting){
+    const t = clock.elapsedTime;
+    camera.position.x = Math.sin(t * 0.25) * 0.35;
+    camera.lookAt(0, 1.05, -0.4);
+  }
+  hihatOpen = anySqueezePressed();
+  for (let i = 0; i < 2; i++){
+    updateStick(sticks[i], dt);
+    if (renderer.xr.isPresenting) checkHits(sticks[i], i, now);
+    else { // 非VR中は前フレーム位置を追いつかせ、入室直後の誤判定を防ぐ
+      sticks[i].userData.tipPrev.copy(sticks[i].userData.tipPos);
+      sticks[i].userData.tipVel.set(0, 0, 0);
+    }
+  }
+  for (const pad of pads){
+    if (pad.flash > 0){
+      pad.flash = Math.max(0, pad.flash - dt * 6);
+      const f = pad.flash;
+      pad.headMat.emissive.setRGB(f * 1.0, f * 0.75, f * 0.15);
+      const s = 1 + f * 0.10;
+      pad.group.scale.set(s, 1, s);
+      if (pad.flash === 0) pad.group.scale.set(1, 1, 1);
+    }
+  }
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
