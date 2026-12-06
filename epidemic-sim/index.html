@@ -52,8 +52,8 @@
       <button id="btnAdd">感染者 +5人</button>
     </div>
     <h3>シミュレーション</h3>
-    <div class="ctl"><label>実行速度 <output id="o_speed">1.5 日/秒</output></label>
-      <input type="range" id="p_speed" min="0.25" max="6" step="0.25" value="1.5"></div>
+    <div class="ctl"><label>実行速度 <output id="o_speed">0.5 日/秒</output></label>
+      <input type="range" id="p_speed" min="0.1" max="3" step="0.05" value="0.5"></div>
     <div class="ctl"><label>人口 <output id="o_pop">140人</output></label>
       <input type="range" id="p_pop" min="40" max="300" step="10" value="140">
       <div class="note">リセットで反映</div></div>
@@ -170,7 +170,7 @@ function importCase(dt){
 function step(dt){
   day += dt;
   importCase(dt);
-  const speed = 500 * P.moveSpeed;
+  const speed = 24 * P.moveSpeed; // m/日（画面で動きが見える速さに設定）
   for (const a of agents){
     const dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.hypot(dx, dy);
     if (dist < 0.4){
@@ -185,8 +185,9 @@ function step(dt){
         else { a.tx = fx; a.ty = fy; }
       }
     } else {
-      a.x += dx / dist * speed * dt;
-      a.y += dy / dist * speed * dt;
+      const mv = Math.min(speed * dt, dist);
+      a.x += dx / dist * mv;
+      a.y += dy / dist * mv;
     }
     collide(a);
     if (a.imm > 0) a.imm *= Math.exp(-Math.LN2 * dt / P.immHalfLife);
@@ -289,7 +290,7 @@ function drawCounts(){
 }
 
 // ===== UI =====
-let playing = true, daysPerSec = 1.5;
+let playing = true, daysPerSec = 0.5;
 const bind = (id, out, fmt, apply, live = true) => {
   const el = document.getElementById(id), o = document.getElementById(out);
   const update = () => { const v = parseFloat(el.value); o.textContent = fmt(v); if (live) apply(v); };
@@ -328,7 +329,7 @@ document.getElementById('btnAdd').onclick = () => {
 // ===== メインループ =====
 reset();
 let last = performance.now(), acc = 0, lastSampleDay = -1;
-const DT = 0.02;
+const DT = 0.005;
 function frame(nowMs){
   requestAnimationFrame(frame);
   const realDt = Math.min((nowMs - last) / 1000, 0.1); last = nowMs;
