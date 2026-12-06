@@ -47,6 +47,8 @@
   <input type="range" id="rngMu" min="0.01" max="0.12" step="0.005" value="0.04">
   <span class="lbl">足質量比 <span id="beVal">0.005</span></span>
   <input type="range" id="rngBe" min="0.001" max="0.030" step="0.001" value="0.005">
+  <span class="lbl">脚長 <span id="lenVal">15</span>cm</span>
+  <input type="range" id="rngLen" min="10" max="30" step="1" value="15">
   <span class="lbl">半円足 <span id="rhoVal">0.050</span></span>
   <input type="range" id="rngRho" min="0" max="0.10" step="0.005" value="0.05">
   <button id="btnGait">この条件で歩く</button>
@@ -374,7 +376,8 @@ function readParams(){
     rho: +document.getElementById('rngRho').value
   };
 }
-const L_M = 0.15, TS = Math.sqrt(L_M / 9.81);   // 実時間換算（脚長15cm）
+let L_M = 0.15;   // 脚長[m]（相似換算：無次元歩容は同じで、実時間と距離のスケールだけ変わる）
+const tsOf = () => Math.sqrt(L_M / 9.81);
 const N_STEPS = 24;
 const canvas = document.getElementById('view');
 const ctx = canvas.getContext('2d');
@@ -493,7 +496,7 @@ function draw(){
   const loops = Math.round(loopOffset / totalX);
   const steps = loops * N_STEPS + stepIdx;
   const distM = (Hp[0]) * L_M;
-  stat.textContent = `t = ${(playT * TS).toFixed(2)} s　歩数 ${steps}　距離 ${distM.toFixed(2)} m`;
+  stat.textContent = `t = ${(playT * tsOf()).toFixed(2)} s　歩数 ${steps}　距離 ${distM.toFixed(2)} m`;
 }
 
 function loop(now){
@@ -501,7 +504,7 @@ function loop(now){
   const dtReal = Math.min((now - lastTs) / 1000, 0.05);
   lastTs = now;
   if (ready && playing){
-    playT += dtReal * speed / TS;
+    playT += dtReal * speed / tsOf();
     const totalT = frames.length * 0.001;
     if (playT >= totalT) playT -= totalT;
   }
@@ -515,6 +518,10 @@ document.getElementById('btnPlay').addEventListener('click', (e) => {
 });
 document.getElementById('btnRestart').addEventListener('click', () => { playT = 0; loopOffset = 0; lastIdx = 0; });
 document.getElementById('selSpeed').addEventListener('change', (e) => { speed = +e.target.value; });
+document.getElementById('rngLen').addEventListener('input', (e) => {
+  L_M = (+e.target.value) / 100;
+  document.getElementById('lenVal').textContent = e.target.value;
+});
 document.getElementById('rngSlope').addEventListener('input', (e) => {
   document.getElementById('gamVal').textContent = (+e.target.value).toFixed(2);
 });
