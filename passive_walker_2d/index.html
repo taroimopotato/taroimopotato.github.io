@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>受動歩行 2D — 膝付き・半円足（平面モデル）</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b1020;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+  header{padding:12px 16px 4px}
+  h1{font-size:19px;margin:0 0 4px}
+  p.note{margin:0 0 8px;color:#9aa7c2;font-size:13px;line-height:1.5}
+  #view{width:100%;height:58vh;display:block;background:#0e1730}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px}
+  button,select,input[type=range]{background:#243457;color:#eef;border:1px solid #3a4f7d;border-radius:9px;
+    padding:9px 12px;font-size:15px;cursor:pointer}
+  input[type=range]{padding:0;height:36px}
+  .stat{font-size:15px;color:#ffd23f;font-variant-numeric:tabular-nums}
+  #msg{padding:0 16px 14px;color:#ffb3b3;font-size:14px;min-height:20px}
+  .lbl{font-size:13px;color:#9aa7c2}
+  .legend{font-size:13px;color:#9aa7c2;padding:0 16px}
+  .sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin:0 4px 0 10px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🚶 受動歩行 2D — 膝付き・半円足</h1>
+  <p class="note">計算は平面（2D）の力学モデルそのもので、見た目も2Dにしてある（3D計算ではない）。
+  モーターなし、坂の重力だけで歩く。設計B（脚長15cm換算・太もも比0.55・膝ストッパ・半円足）で、
+  周期歩容を数値的に求めて再生している。</p>
+</header>
+<canvas id="view"></canvas>
+<div class="legend">
+  <span class="sw" style="background:#4da3ff"></span>支持脚
+  <span class="sw" style="background:#ffb84d"></span>遊脚
+  <span class="sw" style="background:#ff6b5e"></span>腰（点質量）
+  　地面の縞は25cm間隔
+</div>
+<div class="bar">
+  <button id="btnPlay">⏸ 一時停止</button>
+  <button id="btnRestart">↺ 最初から</button>
+  <span class="lbl">坂 <span id="gamVal">3.0</span>°</span>
+  <input type="range" id="rngSlope" min="1.5" max="4.5" step="0.25" value="3">
+  <button id="btnGait">この坂で歩く</button>
+  <span class="lbl">速度</span>
+  <select id="selSpeed">
+    <option value="0.5">0.5×</option>
+    <option value="1" selected>1×</option>
+    <option value="2">2×</option>
+  </select>
+  <span class="stat" id="stat">準備中…</span>
+</div>
+<div id="msg"></div>
+
+<script>
+// 膝付き受動歩行＋半円足の物理コア（Node検証用）
+// 状態 s = [θ, φ1, φ2, θ̇, φ̇1, φ̇2]（knee_physics.js と同じ規約）
+// パラメータ P = {al, be, mu, gam, rho}。各足首に半径 rho の円弧足。
+// 運動方程式は sympy 導出の閉形式（derive_knee_round.py で検証済み）。
+'use strict';
+
+function solve3(A, b) {
+  const a = A[0][0], bb = A[0][1], c = A[0][2];
+  const d = A[1][0], e = A[1][1], f = A[1][2];
+  const g = A[2][0], h = A[2][1], i = A[2][2];
+  const det = a * (e * i - f * h) - bb * (d * i - f * g) + c * (d * h - e * g);
+  return [
+    (b[0] * (e * i - f * h) - bb * (b[1] * i - f * b[2]) + c * (b[1] * h - e * b[2])) / det,
+    (a * (b[1] * i - f * b[2]) - b[0] * (d * i - f * g) + c * (d * b[2] - b[1] * g)) / det,
+    (a * (e * b[2] - b[1] * h) - bb * (d * b[2] - b[1] * g) + b[0] * (d * h - e * g)) / det,
+  ];
+}
+
+function solveLinear(A, b) {
+  const n = b.length;
+  const M = A.map((row, i) => row.slice().concat([b[i]]));
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+    const tmp = M[col]; M[col] = M[piv]; M[piv] = tmp;
+    const d = M[col][col];
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = M[r][col] / d;
+      if (f === 0) continue;
+      for (let c = col; c <= n; c++) M[r][c] -= f * M[col][c];
+    }
+  }
+  return M.map((row, i) => row[n] / row[i]);
+}
+
+function massMatrix(s, P) {
+  const th = s[0], p1 = s[1], p2 = s[2];
+  const al = P.al, be = P.be, mu = P.mu, rho = P.rho;
+  const base00 = 1 + be + mu * (1 + (1 - al) * (1 - al));
+  const M00 = base00 + rho * rho * (1 + 2 * be + 2 * mu) + 2 * rho * (1 + be + 2 * mu - al * mu) * Math.cos(th);
+  const M01 = -al * (mu + be) * (Math.cos(th - p1) + rho * Math.cos(p1));
+  const M02 = -be * (1 - al) * (Math.cos(th - p2) + rho * Math.cos(p2));
+  const M11 = al * al * (mu + be);
+  const M12 = al * (1 - al) * be * Math.cos(p1 - p2);
+  const M22 = (1 - al) * (1 - al) * be;
+  return [[M00, M01, M02], [M01, M11, M12], [M02, M12, M22]];
+}
+
+function biasVec(s, P) {
+  const th = s[0], p1 = s[1], p2 = s[2], wth = s[3], wp1 = s[4], wp2 = s[5];
+  const al = P.al, be = P.be, mu = P.mu, rho = P.rho, gam = P.gam;
+  const G0 = 1 + be + 2 * mu - al * mu;
+  const b0 = G0 * (Math.sin(th + gam) + rho * wth * wth * Math.sin(th))
+    + rho * (1 + 2 * be + 2 * mu) * Math.sin(gam)
+    - al * (mu + be) * wp1 * wp1 * (Math.sin(p1 - th) + rho * Math.sin(p1))
+    - be * (1 - al) * wp2 * wp2 * (Math.sin(p2 - th) + rho * Math.sin(p2));
+  const b1 = al * ((mu + be) * wth * wth * Math.sin(p1 - th)
+    - (mu + be) * Math.sin(p1 + gam)
+    - be * (1 - al) * wp2 * wp2 * Math.sin(p1 - p2));
+  const b2 = be * (1 - al) * (wth * wth * Math.sin(p2 - th)
+    + al * wp1 * wp1 * Math.sin(p1 - p2)
+    - Math.sin(p2 + gam));
+  return [b0, b1, b2];
+}
+
+function derivsFree(s, P) {
+  const A = massMatrix(s, P);
+  const b = biasVec(s, P);
+  const acc = solve3(A, b);
+  return [s[3], s[4], s[5], acc[0], acc[1], acc[2]];
+}
+
+function derivsLocked(s, P) {
+  // 膝がストッパに接触したまま: M qdd - J^T lam = bias, J qdd = 0 (J=[0,-1,1])
+  const A = massMatrix(s, P);
+  const b = biasVec(s, P);
+  const J = [0, -1, 1];
+  const M = [
+    [A[0][0], A[0][1], A[0][2], -J[0]],
+    [A[1][0], A[1][1], A[1][2], -J[1]],
+    [A[2][0], A[2][1], A[2][2], -J[2]],
+    [J[0], J[1], J[2], 0],
+  ];
+  const sol = solveLinear(M, [b[0], b[1], b[2], 0]);
+  return [s[3], s[4], s[5], sol[0], sol[1], sol[2]];
+}
+
+function kappaDdot(s, P) {
+  const d = derivsFree(s, P);
+  return d[5] - d[4];
+}
+
+function rk4(s, dt, derivs, P) {
+  const k1 = derivs(s, P);
+  const s2 = s.map((v, i) => v + 0.5 * dt * k1[i]);
+  const k2 = derivs(s2, P);
+  const s3 = s.map((v, i) => v + 0.5 * dt * k2[i]);
+  const k3 = derivs(s3, P);
+  const s4 = s.map((v, i) => v + dt * k3[i]);
+  const k4 = derivs(s4, P);
+  return s.map((v, i) => v + (dt / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+}
+
+function kneeStrike(s, P) {
+  const A = massMatrix(s, P);
+  const J = [0, -1, 1];
+  const AinvJ = solve3(A, J);
+  const denom = J[0] * AinvJ[0] + J[1] * AinvJ[1] + J[2] * AinvJ[2];
+  const numer = J[0] * s[3] + J[1] * s[4] + J[2] * s[5];
+  const lam = numer / denom;
+  return [s[0], s[1], s[1], s[3] - AinvJ[0] * lam, s[4] - AinvJ[1] * lam, s[5] - AinvJ[2] * lam];
+}
+
+// 遊脚の円弧底面の高さ（地面=0）と、歩頭の接地点から見た前後位置
+function swingY(s, P) {
+  const al = P.al;
+  return Math.cos(s[0]) - al * Math.cos(s[1]) - (1 - al) * Math.cos(s[2]);
+}
+function swingX(s, s0, P) {
+  const al = P.al;
+  return P.rho * (s[0] - s0[0]) + Math.sin(s[0]) - al * Math.sin(s[1]) - (1 - al) * Math.sin(s[2]);
+}
+
+// 着地衝撃: デカルト座標の拘束射影（knee_physics.js の作法を半円足に拡張）
+// 座標は支持足首を原点とした相対位置。速度は坂座標での絶対速度。
+// 新しい支持足の拘束は「足首の固定」ではなく「接地点（足首の真下）の速度=0」。
+function heelstrikeImpact(s, P) {
+  const al = P.al, be = P.be, mu = P.mu, rho = P.rho;
+  const th = s[0], p1 = s[1], p2 = s[2], wth = s[3], wp1 = s[4], wp2 = s[5];
+  const ex = (a) => Math.cos(a), ey = (a) => -Math.sin(a);
+  const H = [Math.sin(th), Math.cos(th)];
+  const Ksw = [H[0] - al * Math.sin(p1), H[1] - al * Math.cos(p1)];
+  const F = [Ksw[0] - (1 - al) * Math.sin(p2), Ksw[1] - (1 - al) * Math.cos(p2)];
+  const vA = [rho * wth, 0];
+  const vH = [wth * (rho + ex(th)), wth * ey(th)];
+  const vKst = [vA[0] + (1 - al) * wth * ex(th), vA[1] + (1 - al) * wth * ey(th)];
+  const vKsw = [vH[0] - al * wp1 * ex(p1), vH[1] - al * wp1 * ey(p1)];
+  const vF = [vKsw[0] - (1 - al) * wp2 * ex(p2), vKsw[1] - (1 - al) * wp2 * ey(p2)];
+  const V = [vH[0], vH[1], vKst[0], vKst[1], vKsw[0], vKsw[1], vA[0], vA[1], vF[0], vF[1]];
+  const minv = [1, 1, 1 / mu, 1 / mu, 1 / mu, 1 / mu, 1 / be, 1 / be, 1 / be, 1 / be];
+  let eo = [-H[0], -H[1]];
+  const lo = Math.hypot(eo[0], eo[1]); eo = [eo[0] / lo, eo[1] / lo];
+  let en = [H[0] - F[0], H[1] - F[1]]; // 新脚の方向（足首→腰）
+  const ln = Math.hypot(en[0], en[1]); en = [en[0] / ln, en[1] / ln];
+  const eperp = [en[1], -en[0]]; // 新脚方向に垂直な単位ベクトル (cosφn, -sinφn)
+  const rows = [];
+  // 新接地点の拘束: vFy = 0
+  { const r = new Array(10).fill(0); r[9] = 1; rows.push(r); }
+  // 新接地点の拘束: vFx - rho*(vH - vF)·eperp = 0
+  { const r = new Array(10).fill(0);
+    r[0] = -rho * eperp[0]; r[1] = -rho * eperp[1];
+    r[8] = 1 + rho * eperp[0]; r[9] = rho * eperp[1];
+    rows.push(r); }
+  // 旧脚の軸方向の剛性: (vH - vA)·eo = 0
+  { const r = new Array(10).fill(0); r[0] = eo[0]; r[1] = eo[1]; r[6] = -eo[0]; r[7] = -eo[1]; rows.push(r); }
+  // 旧脚の膝は棒上: vKst = (1-al) vH + al vA
+  for (let k = 0; k < 2; k++) { const r = new Array(10).fill(0); r[2 + k] = 1; r[0 + k] = -(1 - al); r[6 + k] = -al; rows.push(r); }
+  // 新脚の軸方向の剛性: (vH - vF)·en = 0
+  { const r = new Array(10).fill(0); r[0] = en[0]; r[1] = en[1]; r[8] = -en[0]; r[9] = -en[1]; rows.push(r); }
+  // 新脚の膝は棒上: vKsw = (1-al) vH + al vF
+  for (let k = 0; k < 2; k++) { const r = new Array(10).fill(0); r[4 + k] = 1; r[0 + k] = -(1 - al); r[8 + k] = -al; rows.push(r); }
+  const n = rows.length;
+  const CMinvCT = [];
+  const CV = [];
+  for (let i = 0; i < n; i++) {
+    CMinvCT.push([]);
+    let cv = 0;
+    for (let k = 0; k < 10; k++) cv += rows[i][k] * V[k];
+    CV.push(cv);
+    for (let j = 0; j < n; j++) {
+      let sum = 0;
+      for (let k = 0; k < 10; k++) sum += rows[i][k] * minv[k] * rows[j][k];
+      CMinvCT[i].push(sum);
+    }
+  }
+  const lam = solveLinear(CMinvCT, CV);
+  const V2 = V.map((v, k) => {
+    let imp = 0;
+    for (let i = 0; i < n; i++) imp += rows[i][k] * lam[i];
+    return v - minv[k] * imp;
+  });
+  const vH2 = [V2[0], V2[1]], vO2 = [V2[6], V2[7]];
+  const rel = [H[0] - F[0], H[1] - F[1]];
+  const thNew = Math.atan2(rel[0], rel[1]);
+  const wthNew = (vH2[0] * Math.cos(thNew) - vH2[1] * Math.sin(thNew)) / (1 + rho * Math.cos(thNew));
+  const pNew = Math.atan2(H[0], H[1]);
+  const vrel = [vO2[0] - vH2[0], vO2[1] - vH2[1]];
+  const wpNew = -(vrel[0] * Math.cos(pNew) - vrel[1] * Math.sin(pNew));
+  return { post: [thNew, pNew, pNew, wthNew, wpNew, wpNew], V, V2 };
+}
+
+function flowStep(s0, P, record) {
+  const dt = 0.001, maxT = 12.0;
+  let s = s0.slice();
+  let t = 0;
+  let locked = kappaDdot(s, P) <= 0;
+  const traj = record ? [s.slice()] : null;
+  const events = [];
+  while (t < maxT) {
+    const nw = rk4(s, dt, locked ? derivsLocked : derivsFree, P);
+    t += dt;
+    if (locked) {
+      if (kappaDdot(nw, P) > 0) { locked = false; events.push(['release', t]); }
+    } else {
+      const kapPrev = s[2] - s[1], kapNew = nw[2] - nw[1];
+      if (kapPrev > 0 && kapNew <= 0 && (nw[5] - nw[4]) < 0) {
+        const frac = kapPrev / (kapPrev - kapNew);
+        const sHit = s.map((v, i) => v + frac * (nw[i] - v));
+        s = kneeStrike(sHit, P);
+        locked = true;
+        events.push(['knee_strike', t]);
+        if (record) traj.push(s.slice());
+        continue;
+      }
+      if (kapNew < 0) nw[2] = nw[1];
+    }
+    const hPrev = swingY(s, P);
+    const yNew = swingY(nw, P);
+    const xNew = swingX(nw, s0, P);
+    if (hPrev > 0 && yNew <= 0 && nw[0] > 0.05 && xNew > 0) {
+      if (!locked) return { ok: false, reason: 'bent-knee', t, events };
+      const frac = hPrev / (hPrev - yNew);
+      const sHit = s.map((v, i) => v + frac * (nw[i] - v));
+      const imp = heelstrikeImpact(sHit, P);
+      return { ok: true, post: imp.post, pre: sHit, T: t, events, traj };
+    }
+    s = nw;
+    if (record) traj.push(s.slice());
+    if (Math.abs(s[0]) > 1.0 || Math.abs(s[1]) > 2.4 || s[3] < -1.8) {
+      return { ok: false, reason: 'fell', t, events };
+    }
+  }
+  return { ok: false, reason: 'timeout', t, events };
+}
+
+function stepMap3(x, P) {
+  const a = Math.abs(x[0]), u = Math.abs(x[1]), w = x[2];
+  const r = flowStep([-a, a, a, u, w, w], P, false);
+  if (!r.ok) return null;
+  return [-r.post[0], r.post[3], r.post[4]];
+}
+
+function findGait(P) {
+  const base = Math.pow(P.gam, 1 / 3);
+  for (const fa of [0.8, 0.97, 1.2, 1.45]) {
+    let x = [base * fa, base * fa, base * fa * Math.cos(2 * base * fa)];
+    let converged = false;
+    for (let it = 0; it < 40 && !converged; it++) {
+      const f = stepMap3(x, P);
+      if (!f) break;
+      const res = [f[0] - x[0], f[1] - x[1], f[2] - x[2]];
+      if (Math.max(Math.abs(res[0]), Math.abs(res[1]), Math.abs(res[2])) < 1e-10) { converged = true; break; }
+      const J = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      let bad = false;
+      for (let j = 0; j < 3 && !bad; j++) {
+        const eps = 1e-6;
+        const xp = x.slice(); xp[j] += eps;
+        const xm = x.slice(); xm[j] -= eps;
+        const fp = stepMap3(xp, P), fm = stepMap3(xm, P);
+        if (!fp || !fm) { bad = true; break; }
+        for (let i = 0; i < 3; i++) J[i][j] = (fp[i] - fm[i]) / (2 * eps);
+      }
+      if (bad) break;
+      for (let i = 0; i < 3; i++) J[i][i] -= 1;
+      const det = J[0][0] * (J[1][1] * J[2][2] - J[1][2] * J[2][1])
+        - J[0][1] * (J[1][0] * J[2][2] - J[1][2] * J[2][0])
+        + J[0][2] * (J[1][0] * J[2][1] - J[1][1] * J[2][0]);
+      if (Math.abs(det) < 1e-12) break;
+      const rep = (col) => {
+        const M = J.map((row, i) => row.map((v, j) => (j === col ? -res[i] : v)));
+        return M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1])
+          - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0])
+          + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+      };
+      x = [x[0] + rep(0) / det, x[1] + rep(1) / det, x[2] + rep(2) / det];
+    }
+    if (converged) {
+      const a = Math.abs(x[0]), u = Math.abs(x[1]), w = x[2];
+      const r = flowStep([-a, a, a, u, w, w], P, true);
+      if (r.ok) {
+        let s = r.post, stable = true;
+        for (let i = 0; i < 30; i++) {
+          const rr = flowStep(s, P, false);
+          if (!rr.ok) { stable = false; break; }
+          s = rr.post;
+        }
+        let kmax = 0;
+        for (const st of r.traj) kmax = Math.max(kmax, st[2] - st[1]);
+        return { ok: true, a, u, w, T: r.T, traj: r.traj, events: r.events, stable, kmax, pre: r.pre, s0: [-a, a, a, u, w, w] };
+      }
+    }
+  }
+  return { ok: false, reason: 'no-cycle' };
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = { findGait, flowStep, derivsFree, derivsLocked, heelstrikeImpact, massMatrix, biasVec, swingY, swingX };
+}
+
+</script>
+<script>
+'use strict';
+// ---- 2D受動歩行プレイヤー ----
+const P_BASE = { al: 0.55, be: 0.005, mu: 0.04, rho: 0.05 };
+const L_M = 0.15, TS = Math.sqrt(L_M / 9.81);   // 実時間換算（脚長15cm）
+const N_STEPS = 24;
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d');
+const stat = document.getElementById('stat');
+const msg = document.getElementById('msg');
+let frames = [];        // [ankleX, th, p1, p2] の列（無次元、dt=0.001）
+let stepFrameEnd = [];  // 各歩の終了フレーム番号
+let totalX = 0;         // 1ループ分の足首前進量
+let ready = false, playing = true, speed = 1, builtGam = 3.0 * Math.PI / 180;
+let playT = 0, loopOffset = 0, lastIdx = 0, lastTs = performance.now();
+
+function buildGait(gamDeg){
+  ready = false;
+  msg.textContent = '';
+  stat.textContent = '周期歩容を計算中…';
+  setTimeout(() => {
+    const P = { ...P_BASE, gam: gamDeg * Math.PI / 180 };
+    builtGam = P.gam;
+    const g = findGait(P);
+    if (!g.ok){
+      stat.textContent = '歩容が見つかりませんでした';
+      msg.textContent = `坂 ${gamDeg}° では周期歩容が見つかりませんでした。設計Bの安定範囲はおよそ 1.4°〜4.6° です。`;
+      return;
+    }
+    frames = []; stepFrameEnd = [];
+    let s = g.s0.slice();
+    let ankleStart = 0;
+    for (let k = 0; k < N_STEPS; k++){
+      const r = flowStep(s, P, true);
+      if (!r.ok) break;
+      const th0 = s[0];
+      for (const st of r.traj){
+        frames.push(ankleStart + P.rho * (st[0] - th0), st[0], st[1], st[2]);
+      }
+      stepFrameEnd.push(frames.length);
+      const pre = r.pre, al = P.al;
+      const Fx = Math.sin(pre[0]) - al * Math.sin(pre[1]) - (1 - al) * Math.sin(pre[2]);
+      ankleStart += P.rho * (pre[0] - th0) + Fx;
+      s = r.post;
+    }
+    totalX = ankleStart;
+    playT = 0; loopOffset = 0; lastIdx = 0;
+    ready = true;
+    stat.textContent = '再生中';
+  }, 30);
+}
+
+function resize(){
+  const dpr = Math.min(devicePixelRatio, 2);
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+}
+addEventListener('resize', resize);
+resize();
+
+function draw(){
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!ready || frames.length === 0) return;
+  const idx = Math.min(Math.floor(playT / 0.001), frames.length - 1);
+  if (idx < lastIdx) loopOffset += totalX;
+  lastIdx = idx;
+  const f = frames[idx];
+  const ankleX = f[0] + loopOffset, th = f[1], p1 = f[2], p2 = f[3];
+  const al = P_BASE.al, rho = P_BASE.rho;
+  const A = [ankleX, rho];
+  const Hp = [A[0] + Math.sin(th), A[1] + Math.cos(th)];
+  const Kst = [A[0] + (1 - al) * (Hp[0] - A[0]), A[1] + (1 - al) * (Hp[1] - A[1])];
+  const Ksw = [Hp[0] - al * Math.sin(p1), Hp[1] - al * Math.cos(p1)];
+  const F = [Ksw[0] - (1 - al) * Math.sin(p2), Ksw[1] - (1 - al) * Math.cos(p2)];
+  const gam = builtGam;
+  const S = H * 0.52;
+  ctx.save();
+  ctx.translate(W * 0.36, H * 0.60);
+  ctx.rotate(gam);
+  ctx.scale(S, -S);
+  ctx.translate(-Hp[0], -Hp[1]);
+  ctx.lineCap = 'round';
+  // 地面
+  ctx.strokeStyle = '#8fa3c8'; ctx.lineWidth = 2.5 / S;
+  ctx.beginPath(); ctx.moveTo(Hp[0] - 7, 0); ctx.lineTo(Hp[0] + 9, 0); ctx.stroke();
+  // 縞（25cm間隔 = 0.25/0.15 無次元）
+  ctx.strokeStyle = '#54678c'; ctx.lineWidth = 2 / S;
+  const spacing = 0.25 / L_M;
+  const k0 = Math.floor((Hp[0] - 7) / spacing), k1 = Math.ceil((Hp[0] + 9) / spacing);
+  for (let k = k0; k <= k1; k++){
+    ctx.beginPath(); ctx.moveTo(k * spacing, 0); ctx.lineTo(k * spacing, -0.055); ctx.stroke();
+  }
+  const seg = (a, b, color, w) => {
+    ctx.strokeStyle = color; ctx.lineWidth = w / S;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  };
+  const dot = (p, r, color) => {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill();
+  };
+  const arcFoot = (c, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 3.5 / S;
+    ctx.beginPath(); ctx.arc(c[0], c[1], rho, 0, Math.PI * 2); ctx.stroke();
+  };
+  // 遊脚（奥に描く）
+  seg(Hp, Ksw, '#ffb84d', 7); seg(Ksw, F, '#ffb84d', 6);
+  arcFoot(F, '#ffb84d');
+  dot(Ksw, 0.020, '#ffd9a0');
+  // 支持脚
+  seg(Hp, Kst, '#4da3ff', 7); seg(Kst, A, '#4da3ff', 6);
+  arcFoot(A, '#4da3ff');
+  dot(Kst, 0.020, '#bcd8ff');
+  // 腰
+  dot(Hp, 0.045, '#ff6b5e');
+  dot(Hp, 0.018, '#ffd9d4');
+  ctx.restore();
+  // 統計
+  let stepIdx = stepFrameEnd.findIndex(e => idx < e);
+  if (stepIdx < 0) stepIdx = N_STEPS - 1;
+  const loops = Math.round(loopOffset / totalX);
+  const steps = loops * N_STEPS + stepIdx;
+  const distM = (Hp[0]) * L_M;
+  stat.textContent = `t = ${(playT * TS).toFixed(2)} s　歩数 ${steps}　距離 ${distM.toFixed(2)} m`;
+}
+
+function loop(now){
+  requestAnimationFrame(loop);
+  const dtReal = Math.min((now - lastTs) / 1000, 0.05);
+  lastTs = now;
+  if (ready && playing){
+    playT += dtReal * speed / TS;
+    const totalT = frames.length * 0.001;
+    if (playT >= totalT) playT -= totalT;
+  }
+  draw();
+}
+requestAnimationFrame(loop);
+
+document.getElementById('btnPlay').addEventListener('click', (e) => {
+  playing = !playing;
+  e.target.textContent = playing ? '⏸ 一時停止' : '▶ 再生';
+});
+document.getElementById('btnRestart').addEventListener('click', () => { playT = 0; loopOffset = 0; lastIdx = 0; });
+document.getElementById('selSpeed').addEventListener('change', (e) => { speed = +e.target.value; });
+document.getElementById('rngSlope').addEventListener('input', (e) => {
+  document.getElementById('gamVal').textContent = (+e.target.value).toFixed(2).replace(/0$/, '');
+});
+document.getElementById('btnGait').addEventListener('click', () => {
+  buildGait(+document.getElementById('rngSlope').value);
+});
+buildGait(3.0);
+</script>
+</body>
+</html>
