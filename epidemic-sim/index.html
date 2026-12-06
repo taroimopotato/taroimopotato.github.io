@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>感染症シミュレーター（エージェント型）</title>
+<title>感染症シミュレーター（エージェント型・大規模版）</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; background: #0d1120; color: #e8ecf8; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -23,6 +23,7 @@
   .ctl label { display: flex; justify-content: space-between; font-size: 13px; color: #c6cfe6; margin-bottom: 2px; }
   .ctl label output { color: #ffd23f; font-variant-numeric: tabular-nums; }
   .ctl input[type=range] { width: 100%; accent-color: #e8a33d; }
+  .ctl select { width: 100%; padding: 6px; font-size: 14px; background: #1b2142; color: #fff; border: 1px solid #3a4a7d; border-radius: 6px; }
   .note { font-size: 11.5px; color: #8494b8; margin-top: -2px; }
   .btns { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 4px; }
   button { background: #232c52; color: #fff; border: 1px solid #3a4a7d; border-radius: 8px; padding: 8px 12px; font-size: 14px; cursor: pointer; }
@@ -35,8 +36,8 @@
 </head>
 <body>
 <header>
-  <h1>🦠 感染症シミュレーター（エージェント型）</h1>
-  <p class="sub">6つの部屋を人が行き来し、同じ部屋にいる感染者から確率でうつります。回復すると免疫がつきますが、時間とともに薄れ、また感染するようになります（＝第2波・第3波が起きます）。</p>
+  <h1>🦠 感染症シミュレーター（エージェント型・大規模版）</h1>
+  <p class="sub">部屋を人が行き来し、同じ部屋にいる感染者から確率でうつります。回復すると免疫がつきますが、時間とともに薄れ、また感染するようになります（＝第2波・第3波が起きます）。部屋数と人口はリセットで変更できます。</p>
 </header>
 <div id="layout">
   <div id="left">
@@ -51,18 +52,27 @@
       <button id="btnReset">↺ リセット</button>
       <button id="btnAdd">感染者 +5人</button>
     </div>
-    <h3>シミュレーション</h3>
-    <div class="ctl"><label>実行速度 <output id="o_speed">0.5 日/秒</output></label>
-      <input type="range" id="p_speed" min="0.1" max="3" step="0.05" value="0.5"></div>
-    <div class="ctl"><label>人口 <output id="o_pop">140人</output></label>
-      <input type="range" id="p_pop" min="40" max="300" step="10" value="140">
+    <h3>規模</h3>
+    <div class="ctl"><label>部屋の数</label>
+      <select id="p_rooms">
+        <option value="3x2">6部屋（3×2）</option>
+        <option value="4x3">12部屋（4×3）</option>
+        <option value="6x4" selected>24部屋（6×4）</option>
+        <option value="8x6">48部屋（8×6）</option>
+      </select>
+      <div class="note">リセットで反映。1部屋の大きさは同じ（約8.7m×8m）</div></div>
+    <div class="ctl"><label>人口 <output id="o_pop">600人</output></label>
+      <input type="range" id="p_pop" min="40" max="2000" step="20" value="600">
       <div class="note">リセットで反映</div></div>
-    <div class="ctl"><label>初期の感染者 <output id="o_initInf">3人</output></label>
-      <input type="range" id="p_initInf" min="1" max="20" step="1" value="3">
+    <div class="ctl"><label>初期の感染者 <output id="o_initInf">5人</output></label>
+      <input type="range" id="p_initInf" min="1" max="30" step="1" value="5">
       <div class="note">リセットで反映</div></div>
     <div class="ctl"><label>初期から免疫あり <output id="o_initImm">0%</output></label>
       <input type="range" id="p_initImm" min="0" max="80" step="5" value="0">
       <div class="note">ワクチン接種済みのイメージ。リセットで反映</div></div>
+    <h3>シミュレーション</h3>
+    <div class="ctl"><label>実行速度 <output id="o_speed">0.5 日/秒</output></label>
+      <input type="range" id="p_speed" min="0.1" max="3" step="0.05" value="0.5"></div>
     <h3>感染のパラメータ</h3>
     <div class="ctl"><label>感染力（近くにいる場合）<output id="o_beta">0.30 /日</output></label>
       <input type="range" id="p_beta" min="0.05" max="1.00" step="0.01" value="0.30">
@@ -98,22 +108,50 @@
 
 <script>
 'use strict';
-// ===== モデル（検証済みパラメータ） =====
-const W = 26, H = 16;
-const roomOf = (x, y) => (x < 8.67 ? 0 : x < 17.33 ? 1 : 2) + (y < 8 ? 0 : 3);
-const ADJ = { 0: [1, 3], 1: [0, 2, 4], 2: [1, 5], 3: [0, 4], 4: [3, 5, 1], 5: [4, 2] };
-function doorBetween(r1, r2){
-  const cx1 = (r1 % 3) * 8.67 + 4.33, cy1 = r1 < 3 ? 4 : 12;
-  const cx2 = (r2 % 3) * 8.67 + 4.33, cy2 = r2 < 3 ? 4 : 12;
-  return { x: (cx1 + cx2) / 2, y: (cy1 + cy2) / 2 };
+// ===== 空間の定義（部屋グリッドを一般化） =====
+const ROOM_W = 8.67, ROOM_H = 8;
+let COLS = 6, ROWS = 4, W = 0, H = 0, NROOMS = 0;
+let WALL_SEGS = [], ADJ = {};
+function buildSpace(cols, rows){
+  COLS = cols; ROWS = rows; W = COLS * ROOM_W; H = ROWS * ROOM_H; NROOMS = COLS * ROWS;
+  WALL_SEGS = [];
+  // 縦壁: 各行にドア（行の中央2m）を開ける
+  for (let c = 1; c < COLS; c++){
+    const wx = c * ROOM_W;
+    for (let r = 0; r < ROWS; r++){
+      WALL_SEGS.push({ x0: wx - 0.12, x1: wx + 0.12, y0: r * ROOM_H, y1: r * ROOM_H + 3 });
+      WALL_SEGS.push({ x0: wx - 0.12, x1: wx + 0.12, y0: r * ROOM_H + 5, y1: (r + 1) * ROOM_H });
+    }
+  }
+  // 横壁: 各列にドア（列の中央付近2m）を開ける
+  for (let r = 1; r < ROWS; r++){
+    const wy = r * ROOM_H;
+    for (let c = 0; c < COLS; c++){
+      WALL_SEGS.push({ x0: c * ROOM_W, x1: c * ROOM_W + 3.33, y0: wy - 0.12, y1: wy + 0.12 });
+      WALL_SEGS.push({ x0: c * ROOM_W + 5.33, x1: (c + 1) * ROOM_W, y0: wy - 0.12, y1: wy + 0.12 });
+    }
+  }
+  ADJ = {};
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++){
+    const id = c + r * COLS, nb = [];
+    if (c > 0) nb.push(id - 1);
+    if (c < COLS - 1) nb.push(id + 1);
+    if (r > 0) nb.push(id - COLS);
+    if (r < ROWS - 1) nb.push(id + COLS);
+    ADJ[id] = nb;
+  }
 }
-const WALL_SEGS = [];
-for (const wx of [8.67, 17.33]) for (const [y0, y1] of [[0, 3], [5, 7], [9, 11], [13, 16]])
-  WALL_SEGS.push({ x0: wx - 0.12, x1: wx + 0.12, y0, y1 });
-for (const [x0, x1] of [[0, 3.3], [5.3, 12], [14, 20.6], [22.6, 26]])
-  WALL_SEGS.push({ x0, x1, y0: 7.88, y1: 8.12 });
+const roomOf = (x, y) =>
+  Math.min(COLS - 1, Math.max(0, Math.floor(x / ROOM_W))) +
+  Math.min(ROWS - 1, Math.max(0, Math.floor(y / ROOM_H))) * COLS;
+const roomCenter = id => ({ x: (id % COLS) * ROOM_W + ROOM_W / 2, y: Math.floor(id / COLS) * ROOM_H + ROOM_H / 2 });
+function doorBetween(r1, r2){
+  const a = roomCenter(r1), b = roomCenter(r2);
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
 
-const P = { pop: 140, initInf: 3, initImmFrac: 0, beta: 0.30, roomFactor: 0.03,
+// ===== モデル =====
+const P = { pop: 600, initInf: 5, initImmFrac: 0, beta: 0.30, roomFactor: 0.03,
   latent: 2, infectious: 5, immStrength: 0.9, immHalfLife: 120, moveSpeed: 1.0, importRate: 0.03 };
 let agents = [], day = 0, history = [];
 
@@ -135,6 +173,7 @@ function route(a, destRoom){
 function collide(a){
   const r = 0.22;
   for (const s of WALL_SEGS){
+    if (a.x < s.x0 - r || a.x > s.x1 + r || a.y < s.y0 - r || a.y > s.y1 + r) continue;
     const nx = Math.max(s.x0, Math.min(a.x, s.x1)), ny = Math.max(s.y0, Math.min(a.y, s.y1));
     const dx = a.x - nx, dy = a.y - ny, d2 = dx * dx + dy * dy;
     if (d2 < r * r){
@@ -157,6 +196,7 @@ function reset(){
   }
   for (let i = 0; i < P.initInf && i < agents.length; i++){ agents[i].state = 'I'; agents[i].tState = 0; }
   pushHistory();
+  fitCanvas();
 }
 function importCase(dt){
   if (Math.random() < P.importRate * dt){
@@ -170,17 +210,17 @@ function importCase(dt){
 function step(dt){
   day += dt;
   importCase(dt);
-  const speed = 24 * P.moveSpeed; // m/日（画面で動きが見える速さに設定）
+  const speed = 24 * P.moveSpeed; // m/日
   for (const a of agents){
     const dx = a.tx - a.x, dy = a.ty - a.y, dist = Math.hypot(dx, dy);
     if (dist < 0.4){
       if (a.path.length){ const p = a.path.shift(); a.tx = p.x; a.ty = p.y; }
       else {
         const cur = roomOf(a.x, a.y);
-        const destRoom = Math.random() < 0.3 ? Math.floor(Math.random() * 6) : cur;
+        const destRoom = Math.random() < 0.3 ? Math.floor(Math.random() * NROOMS) : cur;
         a.path = route(a, destRoom);
-        const fx = (destRoom % 3) * 8.67 + 0.8 + Math.random() * 7.1;
-        const fy = (destRoom < 3 ? 0 : 8) + 0.8 + Math.random() * 6.4;
+        const fx = (destRoom % COLS) * ROOM_W + 0.8 + Math.random() * (ROOM_W - 1.6);
+        const fy = Math.floor(destRoom / COLS) * ROOM_H + 0.8 + Math.random() * (ROOM_H - 1.6);
         if (a.path.length){ const p = a.path.shift(); a.tx = p.x; a.ty = p.y; a.path.push({ x: fx, y: fy }); }
         else { a.tx = fx; a.ty = fy; }
       }
@@ -195,21 +235,33 @@ function step(dt){
     if (a.state === 'E' && a.tState >= P.latent){ a.state = 'I'; a.tState = 0; }
     else if (a.state === 'I' && a.tState >= P.infectious){ a.state = 'R'; a.tState = 0; a.imm = 1; }
   }
-  const byRoom = [[], [], [], [], [], []];
-  for (const a of agents) byRoom[roomOf(a.x, a.y)].push(a);
-  for (const room of byRoom){
-    const infs = room.filter(a => a.state === 'I');
-    if (!infs.length) continue;
-    for (const a of room){
-      if (a.state !== 'S' && a.state !== 'R') continue;
-      let hazard = 0;
-      for (const j of infs){
-        const d = Math.hypot(a.x - j.x, a.y - j.y);
-        hazard += d < 1.2 ? 1 : P.roomFactor;
+  // 感染: 部屋ごとの感染者数（部屋全体分）＋ 空間グリッドで近接感染者を数える
+  const infPerRoom = new Array(NROOMS).fill(0);
+  const grid = new Map(); // key: cx + cy*100000, value: 感染者の座標リスト
+  for (const a of agents){
+    if (a.state !== 'I') continue;
+    infPerRoom[roomOf(a.x, a.y)]++;
+    const key = Math.floor(a.x / 1.2) + Math.floor(a.y / 1.2) * 100000;
+    let arr = grid.get(key);
+    if (!arr){ arr = []; grid.set(key, arr); }
+    arr.push(a);
+  }
+  for (const a of agents){
+    if (a.state !== 'S' && a.state !== 'R') continue;
+    const nInf = infPerRoom[roomOf(a.x, a.y)];
+    if (!nInf) continue;
+    let close = 0;
+    const cx = Math.floor(a.x / 1.2), cy = Math.floor(a.y / 1.2);
+    for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++){
+      const arr = grid.get(gx + gy * 100000);
+      if (!arr) continue;
+      for (const j of arr){
+        const ddx = a.x - j.x, ddy = a.y - j.y;
+        if (ddx * ddx + ddy * ddy < 1.44) close++;
       }
-      hazard *= P.beta * (1 - P.immStrength * a.imm);
-      if (Math.random() < 1 - Math.exp(-hazard * dt)){ a.state = 'E'; a.tState = 0; }
     }
+    const hazard = P.beta * (close + P.roomFactor * (nInf - close)) * (1 - P.immStrength * a.imm);
+    if (Math.random() < 1 - Math.exp(-hazard * dt)){ a.state = 'E'; a.tState = 0; }
   }
 }
 function counts(){
@@ -222,37 +274,43 @@ function pushHistory(){ history.push(counts()); if (history.length > 600) histor
 // ===== 描画 =====
 const floorCv = document.getElementById('floor'), fx = floorCv.getContext('2d');
 const graphCv = document.getElementById('graph'), gx = graphCv.getContext('2d');
-const SC = 40; // px per meter
+let SC = 20;
+function fitCanvas(){
+  SC = Math.max(10, Math.min(40, Math.floor(1240 / W)));
+  floorCv.width = Math.round(W * SC);
+  floorCv.height = Math.round(H * SC);
+}
 function lerpColor(c1, c2, t){
   return `rgb(${Math.round(c1[0] + (c2[0] - c1[0]) * t)},${Math.round(c1[1] + (c2[1] - c1[1]) * t)},${Math.round(c1[2] + (c2[2] - c1[2]) * t)})`;
 }
 function drawFloor(){
   fx.clearRect(0, 0, floorCv.width, floorCv.height);
-  const tints = ['#171e36', '#181f3a', '#171e36', '#181f3a', '#171e36', '#181f3a'];
-  for (let r = 0; r < 6; r++){
-    fx.fillStyle = tints[r];
-    fx.fillRect((r % 3) * 8.67 * SC, (r < 3 ? 0 : 8) * SC, 8.67 * SC, 8 * SC);
+  for (let r = 0; r < NROOMS; r++){
+    fx.fillStyle = (r + Math.floor(r / COLS)) % 2 ? '#181f3a' : '#171e36';
+    fx.fillRect((r % COLS) * ROOM_W * SC, Math.floor(r / COLS) * ROOM_H * SC, ROOM_W * SC, ROOM_H * SC);
   }
   fx.fillStyle = '#aab6d8';
-  for (const s of WALL_SEGS) fx.fillRect(s.x0 * SC, s.y0 * SC, (s.x1 - s.x0) * SC, (s.y1 - s.y0) * SC);
-  fx.strokeStyle = '#aab6d8'; fx.lineWidth = 5;
+  for (const s of WALL_SEGS) fx.fillRect(s.x0 * SC, s.y0 * SC, Math.max(1.5, (s.x1 - s.x0) * SC), Math.max(1.5, (s.y1 - s.y0) * SC));
+  fx.strokeStyle = '#aab6d8'; fx.lineWidth = 4;
   fx.strokeRect(0, 0, W * SC, H * SC);
+  const dotR = Math.max(2, 0.20 * SC);
   const now = performance.now() / 1000;
   for (const a of agents){
     let col;
     if (a.state === 'I'){
       col = '#e23b3b';
-      fx.beginPath(); fx.arc(a.x * SC, a.y * SC, (0.22 + 0.10 * (0.5 + 0.5 * Math.sin(now * 5))) * SC, 0, 7);
-      fx.fillStyle = 'rgba(226,59,59,0.25)'; fx.fill();
+      if (SC >= 16){
+        fx.beginPath(); fx.arc(a.x * SC, a.y * SC, dotR * (1.5 + 0.4 * Math.sin(now * 5)), 0, 7);
+        fx.fillStyle = 'rgba(226,59,59,0.22)'; fx.fill();
+      }
     } else if (a.state === 'E') col = '#f2a03d';
     else col = lerpColor([91, 141, 217], [62, 168, 94], a.imm);
-    fx.beginPath(); fx.arc(a.x * SC, a.y * SC, 0.20 * SC, 0, 7);
+    fx.beginPath(); fx.arc(a.x * SC, a.y * SC, dotR, 0, 7);
     fx.fillStyle = col; fx.fill();
-    fx.lineWidth = 1.5; fx.strokeStyle = 'rgba(0,0,0,0.45)'; fx.stroke();
   }
 }
 function drawGraph(){
-  const w = graphCv.width, h = graphCv.height, padL = 44, padB = 20, padT = 10;
+  const w = graphCv.width, h = graphCv.height, padL = 48, padB = 20, padT = 10;
   gx.clearRect(0, 0, w, h);
   const maxV = Math.max(10, ...history.map(c => c.I + c.E)) * 1.1;
   gx.strokeStyle = '#2b3a5f'; gx.fillStyle = '#8494b8'; gx.font = '12px sans-serif'; gx.lineWidth = 1;
@@ -266,11 +324,9 @@ function drawGraph(){
   if (history.length < 2) return;
   const X = i => padL + (w - padL - 8) * i / 599;
   const Y = v => padT + (h - padT - padB) * (1 - v / maxV);
-  // 潜伏者（オレンジ、薄く）
   gx.beginPath();
   history.forEach((c, i) => { const x = X(i), y = Y(c.I + c.E); i ? gx.lineTo(x, y) : gx.moveTo(x, y); });
   gx.strokeStyle = 'rgba(242,160,61,0.6)'; gx.lineWidth = 1.5; gx.stroke();
-  // 感染者（赤、塗り）
   gx.beginPath();
   history.forEach((c, i) => { const x = X(i), y = Y(c.I); i ? gx.lineTo(x, y) : gx.moveTo(x, y); });
   gx.strokeStyle = '#e23b3b'; gx.lineWidth = 2; gx.stroke();
@@ -281,7 +337,7 @@ const countsEl = document.getElementById('counts');
 const dayEl = document.getElementById('day');
 function drawCounts(){
   const c = counts();
-  dayEl.textContent = `${Math.floor(day)} 日目（人口 ${agents.length}人）`;
+  dayEl.textContent = `${Math.floor(day)} 日目（${NROOMS}部屋・人口 ${agents.length}人）`;
   countsEl.innerHTML =
     `<span class="chip"><span class="dot" style="background:#e23b3b"></span>感染中 <b>${c.I}</b></span>` +
     `<span class="chip"><span class="dot" style="background:#f2a03d"></span>潜伏 <b>${c.E}</b></span>` +
@@ -312,7 +368,8 @@ bind('p_immHalf', 'o_immHalf', v => `${v} 日`, v => P.immHalfLife = v);
 const btnPlay = document.getElementById('btnPlay');
 btnPlay.onclick = () => { playing = !playing; btnPlay.textContent = playing ? '⏸ 一時停止' : '▶ 再開'; };
 document.getElementById('btnReset').onclick = () => {
-  // リセット用パラメータを反映
+  const [c, r] = document.getElementById('p_rooms').value.split('x').map(Number);
+  buildSpace(c, r);
   P.pop = parseFloat(document.getElementById('p_pop').value);
   P.initInf = parseFloat(document.getElementById('p_initInf').value);
   P.initImmFrac = parseFloat(document.getElementById('p_initImm').value) / 100;
@@ -327,6 +384,7 @@ document.getElementById('btnAdd').onclick = () => {
 };
 
 // ===== メインループ =====
+buildSpace(6, 4);
 reset();
 let last = performance.now(), acc = 0, lastSampleDay = -1;
 const DT = 0.005;
@@ -336,7 +394,8 @@ function frame(nowMs){
   if (playing){
     acc += realDt * daysPerSec;
     let guard = 0;
-    while (acc >= DT && guard < 400){ step(DT); acc -= DT; guard++; }
+    while (acc >= DT && guard < 500){ step(DT); acc -= DT; guard++; }
+    if (guard >= 500) acc = 0;
     if (Math.floor(day) !== lastSampleDay){ lastSampleDay = Math.floor(day); pushHistory(); }
   }
   drawFloor(); drawGraph(); drawCounts();
