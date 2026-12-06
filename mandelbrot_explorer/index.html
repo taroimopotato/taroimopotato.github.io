@@ -230,7 +230,7 @@ let precMode = 'auto';
 function useDouble(){
   if (precMode === 'double') return true;
   if (precMode === 'single') return false;
-  return (HOME.spanX / view.spanX) > 3e5;   // 自動：×30万倍を超えたら倍精度
+  return (HOME.spanX / view.spanX) > 1e4;   // 自動：×1万倍を超えたら倍精度（単精度の量子化タイルが見え始める前に切り替える）
 }
 
 // ---- ビュー状態 ----
@@ -243,7 +243,7 @@ let palette = 0;
 
 function autoIter(){
   const zoom = HOME.spanX / view.spanX;
-  return Math.min(4000, Math.round(150 + 150 * Math.log10(Math.max(1, zoom))));
+  return Math.min(4000, Math.round(150 + 250 * Math.log10(Math.max(1, zoom))));
 }
 
 function render(){
