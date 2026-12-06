@@ -35,6 +35,7 @@
   <div>両手のコントローラーがスティックです。パッドを叩くと、<b>叩く速さで音量が変わります</b>。<br>
   <b>ハイハット</b>は、どちらかの<b>中指ボタン（グリップ）を押している間オープン</b>になります。<br>
   <b>キック</b>は正面下のパッドを叩くか、<b>人差し指トリガー</b>でも鳴らせます（足ペダル代わり）。<br>
+  <b>VR終了</b>は、VR内の右上にある赤い「VR 終了」ボタンに<b>照準を合わせてトリガー</b>を引いてください（ボタンに当たっているときはキックになりません）。<br>
   PCではパッドをマウスでクリックしても鳴らせます。</div>
   <div class="btns">
     <button id="btn-exit">VR終了</button>
@@ -132,7 +133,8 @@ function drawHud(){
   hudCtx.fillText(`最後: ${lastPadName}`, 320, 148);
   hudCtx.font = '30px sans-serif'; hudCtx.fillStyle = '#cdd';
   hudCtx.fillText('グリップ長押し: ハイハット オープン', 320, 198);
-  hudCtx.fillText('トリガー: キック', 320, 234);
+  hudCtx.font = '26px sans-serif';
+  hudCtx.fillText('トリガー: キック ／ 右上の赤ボタンでVR終了', 320, 234);
   hudTex.needsUpdate = true;
   elHits.textContent = totalHits; elLast.textContent = lastPadName;
 }
@@ -336,6 +338,30 @@ for (const def of PAD_DEFS){
 }
 const kickPad = pads.find(p => p.id === 'kick');
 
+// ---------- VR終了ボタン（VR内・右上） ----------
+// ドラムとは離れた右上に置く。狙うための照準レイはコントローラーから出す。
+// トリガーを引いたとき、レイがこのボタンに当たっていれば終了、そうでなければキック。
+function makeButtonLabelTexture(text){
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.font = 'bold 62px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(text, 256, 84);
+  return new THREE.CanvasTexture(c);
+}
+const exitButton = new THREE.Group();
+{
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.17, 0.045),
+    new THREE.MeshStandardMaterial({ color:0xb23a3a, roughness:0.5 }));
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.50, 0.155),
+    new THREE.MeshBasicMaterial({ map:makeButtonLabelTexture('VR 終了'), transparent:true }));
+  label.position.z = 0.024;
+  exitButton.add(box, label);
+}
+exitButton.position.set(1.18, 1.98, -1.30);
+scene.add(exitButton);
+const exitHitMeshes = [];
+exitButton.traverse(o => { if (o.isMesh) exitHitMeshes.push(o); });
+
 // ---------- 発音とフィードバック ----------
 function haptic(source, strength, ms){
   try{
@@ -382,11 +408,24 @@ for (let i = 0; i < 2; i++){
   grip.addEventListener('disconnected', () => { stick.userData.source = null; stick.userData.hasPrev = false; });
   sticks.push(stick); grips.push(grip);
 }
-// トリガー（select）= キック（足ペダル代わり）。3Dボタンは置かないので競合しない
+// トリガー（select）: 照準レイがVR終了ボタンに当たっていれば終了、そうでなければキック（足ペダル代わり）
+const _exitRaycaster = new THREE.Raycaster();
 for (let i = 0; i < 2; i++){
   const pointer = renderer.xr.getController(i);
+  // 狙うための照準レイ（細い線）
+  const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0), new THREE.Vector3(0,0,-4)]);
+  const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color:0x9fe8ff, transparent:true, opacity:0.35 }));
+  pointer.add(line);
   rig.add(pointer);
   pointer.addEventListener('selectstart', () => {
+    const origin = new THREE.Vector3(), dir = new THREE.Vector3(0, 0, -1);
+    pointer.getWorldPosition(origin);
+    dir.applyQuaternion(pointer.getWorldQuaternion(new THREE.Quaternion()));
+    _exitRaycaster.set(origin, dir);
+    if (_exitRaycaster.intersectObjects(exitHitMeshes, false).length){
+      exitVR();
+      return;
+    }
     playPad(kickPad, 0.85, sticks[i].userData.source);
     kickPad.sticks[i].cooldownUntil = performance.now() / 1000 + 0.07;
   });
