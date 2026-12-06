@@ -223,11 +223,14 @@ staticBox(0.99, 0.025, 0.18, 0, 1.875, SHELF_Z);
   const c2 = cv.getContext('2d');
   for (let i = 0; i < 8; i++){ c2.fillStyle = i % 2 ? '#f3ead8' : '#c8372d'; c2.fillRect(i * 64, 0, 64, 48); }
   const tex = new THREE.CanvasTexture(cv);
-  const curtain = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.16, 0.02),
+  const curtain = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.13, 0.02),
     new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
-  curtain.position.set(0, 1.76, SHELF_Z + 0.18); scene.add(curtain);
-  const sign = makeTextSprite('射的', 90, '#ffe9a8');
-  sign.scale.set(0.72, 0.36, 1); sign.position.set(0, 2.12, SHELF_Z + 0.1); scene.add(sign);
+  curtain.position.set(0, 1.945, SHELF_Z + 0.18); scene.add(curtain);
+  // 「射」「的」の看板は情報パネルの左右に離して置く（パネルの文字に被らないように）
+  for (const [ch, sx] of [['射', -1.24], ['的', 1.24]]){
+    const sign = makeTextSprite(ch, 90, '#ffe9a8');
+    sign.scale.set(0.7, 0.35, 1); sign.position.set(sx, 2.28, SHELF_Z + 0.05); scene.add(sign);
+  }
 }
 // 提灯ストリング（飾り）
 {
@@ -364,7 +367,7 @@ function spawnPrizes(){
     scene.add(mesh);
     const label = makeTextSprite(String(def.pts), 64, '#ffffff', 'rgba(20,20,40,0.55)');
     label.scale.set(0.13, 0.065, 1);
-    label.position.set(def.x, tierTop + def.h + 0.075, SHELF_Z + 0.03);
+    label.position.set(def.x, tierTop + def.h + 0.07, SHELF_Z + 0.10);
     scene.add(label);
     prizes.push({ def, body, mesh, label, scored: false, tierTop });
   }
