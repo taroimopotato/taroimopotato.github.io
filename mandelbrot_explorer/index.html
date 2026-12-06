@@ -9,6 +9,8 @@
   html,body{margin:0;height:100%;background:#05070d;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
   #view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
   #sel{position:absolute;border:1.5px solid #ffd23f;background:rgba(255,210,63,.13);display:none;pointer-events:none}
+  #zoomBox{position:absolute;border:1.5px dashed rgba(255,210,63,.85);background:rgba(255,210,63,.06);
+    display:none;pointer-events:none;transform:translate(-50%,-50%);z-index:5}
   header{position:absolute;top:0;left:0;right:0;padding:10px 14px;background:linear-gradient(rgba(5,7,13,.82),rgba(5,7,13,0));pointer-events:none}
   h1{font-size:17px;margin:0 0 2px}
   p.note{margin:0;color:#9aa7c2;font-size:12.5px;line-height:1.5}
@@ -25,9 +27,10 @@
 <body>
 <canvas id="view"></canvas>
 <div id="sel"></div>
+<div id="zoomBox"></div>
 <header>
   <h1>🌀 マンデルブロ集合エクスプローラー</h1>
-  <p class="note">ドラッグで範囲を選ぶとそこへ拡大。ホイール／ピンチでも拡大縮小できる。深く潜るほど計算回数（深さ）は自動で増える。</p>
+  <p class="note">クリックでその点を中心に10倍拡大（黄色い破線枠が拡大される範囲）。ドラッグで範囲を選んでも拡大できる。ホイール／ピンチでも拡大縮小。深く潜るほど計算回数（深さ）は自動で増える。</p>
 </header>
 <div class="bar">
   <button id="btnBack" disabled>← 戻る</button>
@@ -232,6 +235,8 @@ function useDouble(){
 
 // ---- ビュー状態 ----
 const HOME = { cx: -0.6, cy: 0, spanX: 3.4 };
+// 最大ズーム: span の下限。中心座標（倍精度）の最小刻みと差分計算が追える範囲から決めた実用上限（倍率 約3.4e15）
+const MIN_SPAN = 1e-15;
 let view = { ...HOME };
 let history = [];
 let palette = 0;
@@ -271,7 +276,7 @@ function render(){
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   const zoom = HOME.spanX / view.spanX;
   const precLabel = dbl ? '倍精度' : '単精度';
-  stat.textContent = `中心 (${view.cx.toPrecision(8)}, ${view.cy.toPrecision(8)})　倍率 ×${zoom < 100 ? zoom.toFixed(1) : zoom.toExponential(2)}　計算回数 ${autoIter()}　${precLabel}`;
+  stat.textContent = `中心 (${view.cx.toPrecision(8)}, ${view.cy.toPrecision(8)})　倍率 ×${zoom < 100 ? zoom.toFixed(1) : zoom.toExponential(2)}　計算回数 ${autoIter()}　${precLabel}${view.spanX <= MIN_SPAN * 1.0000001 ? '　（最大ズーム）' : ''}`;
   btnBack.disabled = history.length === 0;
   window.history.replaceState(null, '', `#${view.cx},${view.cy},${view.spanX}`);
 }
@@ -288,12 +293,26 @@ function toComplex(clientX, clientY, v){
   ];
 }
 
+// ---- クリック拡大の目安枠（マウスホバー時） ----
+const zoomBox = document.getElementById('zoomBox');
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || e.buttons !== 0 || drag || pinch){ zoomBox.style.display = 'none'; return; }
+  const r = canvas.getBoundingClientRect();
+  zoomBox.style.display = 'block';
+  zoomBox.style.left = e.clientX + 'px';
+  zoomBox.style.top = e.clientY + 'px';
+  zoomBox.style.width = (r.width / 10) + 'px';
+  zoomBox.style.height = (r.height / 10) + 'px';
+});
+canvas.addEventListener('pointerleave', () => { zoomBox.style.display = 'none'; });
+
 // ---- ポインタ操作（ドラッグ選択／ピンチ） ----
 const pointers = new Map();
 let drag = null;   // {x0,y0,left,top,w,h} クライアント座標
 let pinch = null;  // {d0, view, cx, cy}
 
 canvas.addEventListener('pointerdown', (e) => {
+  zoomBox.style.display = 'none';
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 2){
@@ -317,7 +336,8 @@ canvas.addEventListener('pointermove', (e) => {
     if (d > 0 && pinch.d0 > 0){
       const v0 = pinch.view;
       const [mx, my] = toComplex(pinch.cx, pinch.cy, v0);
-      const f = pinch.d0 / d;
+      let f = pinch.d0 / d;
+      if (f < 1) f = Math.max(f, MIN_SPAN / v0.spanX);
       view = { cx: mx + (v0.cx - mx) * f, cy: my + (v0.cy - my) * f, spanX: v0.spanX * f };
       render();
     }
@@ -351,11 +371,19 @@ function endPointer(e){
   if (drag && pointers.size === 0){
     sel.style.display = 'none';
     const d = drag; drag = null;
+    if (d.w < 6 && d.h < 6){
+      // クリック → その点を中心に10倍拡大
+      const [mx, my] = toComplex(d.x0, d.y0, view);
+      pushHistory();
+      view = { cx: mx, cy: my, spanX: Math.max(view.spanX / 10, MIN_SPAN) };
+      render();
+      return;
+    }
     if (d.w < 12 || d.h < 12) return;
     const [re0, im1] = toComplex(d.left, d.top, view);
     const [re1, im0] = toComplex(d.left + d.w, d.top + d.h, view);
     pushHistory();
-    view = { cx: (re0 + re1) / 2, cy: (im0 + im1) / 2, spanX: Math.abs(re1 - re0) };
+    view = { cx: (re0 + re1) / 2, cy: (im0 + im1) / 2, spanX: Math.max(Math.abs(re1 - re0), MIN_SPAN) };
     render();
   }
 }
@@ -370,7 +398,8 @@ canvas.addEventListener('wheel', (e) => {
   clearTimeout(wheelTimer);
   wheelTimer = setTimeout(() => { wheelTimer = null; }, 350);
   const [mx, my] = toComplex(e.clientX, e.clientY, view);
-  const f = e.deltaY < 0 ? 0.8 : 1.25;
+  let f = e.deltaY < 0 ? 0.8 : 1.25;
+  if (f < 1) f = Math.max(f, MIN_SPAN / view.spanX);
   view = { cx: mx + (view.cx - mx) * f, cy: my + (view.cy - my) * f, spanX: view.spanX * f };
   render();
 }, { passive: false });
