@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>マンデルブロ集合エクスプローラー</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#05070d;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+  #sel{position:absolute;border:1.5px solid #ffd23f;background:rgba(255,210,63,.13);display:none;pointer-events:none}
+  header{position:absolute;top:0;left:0;right:0;padding:10px 14px;background:linear-gradient(rgba(5,7,13,.82),rgba(5,7,13,0));pointer-events:none}
+  h1{font-size:17px;margin:0 0 2px}
+  p.note{margin:0;color:#9aa7c2;font-size:12.5px;line-height:1.5}
+  .bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+    padding:10px 14px;background:linear-gradient(rgba(5,7,13,0),rgba(5,7,13,.85))}
+  button{background:#243457;color:#eef;border:1px solid #3a4f7d;border-radius:9px;padding:9px 14px;font-size:14.5px;cursor:pointer}
+  button:active{background:#31497a}
+  button:disabled{opacity:.4;cursor:default}
+  select{background:#243457;color:#eef;border:1px solid #3a4f7d;border-radius:9px;padding:8px;font-size:14px}
+  .stat{font-size:13.5px;color:#ffd23f;font-variant-numeric:tabular-nums}
+  #msg{color:#ffb3b3;font-size:13px}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="sel"></div>
+<header>
+  <h1>🌀 マンデルブロ集合エクスプローラー</h1>
+  <p class="note">ドラッグで範囲を選ぶとそこへ拡大。ホイール／ピンチでも拡大縮小できる。深く潜るほど計算回数（深さ）は自動で増える。</p>
+</header>
+<div class="bar">
+  <button id="btnBack" disabled>← 戻る</button>
+  <button id="btnReset">全体表示</button>
+  <span style="font-size:13px;color:#9aa7c2">色</span>
+  <select id="selPalette">
+    <option value="0">夕焼け</option>
+    <option value="1">深海</option>
+    <option value="2">虹</option>
+    <option value="3">白黒</option>
+  </select>
+  <span style="font-size:13px;color:#9aa7c2">精度</span>
+  <select id="selPrec">
+    <option value="auto">自動</option>
+    <option value="single">単精度（速い）</option>
+    <option value="double">倍精度（深い）</option>
+  </select>
+  <span class="stat" id="stat"></span>
+  <span id="msg"></span>
+</div>
+
+<script>
+'use strict';
+const canvas = document.getElementById('view');
+const sel = document.getElementById('sel');
+const stat = document.getElementById('stat');
+const msg = document.getElementById('msg');
+const btnBack = document.getElementById('btnBack');
+
+const gl = canvas.getContext('webgl2', { antialias: false });
+if (!gl){
+  msg.textContent = 'このブラウザは WebGL2 に対応していないため表示できません。';
+  throw new Error('no webgl2');
+}
+
+const VS = `#version 300 es
+layout(location=0) in vec2 aPos;
+void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uCenter;
+uniform float uSpanX;
+uniform vec2 uRes;
+uniform int uIter;
+uniform int uPalette;
+out vec4 fragColor;
+
+vec3 pal(float t, vec3 a, vec3 b, vec3 c, vec3 d){ return a + b * cos(6.2831853 * (c * t + d)); }
+
+void main(){
+  float spanY = uSpanX * uRes.y / uRes.x;
+  vec2 c = uCenter + vec2((gl_FragCoord.x / uRes.x - 0.5) * uSpanX,
+                          (gl_FragCoord.y / uRes.y - 0.5) * spanY);
+  vec2 z = vec2(0.0);
+  int i = 0;
+  float zz = 0.0;
+  for (int k = 0; k < 3000; k++){
+    if (k >= uIter) break;
+    z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+    zz = dot(z, z);
+    i = k + 1;
+    if (zz > 256.0) break;
+  }
+  if (zz <= 256.0){
+    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  float sn = float(i) - log2(log(sqrt(zz)) / log(2.0)) + 4.0;
+  float t = sn * 0.012;
+  vec3 col;
+  if (uPalette == 0)      col = pal(fract(t), vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.00, 0.10, 0.20));
+  else if (uPalette == 1) col = pal(fract(t), vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.30, 0.20, 0.20));
+  else if (uPalette == 2) col = pal(fract(t * 3.0), vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.00, 0.33, 0.67));
+  else { float g = fract(t * 2.0); col = vec3(g); }
+  fragColor = vec4(col, 1.0);
+}`;
+
+
+const FS2 = `#version 300 es
+precision highp float;
+uniform vec2 uCenterHi;
+uniform vec2 uCenterLo;
+uniform vec2 uSpan;    // (spanX_hi, spanX_lo)
+uniform vec2 uSpanY;   // (spanY_hi, spanY_lo)
+uniform vec2 uRes;
+uniform int uIter;
+uniform int uPalette;
+out vec4 fragColor;
+
+vec3 pal(float t, vec3 a, vec3 b, vec3 c, vec3 d){ return a + b * cos(6.2831853 * (c * t + d)); }
+
+// double-single (倍精度エミュレーション)
+vec2 ds_renorm(vec2 a){ float s = a.x + a.y; float e = a.y - (s - a.x); return vec2(s, e); }
+vec2 ds_add(vec2 a, vec2 b){
+  float s = a.x + b.x;
+  float bb = s - a.x;
+  float err = (a.x - (s - bb)) + (b.x - bb);
+  return ds_renorm(vec2(s, a.y + b.y + err));
+}
+vec2 ds_split(float a){ float c = 8193.0 * a; float hi = c - (c - a); return vec2(hi, a - hi); }
+vec2 ds_mul(vec2 a, vec2 b){
+  float p = a.x * b.x;
+  vec2 sa = ds_split(a.x), sb = ds_split(b.x);
+  float err = ((sa.x * sb.x - p) + sa.x * sb.y + sa.y * sb.x) + sa.y * sb.y;
+  return ds_renorm(vec2(p, err + a.x * b.y + a.y * b.x));
+}
+
+void main(){
+  vec2 t = vec2(gl_FragCoord.x / uRes.x - 0.5, gl_FragCoord.y / uRes.y - 0.5);
+  vec2 cre = ds_add(vec2(uCenterHi.x, uCenterLo.x), ds_mul(uSpan, vec2(t.x, 0.0)));
+  vec2 cim = ds_add(vec2(uCenterHi.y, uCenterLo.y), ds_mul(uSpanY, vec2(t.y, 0.0)));
+  vec2 zx = vec2(0.0), zy = vec2(0.0);
+  int i = 0;
+  float zzf = 0.0;
+  for (int k = 0; k < 3000; k++){
+    if (k >= uIter) break;
+    vec2 x2 = ds_mul(zx, zx);
+    vec2 y2 = ds_mul(zy, zy);
+    vec2 xy = ds_mul(zx, zy);
+    zx = ds_add(ds_add(x2, vec2(-y2.x, -y2.y)), cre);
+    zy = ds_add(ds_add(xy, xy), cim);
+    zzf = zx.x * zx.x + zy.x * zy.x;
+    i = k + 1;
+    if (zzf > 256.0) break;
+  }
+  if (zzf <= 256.0){
+    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  float sn = float(i) - log2(log(sqrt(zzf)) / log(2.0)) + 4.0;
+  float tt = sn * 0.012;
+  vec3 col;
+  if (uPalette == 0)      col = pal(fract(tt), vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.00, 0.10, 0.20));
+  else if (uPalette == 1) col = pal(fract(tt), vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.30, 0.20, 0.20));
+  else if (uPalette == 2) col = pal(fract(tt * 3.0), vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.00, 0.33, 0.67));
+  else { float g = fract(tt * 2.0); col = vec3(g); }
+  fragColor = vec4(col, 1.0);
+}`;
+
+function compile(type, src){
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+    msg.textContent = 'シェーダーのコンパイルに失敗しました';
+    throw new Error(gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+function makeProg(fsSrc){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  return p;
+}
+const prog = makeProg(FS);
+const prog2 = makeProg(FS2);
+gl.useProgram(prog);
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const U = {};
+for (const n of ['uCenter','uSpanX','uRes','uIter','uPalette'])
+  U[n] = gl.getUniformLocation(prog, n);
+const U2 = {};
+for (const n of ['uCenterHi','uCenterLo','uSpan','uSpanY','uRes','uIter','uPalette'])
+  U2[n] = gl.getUniformLocation(prog2, n);
+let precMode = 'auto';
+function splitD(x){ const hi = Math.fround(x); return [hi, Math.fround(x - hi)]; }
+function useDouble(){
+  if (precMode === 'double') return true;
+  if (precMode === 'single') return false;
+  return (HOME.spanX / view.spanX) > 3e5;   // 自動：×30万倍を超えたら倍精度
+}
+
+// ---- ビュー状態 ----
+const HOME = { cx: -0.6, cy: 0, spanX: 3.4 };
+let view = { ...HOME };
+let history = [];
+let palette = 0;
+
+function autoIter(){
+  const zoom = HOME.spanX / view.spanX;
+  return Math.min(3000, Math.round(150 + 130 * Math.log10(Math.max(1, zoom))));
+}
+
+function render(){
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  const dbl = useDouble();
+  if (dbl){
+    gl.useProgram(prog2);
+    const [chx, clx] = splitD(view.cx), [chy, cly] = splitD(view.cy);
+    const [sh, sl] = splitD(view.spanX);
+    const spanY = view.spanX * h / w;
+    const [syh, syl] = splitD(spanY);
+    gl.uniform2f(U2.uCenterHi, chx, chy);
+    gl.uniform2f(U2.uCenterLo, clx, cly);
+    gl.uniform2f(U2.uSpan, sh, sl);
+    gl.uniform2f(U2.uSpanY, syh, syl);
+    gl.uniform2f(U2.uRes, w, h);
+    gl.uniform1i(U2.uIter, autoIter());
+    gl.uniform1i(U2.uPalette, palette);
+  } else {
+    gl.useProgram(prog);
+    gl.uniform2f(U.uCenter, view.cx, view.cy);
+    gl.uniform1f(U.uSpanX, view.spanX);
+    gl.uniform2f(U.uRes, w, h);
+    gl.uniform1i(U.uIter, autoIter());
+    gl.uniform1i(U.uPalette, palette);
+  }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const zoom = HOME.spanX / view.spanX;
+  const precLabel = dbl ? '倍精度' : '単精度';
+  stat.textContent = `中心 (${view.cx.toPrecision(8)}, ${view.cy.toPrecision(8)})　倍率 ×${zoom < 100 ? zoom.toFixed(1) : zoom.toExponential(2)}　計算回数 ${autoIter()}　${precLabel}`;
+  btnBack.disabled = history.length === 0;
+}
+
+function pushHistory(){ history.push({ ...view }); if (history.length > 100) history.shift(); }
+
+// クライアント座標(px) → 複素座標（v は対象ビュー）
+function toComplex(clientX, clientY, v){
+  const r = canvas.getBoundingClientRect();
+  const spanY = v.spanX * r.height / r.width;
+  return [
+    v.cx + ((clientX - r.left) / r.width - 0.5) * v.spanX,
+    v.cy - ((clientY - r.top) / r.height - 0.5) * spanY
+  ];
+}
+
+// ---- ポインタ操作（ドラッグ選択／ピンチ） ----
+const pointers = new Map();
+let drag = null;   // {x0,y0,left,top,w,h} クライアント座標
+let pinch = null;  // {d0, view, cx, cy}
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2){
+    const [a, b] = [...pointers.values()];
+    pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), view: { ...view },
+              cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    drag = null;
+    sel.style.display = 'none';
+  } else if (pointers.size === 1){
+    drag = { x0: e.clientX, y0: e.clientY, left: e.clientX, top: e.clientY, w: 0, h: 0 };
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (pinch && pointers.size === 2){
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (d > 0 && pinch.d0 > 0){
+      const v0 = pinch.view;
+      const [mx, my] = toComplex(pinch.cx, pinch.cy, v0);
+      const f = pinch.d0 / d;
+      view = { cx: mx + (v0.cx - mx) * f, cy: my + (v0.cy - my) * f, spanX: v0.spanX * f };
+      render();
+    }
+    return;
+  }
+  if (!drag) return;
+  const r = canvas.getBoundingClientRect();
+  const aspect = r.width / r.height;
+  let dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+  if (Math.abs(dx) / Math.max(1, Math.abs(dy)) > aspect) dy = Math.sign(dy || 1) * Math.abs(dx) / aspect;
+  else dx = Math.sign(dx || 1) * Math.abs(dy) * aspect;
+  drag.left = Math.min(drag.x0, drag.x0 + dx);
+  drag.top = Math.min(drag.y0, drag.y0 + dy);
+  drag.w = Math.abs(dx); drag.h = Math.abs(dy);
+  sel.style.display = 'block';
+  sel.style.left = drag.left + 'px';
+  sel.style.top = drag.top + 'px';
+  sel.style.width = drag.w + 'px';
+  sel.style.height = drag.h + 'px';
+});
+
+function endPointer(e){
+  pointers.delete(e.pointerId);
+  if (pinch && pointers.size < 2){
+    history.push(pinch.view);
+    if (history.length > 100) history.shift();
+    pinch = null;
+    render();
+    return;
+  }
+  if (drag && pointers.size === 0){
+    sel.style.display = 'none';
+    const d = drag; drag = null;
+    if (d.w < 12 || d.h < 12) return;
+    const [re0, im1] = toComplex(d.left, d.top, view);
+    const [re1, im0] = toComplex(d.left + d.w, d.top + d.h, view);
+    pushHistory();
+    view = { cx: (re0 + re1) / 2, cy: (im0 + im1) / 2, spanX: Math.abs(re1 - re0) };
+    render();
+  }
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+// ---- ホイール拡大縮小 ----
+let wheelTimer = null;
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (!wheelTimer) pushHistory();
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => { wheelTimer = null; }, 350);
+  const [mx, my] = toComplex(e.clientX, e.clientY, view);
+  const f = e.deltaY < 0 ? 0.8 : 1.25;
+  view = { cx: mx + (view.cx - mx) * f, cy: my + (view.cy - my) * f, spanX: view.spanX * f };
+  render();
+}, { passive: false });
+
+// ---- ボタン ----
+btnBack.addEventListener('click', () => {
+  if (history.length){ view = history.pop(); render(); }
+});
+document.getElementById('btnReset').addEventListener('click', () => {
+  pushHistory(); view = { ...HOME }; render();
+});
+document.getElementById('selPrec').addEventListener('change', (e) => {
+  precMode = e.target.value; render();
+});
+document.getElementById('selPalette').addEventListener('change', (e) => {
+  palette = +e.target.value; render();
+});
+addEventListener('resize', render);
+render();
+</script>
+</body>
+</html>
