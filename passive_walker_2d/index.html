@@ -39,9 +39,17 @@
 <div class="bar">
   <button id="btnPlay">⏸ 一時停止</button>
   <button id="btnRestart">↺ 最初から</button>
-  <span class="lbl">坂 <span id="gamVal">3.0</span>°</span>
+  <span class="lbl">坂 <span id="gamVal">3.00</span>°</span>
   <input type="range" id="rngSlope" min="1.5" max="4.5" step="0.25" value="3">
-  <button id="btnGait">この坂で歩く</button>
+  <span class="lbl">太もも比 <span id="alVal">0.55</span></span>
+  <input type="range" id="rngAl" min="0.35" max="0.70" step="0.01" value="0.55">
+  <span class="lbl">膝質量比 <span id="muVal">0.040</span></span>
+  <input type="range" id="rngMu" min="0.01" max="0.12" step="0.005" value="0.04">
+  <span class="lbl">足質量比 <span id="beVal">0.005</span></span>
+  <input type="range" id="rngBe" min="0.001" max="0.030" step="0.001" value="0.005">
+  <span class="lbl">半円足 <span id="rhoVal">0.050</span></span>
+  <input type="range" id="rngRho" min="0" max="0.10" step="0.005" value="0.05">
+  <button id="btnGait">この条件で歩く</button>
   <span class="lbl">速度</span>
   <select id="selSpeed">
     <option value="0.5">0.5×</option>
@@ -357,7 +365,15 @@ if (typeof module !== 'undefined') {
 <script>
 'use strict';
 // ---- 2D受動歩行プレイヤー ----
-const P_BASE = { al: 0.55, be: 0.005, mu: 0.04, rho: 0.05 };
+let P_BASE = { al: 0.55, be: 0.005, mu: 0.04, rho: 0.05 };
+function readParams(){
+  P_BASE = {
+    al: +document.getElementById('rngAl').value,
+    mu: +document.getElementById('rngMu').value,
+    be: +document.getElementById('rngBe').value,
+    rho: +document.getElementById('rngRho').value
+  };
+}
 const L_M = 0.15, TS = Math.sqrt(L_M / 9.81);   // 実時間換算（脚長15cm）
 const N_STEPS = 24;
 const canvas = document.getElementById('view');
@@ -367,16 +383,16 @@ const msg = document.getElementById('msg');
 let frames = [];        // [ankleX, th, p1, p2] の列（無次元、dt=0.001）
 let stepFrameEnd = [];  // 各歩の終了フレーム番号
 let totalX = 0;         // 1ループ分の足首前進量
-let ready = false, playing = true, speed = 1, builtGam = 3.0 * Math.PI / 180;
+let ready = false, playing = true, speed = 1;
 let playT = 0, loopOffset = 0, lastIdx = 0, lastTs = performance.now();
 
 function buildGait(gamDeg){
+  readParams();
   ready = false;
   msg.textContent = '';
   stat.textContent = '周期歩容を計算中…';
   setTimeout(() => {
     const P = { ...P_BASE, gam: gamDeg * Math.PI / 180 };
-    builtGam = P.gam;
     const g = findGait(P);
     if (!g.ok){
       stat.textContent = '歩容が見つかりませんでした';
@@ -391,7 +407,7 @@ function buildGait(gamDeg){
       if (!r.ok) break;
       const th0 = s[0];
       for (const st of r.traj){
-        frames.push(ankleStart + P.rho * (st[0] - th0), st[0], st[1], st[2]);
+        frames.push([ankleStart + P.rho * (st[0] - th0), st[0], st[1], st[2]]);
       }
       stepFrameEnd.push(frames.length);
       const pre = r.pre, al = P.al;
@@ -429,7 +445,7 @@ function draw(){
   const Kst = [A[0] + (1 - al) * (Hp[0] - A[0]), A[1] + (1 - al) * (Hp[1] - A[1])];
   const Ksw = [Hp[0] - al * Math.sin(p1), Hp[1] - al * Math.cos(p1)];
   const F = [Ksw[0] - (1 - al) * Math.sin(p2), Ksw[1] - (1 - al) * Math.cos(p2)];
-  const gam = builtGam;
+  const gam = (+document.getElementById('rngSlope').value) * Math.PI / 180;
   const S = H * 0.52;
   ctx.save();
   ctx.translate(W * 0.36, H * 0.60);
@@ -500,8 +516,13 @@ document.getElementById('btnPlay').addEventListener('click', (e) => {
 document.getElementById('btnRestart').addEventListener('click', () => { playT = 0; loopOffset = 0; lastIdx = 0; });
 document.getElementById('selSpeed').addEventListener('change', (e) => { speed = +e.target.value; });
 document.getElementById('rngSlope').addEventListener('input', (e) => {
-  document.getElementById('gamVal').textContent = (+e.target.value).toFixed(2).replace(/0$/, '');
+  document.getElementById('gamVal').textContent = (+e.target.value).toFixed(2);
 });
+for (const [rng, val, dec] of [['rngAl','alVal',2],['rngMu','muVal',3],['rngBe','beVal',3],['rngRho','rhoVal',3]]){
+  document.getElementById(rng).addEventListener('input', (e) => {
+    document.getElementById(val).textContent = (+e.target.value).toFixed(dec);
+  });
+}
 document.getElementById('btnGait').addEventListener('click', () => {
   buildGait(+document.getElementById('rngSlope').value);
 });
