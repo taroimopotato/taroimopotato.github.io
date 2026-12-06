@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夜店の射的（Quest 3 / WebXR）</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1026; font-family: sans-serif; }
+  #app { position: fixed; inset: 0; }
+  #hud {
+    position: fixed; left: 12px; top: 12px; color: #fff; z-index: 10;
+    background: rgba(10, 12, 30, .55); padding: 10px 14px; border-radius: 10px; line-height: 1.5;
+    pointer-events: none; font-size: 15px;
+  }
+  #hud b { font-size: 20px; }
+  #ui { position: fixed; left: 12px; bottom: 12px; z-index: 10; display: flex; gap: 8px; }
+  #ui button {
+    font-size: 15px; padding: 8px 14px; border-radius: 8px; border: 1px solid #889;
+    background: #1c2140; color: #fff; cursor: pointer;
+  }
+  #ui button.on { background: #b3541e; border-color: #ffb37a; }
+  #msg {
+    position: fixed; right: 12px; top: 12px; color: #ffe9a8; z-index: 10; font-size: 14px;
+    background: rgba(10, 12, 30, .55); padding: 8px 12px; border-radius: 10px; max-width: 40vw;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+    "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/+esm"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">読み込み中…</div>
+<div id="msg">Questのブラウザでは「VRに入る」ボタンから開始。PCではクリックで発射。</div>
+<div id="ui">
+  <button id="btn5" class="on">5発モード</button>
+  <button id="btnEndless">エンドレス</button>
+  <button id="btnReset">並べ直す（リセット）</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import RAPIER from '@dimforge/rapier3d-compat';
+
+// ===== 物理パラメータ（校正シミュレーションと同一） =====
+const CORK_SPEED = 23;          // m/s
+const CORK_MASS = 0.006;        // 6g
+const CORK_R = 0.011;           // 半径11mm
+const SPREAD = 1.0 * Math.PI / 180;  // 方向のばらつき σ1.0°
+const SPEED_VAR = 0.08;         // 速度のばらつき ±8%
+const SHELF_Z = -3.0;
+const TIER_TOPS = [0.75, 1.15, 1.55];
+
+// ===== 景品定義（落下率＝校正結果、点数は落ちにくさで決定） =====
+// 落下率: tower .56 / ball .52 / plush .52 / bottle .50 / kokeshi .50 / pin .42
+//         smallBox .38 / can .38 / cone .26 / dice .24 / mug .24(200g) / bigBox .08 / goldBar .04
+const PRIZES = [
+  { id: 'goldBar', name: '金の延べ棒', pts: 200, tier: 2, x: -0.55, h: 0.16, mass: 0.50,
+    col: () => RAPIER.ColliderDesc.cuboid(0.0225, 0.08, 0.035) },
+  { id: 'kokeshi', name: 'こけし', pts: 10, tier: 2, x: 0.0, h: 0.17, mass: 0.10, col: null },
+  { id: 'cone', name: 'コーン', pts: 50, tier: 2, x: 0.55, h: 0.13, mass: 0.08,
+    col: () => RAPIER.ColliderDesc.cone(0.065, 0.055) },
+  { id: 'bigBox', name: 'お菓子の大箱', pts: 100, tier: 1, x: -0.62, h: 0.14, mass: 0.22,
+    col: () => RAPIER.ColliderDesc.cuboid(0.08, 0.07, 0.06) },
+  { id: 'bottle', name: 'ペットボトル', pts: 10, tier: 1, x: -0.21, h: 0.18, mass: 0.09,
+    col: () => RAPIER.ColliderDesc.cylinder(0.09, 0.032) },
+  { id: 'pin', name: 'ボウリングピン', pts: 30, tier: 1, x: 0.21, h: 0.19, mass: 0.18, col: null },
+  { id: 'dice', name: 'サイコロ', pts: 50, tier: 1, x: 0.62, h: 0.05, mass: 0.015,
+    col: () => RAPIER.ColliderDesc.cuboid(0.025, 0.025, 0.025) },
+  { id: 'tower', name: '積み木タワー', pts: 10, tier: 0, x: -0.72, h: 0.20, mass: 0.15,
+    col: () => RAPIER.ColliderDesc.cylinder(0.10, 0.04) },
+  { id: 'smallBox', name: 'お菓子の小箱', pts: 30, tier: 0, x: -0.43, h: 0.08, mass: 0.03,
+    col: () => RAPIER.ColliderDesc.cuboid(0.04, 0.04, 0.04) },
+  { id: 'ball', name: 'ボール', pts: 10, tier: 0, x: -0.14, h: 0.10, mass: 0.05,
+    col: () => RAPIER.ColliderDesc.ball(0.05) },
+  { id: 'can', name: '空き缶', pts: 30, tier: 0, x: 0.14, h: 0.10, mass: 0.05,
+    col: () => RAPIER.ColliderDesc.cylinder(0.05, 0.03) },
+  { id: 'plush', name: 'ぬいぐるみ玉', pts: 10, tier: 0, x: 0.43, h: 0.12, mass: 0.07,
+    col: () => RAPIER.ColliderDesc.ball(0.06) },
+  { id: 'mug', name: 'マグカップ', pts: 50, tier: 0, x: 0.72, h: 0.09, mass: 0.20,
+    col: () => RAPIER.ColliderDesc.cylinder(0.045, 0.04) },
+];
+
+// ===== 音（WebAudio合成） =====
+let actx = null;
+function audio(){ if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); return actx; }
+function popSound(){
+  try {
+    const a = audio(), t = a.currentTime;
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(620, t);
+    o.frequency.exponentialRampToValueAtTime(140, t + 0.09);
+    g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.13);
+    const nb = a.createBufferSource();
+    const buf = a.createBuffer(1, a.sampleRate * 0.05, a.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+    nb.buffer = buf;
+    const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800;
+    const ng = a.createGain(); ng.gain.value = 0.7;
+    nb.connect(bp).connect(ng).connect(a.destination); nb.start(t);
+  } catch (e) {}
+}
+function clickSound(){
+  try {
+    const a = audio(), t = a.currentTime;
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = 'square'; o.frequency.value = 220;
+    g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.06);
+  } catch (e) {}
+}
+function chimeSound(big){
+  try {
+    const a = audio(), t = a.currentTime;
+    const notes = big ? [523, 659, 784, 1047] : [784, 1047];
+    notes.forEach((f, i) => {
+      const o = a.createOscillator(), g = a.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      const s = t + i * 0.09;
+      g.gain.setValueAtTime(0.0001, s);
+      g.gain.exponentialRampToValueAtTime(0.35, s + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, s + 0.35);
+      o.connect(g).connect(a.destination); o.start(s); o.stop(s + 0.4);
+    });
+  } catch (e) {}
+}
+function haptic(hand, intensity, dur){
+  try {
+    const s = renderer.xr.getSession();
+    if (!s) return;
+    for (const src of s.inputSources)
+      if (src.handedness === hand && src.gamepad && src.gamepad.hapticActuators && src.gamepad.hapticActuators[0])
+        src.gamepad.hapticActuators[0].pulse(intensity, dur);
+  } catch (e) {}
+}
+function gauss(){ let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+// ===== Three.js 基本 =====
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.getElementById('app').appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1026);
+scene.fog = new THREE.Fog(0x0b1026, 8, 22);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 60);
+camera.position.set(0, 1.5, 0.9);
+
+scene.add(new THREE.AmbientLight(0x8899ff, 0.55));
+const warm = new THREE.PointLight(0xffc37a, 60, 12, 1.8);
+warm.position.set(0, 2.6, -2.2); warm.castShadow = true;
+warm.shadow.mapSize.set(1024, 1024);
+scene.add(warm);
+const fill = new THREE.PointLight(0xfff2d8, 12, 8, 1.8);
+fill.position.set(0, 1.6, 0.5); scene.add(fill);
+
+// 床
+{
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(30, 30),
+    new THREE.MeshStandardMaterial({ color: 0x23283d, roughness: 1 }));
+  g.rotation.x = -Math.PI / 2; g.receiveShadow = true; scene.add(g);
+  const mat = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.2),
+    new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 }));
+  mat.rotation.x = -Math.PI / 2; mat.position.set(0, 0.005, -1.6);
+  mat.receiveShadow = true; scene.add(mat);
+}
+
+// ===== Rapier =====
+await RAPIER.init();
+const world = new RAPIER.World({ x: 0, y: -9.82, z: 0 });
+world.timestep = 1 / 120;
+{
+  const floor = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.01, 0));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(8, 0.01, 8).setFriction(0.6), floor);
+}
+function staticBox(hx, hy, hz, x, y, z, fric = 0.45){
+  const b = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, y, z));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(fric).setRestitution(0.05), b);
+  return b;
+}
+
+// ===== 棚（背面なし） =====
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.85 });
+const woodDark = new THREE.MeshStandardMaterial({ color: 0x6e451f, roughness: 0.9 });
+function addBoxMesh(w, h, d, x, y, z, mat, parent = scene){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+  parent.add(m); return m;
+}
+for (const top of TIER_TOPS){
+  addBoxMesh(1.9, 0.04, 0.30, 0, top - 0.02, SHELF_Z, woodMat);
+  staticBox(0.95, 0.02, 0.15, 0, top - 0.02, SHELF_Z);
+}
+// 側板・天板・脚（背面は開けたまま）
+for (const sx of [-0.97, 0.97]){
+  addBoxMesh(0.04, 1.32, 0.34, sx, 1.19, SHELF_Z, woodDark);
+  staticBox(0.02, 0.66, 0.17, sx, 1.19, SHELF_Z);
+  addBoxMesh(0.06, 0.55, 0.06, sx, 0.275, SHELF_Z + 0.12, woodDark);
+  addBoxMesh(0.06, 0.55, 0.06, sx, 0.275, SHELF_Z - 0.12, woodDark);
+  staticBox(0.03, 0.275, 0.03, sx, 0.275, SHELF_Z + 0.12);
+  staticBox(0.03, 0.275, 0.03, sx, 0.275, SHELF_Z - 0.12);
+}
+addBoxMesh(1.98, 0.05, 0.36, 0, 1.875, SHELF_Z, woodDark);
+staticBox(0.99, 0.025, 0.18, 0, 1.875, SHELF_Z);
+// 紅白幕（前面上の横幕）
+{
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 48;
+  const c2 = cv.getContext('2d');
+  for (let i = 0; i < 8; i++){ c2.fillStyle = i % 2 ? '#f3ead8' : '#c8372d'; c2.fillRect(i * 64, 0, 64, 48); }
+  const tex = new THREE.CanvasTexture(cv);
+  const curtain = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.16, 0.02),
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+  curtain.position.set(0, 1.76, SHELF_Z + 0.18); scene.add(curtain);
+  const sign = makeTextSprite('射的', 90, '#ffe9a8');
+  sign.scale.set(0.72, 0.36, 1); sign.position.set(0, 2.12, SHELF_Z + 0.1); scene.add(sign);
+}
+// 提灯ストリング（飾り）
+{
+  const bulbGeo = new THREE.SphereGeometry(0.035, 10, 8);
+  const cols = [0xffd97a, 0xff9d7a, 0xa8ffd9, 0x7ab8ff];
+  for (let i = 0; i <= 16; i++){
+    const t = i / 16, x = -3.2 + 6.4 * t;
+    const y = 3.05 - Math.sin(t * Math.PI) * 0.35;
+    const b = new THREE.Mesh(bulbGeo, new THREE.MeshStandardMaterial({
+      color: cols[i % cols.length], emissive: cols[i % cols.length], emissiveIntensity: 0.9 }));
+    b.position.set(x, y, -2.6); scene.add(b);
+  }
+  for (const sx of [-1.7, 1.7]){
+    const lant = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12),
+      new THREE.MeshStandardMaterial({ color: 0xff5a3c, emissive: 0xd43a1e, emissiveIntensity: 0.55, roughness: 0.6 }));
+    lant.scale.y = 0.82; lant.position.set(sx, 2.2, SHELF_Z + 0.25); scene.add(lant);
+  }
+}
+
+function makeTextSprite(text, px, color, bg){
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const c2 = cv.getContext('2d');
+  if (bg){ c2.fillStyle = bg; c2.beginPath(); c2.roundRect(4, 20, 248, 88, 18); c2.fill(); }
+  c2.font = `bold ${px}px sans-serif`;
+  c2.textAlign = 'center'; c2.textBaseline = 'middle';
+  c2.lineWidth = 8; c2.strokeStyle = 'rgba(0,0,0,0.65)';
+  c2.strokeText(text, 128, 66); c2.fillStyle = color; c2.fillText(text, 128, 66);
+  const tex = new THREE.CanvasTexture(cv);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sp.scale.set(0.24, 0.12, 1);
+  return sp;
+}
+
+// ===== 景品の見た目 =====
+function prizeMesh(def){
+  const g = new THREE.Group();
+  const M = (color, opt = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...opt });
+  const add = (mesh, x = 0, y = 0, z = 0) => { mesh.position.set(x, y, z); mesh.castShadow = true; g.add(mesh); return mesh; };
+  switch (def.id){
+    case 'dice': {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+      const c2 = cv.getContext('2d');
+      c2.fillStyle = '#f5f5f5'; c2.fillRect(0, 0, 128, 128);
+      c2.fillStyle = '#222';
+      for (const [x, y] of [[32, 32], [96, 32], [64, 64], [32, 96], [96, 96]]){
+        c2.beginPath(); c2.arc(x, y, 13, 0, 7); c2.fill();
+      }
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05),
+        new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(cv), roughness: 0.4 }));
+      add(m); break;
+    }
+    case 'smallBox': add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.08), M(0xff8c42))); break;
+    case 'bigBox': {
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.12), M(0x7a4fd0)));
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.03, 0.125), M(0xffd94d)), 0, 0.02, 0);
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.145, 0.125), M(0xffd94d)), 0, 0, 0);
+      break;
+    }
+    case 'goldBar': {
+      const m = add(new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.07),
+        M(0xd8a920, { metalness: 0.85, roughness: 0.3 })));
+      m.position.y = 0; break;
+    }
+    case 'can': add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.10, 20),
+      M(0xc8ccd4, { metalness: 0.7, roughness: 0.35 }))); break;
+    case 'bottle': {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.18, 16),
+        M(0x2fae8f, { transparent: true, opacity: 0.75, roughness: 0.2 })));
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.025, 10), M(0x2266cc)), 0, 0.10, 0);
+      break;
+    }
+    case 'ball': add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 18, 14), M(0xe23b3b))); break;
+    case 'plush': {
+      add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 18, 14), M(0xffa8c8, { roughness: 0.95 })));
+      add(new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), M(0xffa8c8, { roughness: 0.95 })), -0.045, 0.05, 0);
+      add(new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), M(0xffa8c8, { roughness: 0.95 })), 0.045, 0.05, 0);
+      break;
+    }
+    case 'cone': {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.055, 0.13, 18), M(0xff7a1a)));
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.042, 0.03, 18), M(0xffffff)), 0, -0.01, 0);
+      break;
+    }
+    case 'tower': {
+      const cols = [0xe2543e, 0xf2a03d, 0xf2d13d, 0x3ea85e, 0x3d7ac2];
+      for (let i = 0; i < 5; i++)
+        add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.04, 14), M(cols[i])), 0, -0.08 + i * 0.04, 0);
+      break;
+    }
+    case 'mug': {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.09, 18), M(0xf0f0f0, { roughness: 0.3 })));
+      const handle = add(new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.007, 8, 18), M(0xf0f0f0, { roughness: 0.3 })), 0.048, 0, 0);
+      handle.rotation.z = 0; break;
+    }
+    case 'kokeshi': {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.11, 14), M(0xc23b2e)), 0, -0.03, 0);
+      add(new THREE.Mesh(new THREE.SphereGeometry(0.032, 16, 12), M(0xf2d5b8)), 0, 0.055, 0);
+      add(new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), M(0x222222)), 0, 0.082, 0);
+      break;
+    }
+    case 'pin': {
+      const pts = [];
+      const prof = [[0.001, -0.095], [0.036, -0.095], [0.037, -0.07], [0.026, -0.03], [0.020, 0.0], [0.024, 0.03], [0.034, 0.055], [0.036, 0.075], [0.020, 0.09], [0.001, 0.095]];
+      for (const [r, y] of prof) pts.push(new THREE.Vector2(r, y));
+      add(new THREE.Mesh(new THREE.LatheGeometry(pts, 18), M(0xf5f5f5, { roughness: 0.25 })));
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.0215, 0.0235, 0.018, 14), M(0xe23b3b)), 0, 0.018, 0);
+      break;
+    }
+  }
+  return g;
+}
+
+// ===== 景品の配置・物理 =====
+let prizes = [];   // {def, body, mesh, label, scored, tierTop}
+function spawnPrizes(){
+  for (const p of prizes){ world.removeRigidBody(p.body); scene.remove(p.mesh); scene.remove(p.label); }
+  prizes = [];
+  for (const def of PRIZES){
+    const tierTop = TIER_TOPS[def.tier];
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(def.x, tierTop + def.h / 2 + 0.002, SHELF_Z)
+      .setAngularDamping(0.05).setLinearDamping(0.01));
+    if (def.id === 'pin'){
+      world.createCollider(RAPIER.ColliderDesc.cylinder(0.055, 0.036).setTranslation(0, -0.04, 0).setMass(0.10).setFriction(0.45).setRestitution(0.05), body);
+      world.createCollider(RAPIER.ColliderDesc.ball(0.037).setTranslation(0, 0.045, 0).setMass(0.08).setFriction(0.45).setRestitution(0.05), body);
+    } else if (def.id === 'kokeshi'){
+      world.createCollider(RAPIER.ColliderDesc.cylinder(0.055, 0.031).setTranslation(0, -0.03, 0).setMass(0.06).setFriction(0.45).setRestitution(0.05), body);
+      world.createCollider(RAPIER.ColliderDesc.ball(0.032).setTranslation(0, 0.055, 0).setMass(0.04).setFriction(0.45).setRestitution(0.05), body);
+    } else {
+      world.createCollider(def.col().setMass(def.mass).setFriction(0.45).setRestitution(0.05), body);
+    }
+    const mesh = prizeMesh(def);
+    mesh.position.set(def.x, tierTop + def.h / 2, SHELF_Z);
+    scene.add(mesh);
+    const label = makeTextSprite(String(def.pts), 64, '#ffffff', 'rgba(20,20,40,0.55)');
+    label.scale.set(0.13, 0.065, 1);
+    label.position.set(def.x, tierTop + def.h + 0.075, SHELF_Z + 0.03);
+    scene.add(label);
+    prizes.push({ def, body, mesh, label, scored: false, tierTop });
+  }
+}
+
+// ===== スコア・弾数 =====
+let score = 0, shotsLeft = 5, mode = 'five', downCount = 0;
+const hud = document.getElementById('hud');
+function updateHUD(){
+  hud.innerHTML = `<b>${score}点</b>　倒した景品 ${downCount}/${PRIZES.length}<br>` +
+    `残り弾: ${mode === 'endless' ? '∞（エンドレス）' : shotsLeft + '発'}`;
+}
+const btn5 = document.getElementById('btn5'), btnEnd = document.getElementById('btnEndless');
+function setMode(m){
+  mode = m;
+  btn5.classList.toggle('on', m === 'five');
+  btnEnd.classList.toggle('on', m === 'endless');
+  if (m === 'five' && shotsLeft <= 0) shotsLeft = 5;
+  updateHUD(); drawPanel();
+}
+btn5.onclick = () => setMode('five');
+btnEnd.onclick = () => setMode('endless');
+document.getElementById('btnReset').onclick = () => resetGame();
+function resetGame(){
+  score = 0; downCount = 0; shotsLeft = 5;
+  spawnPrizes(); updateHUD(); drawPanel();
+}
+
+// ===== 情報パネル（棚の上） =====
+const panelCv = document.createElement('canvas'); panelCv.width = 1024; panelCv.height = 256;
+const panelTex = new THREE.CanvasTexture(panelCv);
+{
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.425),
+    new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }));
+  panel.position.set(0, 2.28, SHELF_Z + 0.05); scene.add(panel);
+}
+function drawPanel(){
+  const c2 = panelCv.getContext('2d');
+  c2.clearRect(0, 0, 1024, 256);
+  c2.fillStyle = 'rgba(12,14,34,0.82)';
+  c2.beginPath(); c2.roundRect(6, 6, 1012, 244, 28); c2.fill();
+  c2.strokeStyle = '#ffc37a'; c2.lineWidth = 5; c2.stroke();
+  c2.fillStyle = '#fff'; c2.textAlign = 'center';
+  c2.font = 'bold 92px sans-serif';
+  c2.fillText(`${score} 点`, 512, 118);
+  c2.font = 'bold 56px sans-serif'; c2.fillStyle = '#ffe9a8';
+  c2.fillText(mode === 'endless' ? 'エンドレス' : `残り弾 ${shotsLeft} 発`, 300, 208);
+  c2.fillText(`景品 ${downCount}/${PRIZES.length}`, 724, 208);
+  panelTex.needsUpdate = true;
+}
+
+// ===== VRボタン =====
+const vrButtons = [];
+function addVRButton(text, x, w, action){
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96;
+  const tex = new THREE.CanvasTexture(cv);
+  const draw = (hot) => {
+    const c2 = cv.getContext('2d');
+    c2.fillStyle = hot ? '#d4691e' : '#2a2f52';
+    c2.beginPath(); c2.roundRect(3, 3, 250, 90, 16); c2.fill();
+    c2.strokeStyle = '#ffc37a'; c2.lineWidth = 4; c2.stroke();
+    c2.fillStyle = '#fff'; c2.font = 'bold 40px sans-serif';
+    c2.textAlign = 'center'; c2.textBaseline = 'middle';
+    c2.fillText(text, 128, 50); tex.needsUpdate = true;
+  };
+  draw(false);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.11, 0.03),
+    new THREE.MeshBasicMaterial({ map: tex }));
+  m.position.set(x, 1.98, SHELF_Z + 0.22);
+  m.userData.action = action; m.userData.draw = draw;
+  scene.add(m); vrButtons.push(m);
+  return m;
+}
+addVRButton('5発', -0.66, 0.34, () => setMode('five'));
+addVRButton('エンドレス', -0.22, 0.44, () => setMode('endless'));
+addVRButton('並べ直す', 0.24, 0.44, () => resetGame());
+addVRButton('VR終了', 0.68, 0.36, () => { const s = renderer.xr.getSession(); if (s) s.end(); });
+
+// ===== コルク銃（両手） =====
+function buildGun(){
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x7a4a21, roughness: 0.7 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, metalness: 0.7, roughness: 0.4 });
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.10, 0.30), wood);
+  stock.position.set(0, -0.045, 0.06); stock.rotation.x = 0.18; stock.castShadow = true; g.add(stock);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.11, 0.05), wood);
+  grip.position.set(0, -0.10, -0.02); grip.rotation.x = 0.35; g.add(grip);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.46, 12), metal);
+  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.01, -0.16); barrel.castShadow = true; g.add(barrel);
+  const corkMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0135, 0.04, 10),
+    new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 0.9 }));
+  corkMesh.rotation.x = Math.PI / 2; corkMesh.position.set(0, 0.01, -0.40);
+  corkMesh.name = 'corkTip'; g.add(corkMesh);
+  const sight = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.025, 0.008), metal);
+  sight.position.set(0, 0.035, -0.30); g.add(sight);
+  return g;
+}
+const guns = {};
+for (const hand of ['left', 'right']){
+  const ctrl = renderer.xr.getController(hand === 'left' ? 0 : 1);
+  const gun = buildGun();
+  ctrl.add(gun); scene.add(ctrl);
+  guns[hand] = { ctrl, gun, lastShot: -9 };
+  ctrl.addEventListener('selectstart', () => onTrigger(hand));
+  ctrl.addEventListener('connected', (e) => { guns[hand].handedness = e.data.handedness; });
+}
+// 照準レイ
+const rayLines = {};
+for (const hand of ['left', 'right']){
+  const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -3.4)]);
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffc37a, transparent: true, opacity: 0.35 }));
+  guns[hand].ctrl.add(line); rayLines[hand] = line;
+}
+
+// ===== 発射 =====
+const corks = [];   // {body, mesh, born}
+const corkGeo = new THREE.SphereGeometry(CORK_R, 10, 8);
+const corkMat = new THREE.MeshStandardMaterial({ color: 0xd9b380, roughness: 0.9 });
+const floaters = [];  // {sprite, born}
+function spawnFloater(text, pos, color = '#ffe9a8', big = false){
+  const sp = makeTextSprite(text, big ? 72 : 60, color);
+  if (big) sp.scale.set(0.5, 0.25, 1);
+  sp.position.copy(pos); scene.add(sp);
+  floaters.push({ sprite: sp, born: performance.now() });
+}
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion();
+function fire(fromPos, dirVec, hand){
+  const now = performance.now() / 1000;
+  if (hand && guns[hand] && now - guns[hand].lastShot < 0.5) return;
+  if (mode === 'five'){
+    if (shotsLeft <= 0){
+      clickSound();
+      if (hand) haptic(hand, 0.3, 40);
+      spawnFloater('弾切れ! 並べ直してね', new THREE.Vector3(0, 1.9, SHELF_Z + 0.4));
+      return;
+    }
+    shotsLeft--;
+  }
+  if (hand && guns[hand]) guns[hand].lastShot = now;
+  // ばらつき: 方向にガウスノイズ、速度に一様乱数
+  const dir = dirVec.clone().normalize();
+  const up = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const ax1 = new THREE.Vector3().crossVectors(dir, up).normalize();
+  const ax2 = new THREE.Vector3().crossVectors(dir, ax1).normalize();
+  dir.addScaledVector(ax1, gauss() * SPREAD).addScaledVector(ax2, gauss() * SPREAD).normalize();
+  const speed = CORK_SPEED * (1 + (Math.random() * 2 - 1) * SPEED_VAR);
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+    .setTranslation(fromPos.x, fromPos.y, fromPos.z)
+    .setCcdEnabled(true).setLinearDamping(0.01));
+  world.createCollider(RAPIER.ColliderDesc.ball(CORK_R).setMass(CORK_MASS).setFriction(0.3).setRestitution(0.1), body);
+  body.setLinvel({ x: dir.x * speed, y: dir.y * speed, z: dir.z * speed }, true);
+  const mesh = new THREE.Mesh(corkGeo, corkMat);
+  mesh.position.copy(fromPos); scene.add(mesh);
+  corks.push({ body, mesh, born: now });
+  popSound();
+  if (hand) haptic(hand, 0.55, 60);
+  updateHUD(); drawPanel();
+}
+const _m = new THREE.Matrix4();
+function onTrigger(hand){
+  const g = guns[hand]; if (!g) return;
+  // ボタン優先判定
+  g.ctrl.updateMatrixWorld();
+  _m.identity().extractRotation(g.ctrl.matrixWorld);
+  const origin = new THREE.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld);
+  const dir = new THREE.Vector3(0, 0, -1).applyMatrix4(_m);
+  const ray = new THREE.Raycaster(origin, dir, 0, 6);
+  const hits = ray.intersectObjects(vrButtons, false);
+  if (hits.length){ hits[0].object.userData.action(); clickSound(); return; }
+  // 銃口から発射
+  const muzzle = new THREE.Vector3(0, 0.01, -0.42);
+  g.gun.localToWorld(muzzle);
+  const gdir = new THREE.Vector3(0, 0, -1).applyQuaternion(g.gun.getWorldQuaternion(_q));
+  fire(muzzle, gdir, hand);
+}
+
+// ===== PCプレビュー =====
+const raycaster = new THREE.Raycaster();
+addEventListener('pointerdown', (e) => {
+  if (renderer.xr.isPresenting) return;
+  if (e.target.closest('#ui')) return;
+  const nx = (e.clientX / innerWidth) * 2 - 1, ny = -(e.clientY / innerHeight) * 2 + 1;
+  raycaster.setFromCamera({ x: nx, y: ny }, camera);
+  fire(camera.position.clone(), raycaster.ray.direction.clone(), null);
+});
+addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') resetGame(); });
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ===== メインループ =====
+spawnPrizes(); updateHUD(); drawPanel();
+let last = performance.now() / 1000, acc = 0;
+const STEP = 1 / 120;
+renderer.setAnimationLoop(() => {
+  const now = performance.now() / 1000;
+  let dt = Math.min(now - last, 0.06); last = now;
+  acc += dt;
+  let n = 0;
+  while (acc >= STEP && n < 6){ world.step(); acc -= STEP; n++; }
+  // 景品の同期と落下判定
+  for (const p of prizes){
+    const t = p.body.translation(), r = p.body.rotation();
+    p.mesh.position.set(t.x, t.y, t.z);
+    p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+    if (!p.scored){
+      const upY = 1 - 2 * (r.x * r.x + r.z * r.z);
+      if (upY < 0.45 || t.y < p.tierTop - 0.25){
+        p.scored = true; downCount++; score += p.def.pts;
+        p.label.visible = false;
+        spawnFloater(`+${p.def.pts}`, new THREE.Vector3(t.x, t.y + 0.22, t.z + 0.1),
+          p.def.pts >= 100 ? '#ffd94d' : '#ffe9a8', p.def.pts >= 100);
+        chimeSound(p.def.pts >= 100);
+        if (downCount === PRIZES.length){
+          spawnFloater('全景品ゲット!', new THREE.Vector3(0, 2.0, SHELF_Z + 0.5), '#ffd94d', true);
+          chimeSound(true);
+        }
+        updateHUD(); drawPanel();
+      }
+    }
+  }
+  // コルクの同期と掃除
+  for (let i = corks.length - 1; i >= 0; i--){
+    const c = corks[i], t = c.body.translation();
+    c.mesh.position.set(t.x, t.y, t.z);
+    if (now - c.born > 3 || t.y < -0.5){
+      world.removeRigidBody(c.body); scene.remove(c.mesh); corks.splice(i, 1);
+    }
+  }
+  // フローター
+  for (let i = floaters.length - 1; i >= 0; i--){
+    const f = floaters[i], age = (performance.now() - f.born) / 1000;
+    f.sprite.position.y += dt * 0.35;
+    f.sprite.material.opacity = Math.max(0, 1 - age / 1.4);
+    if (age > 1.4){ scene.remove(f.sprite); floaters.splice(i, 1); }
+  }
+  // ボタンのホバー表示
+  if (renderer.xr.isPresenting){
+    for (const b of vrButtons) b.userData.draw(false);
+    for (const hand of ['left', 'right']){
+      const g = guns[hand]; if (!g) continue;
+      g.ctrl.updateMatrixWorld();
+      _m.identity().extractRotation(g.ctrl.matrixWorld);
+      const origin = new THREE.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld);
+      const dir = new THREE.Vector3(0, 0, -1).applyMatrix4(_m);
+      const ray = new THREE.Raycaster(origin, dir, 0, 6);
+      const hits = ray.intersectObjects(vrButtons, false);
+      if (hits.length) hits[0].object.userData.draw(true);
+    }
+  }
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
