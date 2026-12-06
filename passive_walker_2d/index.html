@@ -446,9 +446,9 @@ function draw(){
   const Ksw = [Hp[0] - al * Math.sin(p1), Hp[1] - al * Math.cos(p1)];
   const F = [Ksw[0] - (1 - al) * Math.sin(p2), Ksw[1] - (1 - al) * Math.cos(p2)];
   const gam = (+document.getElementById('rngSlope').value) * Math.PI / 180;
-  const S = H * 0.52;
+  const S = H * 0.55;
   ctx.save();
-  ctx.translate(W * 0.36, H * 0.60);
+  ctx.translate(W * 0.36, H * 0.30);
   ctx.rotate(gam);
   ctx.scale(S, -S);
   ctx.translate(-Hp[0], -Hp[1]);
