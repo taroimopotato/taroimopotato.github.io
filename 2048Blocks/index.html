@@ -26,6 +26,8 @@
   .settings select{font-size:14px; padding:6px 8px; border-radius:6px; border:1px solid #bbada0; background:#fff; color:#776e65}
   .settings label{display:flex; align-items:center; gap:5px; cursor:pointer}
   .settings input[type=checkbox]{width:17px; height:17px; accent-color:#8f7a66}
+  .settings input[type=number]{font-size:14px; padding:6px 8px; border-radius:6px; border:1px solid #bbada0; background:#fff; color:#776e65; width:76px}
+  .settings2{margin-top:10px; margin-bottom:0}
 </style>
 </head>
 <body>
@@ -51,19 +53,25 @@
       <option value="easy">やさしい（同じ大きさ）</option>
       <option value="normal" selected>ふつう（2倍ごとに+7%）</option>
       <option value="hard">むずかしい（2倍ごとに+14%）</option>
+      <option value="custom">カスタム（下で設定）</option>
     </select>
   </label>
 </div>
 <div id="wrap">
   <canvas id="game" width="420" height="600"></canvas>
   <div id="overlay">
-    <h2>Game Over</h2>
+    <h2 id="overTitle">Game Over</h2>
     <p id="final"></p>
     <button id="again">もう一度</button>
   </div>
 </div>
 <div style="margin-top:10px"><button id="restart">リスタート</button></div>
-<p class="hint">スマホ：指で動かして離すと落下 ／ PC：マウスで動かしてクリック、または ← → で動かして Space で落下<br>赤い点線より上にブロックが積み上がったままになるとゲームオーバー。<br>形と難易度の変更は、次に落とすブロックから反映。難易度は「数が大きいほど大きくなる」割合：やさしい＝大きくならない／ふつう＝2倍ごとに+7%／むずかしい＝+14%。形が違う同士が合体したら、合体結果は新しい方（後からできた方）の形になる。</p>
+<div class="settings settings2">
+  <label>時間制限 <input type="number" id="timeLimit" min="0" max="9999" step="10" value="0"> 秒（0=無制限）</label>
+  <span id="timeLeft"></span>
+  <label>成長率カスタム <input type="number" id="customGrowth" min="0" max="100" step="1" value="20"> %</label>
+</div>
+<p class="hint">スマホ：指で動かして離すと落下 ／ PC：マウスで動かしてクリック、または ← → で動かして Space で落下<br>赤い点線より上にブロックが積み上がったままになるとゲームオーバー。<br>形と難易度の変更は、次に落とすブロックから反映。難易度は「数が大きいほど大きくなる」割合：やさしい＝大きくならない／ふつう＝2倍ごとに+7%／むずかしい＝+14%。形が違う同士が合体したら、合体結果は新しい方（後からできた方）の形になる。<br>時間制限は最初の1個を落とした瞬間からカウントダウンし、残り時間は盤の右上に表示される（時間切れでもゲームオーバー）。途中で時間制限を変えた場合は、次のリスタートから反映。成長率カスタムは難易度で「カスタム」を選んだときに効く。</p>
 
 <script>/*!
  * matter-js 0.19.0 by @liabru
@@ -127,12 +135,42 @@ function pickShape(){
   return mode;
 }
 var GROWTH_RATES={easy:0, normal:0.07, hard:0.14};
+function customRate(){
+  var v=parseFloat(document.getElementById('customGrowth').value);
+  if(isNaN(v)) v=20;
+  v=Math.max(0,Math.min(100,v));
+  return v/100;
+}
 function sizeForValue(v){
-  var rate=GROWTH_RATES[document.getElementById('difficulty').value];
+  var mode=document.getElementById('difficulty').value;
+  var rate=(mode==='custom')?customRate():GROWTH_RATES[mode];
   if(rate===undefined) rate=0.07;
   if(!rate) return SIZE;
   var steps=Math.log2(v)-1; // 2->0, 4->1, ...
   return SIZE*(1+rate*steps);
+}
+// ---- time limit ----
+var timeLimitSec=0, timeLeftSec=0, timerStarted=false;
+function parseTimeLimit(){
+  var v=parseInt(document.getElementById('timeLimit').value,10);
+  if(isNaN(v)||v<0) v=0;
+  return v;
+}
+function formatTime(s){
+  s=Math.max(0,Math.ceil(s));
+  return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);
+}
+function updateTimeDisplay(){
+  var el=document.getElementById('timeLeft');
+  el.textContent=(timeLimitSec>0)?('残り '+formatTime(timeLeftSec)):'';
+}
+function doTimeUp(){
+  gameOver=true;
+  if(score>best){ best=score; try{localStorage.setItem('blocks2048physics_best',String(best));}catch(e){} }
+  document.getElementById('overTitle').textContent='Time Up!';
+  document.getElementById('final').textContent='時間切れ！ スコア '+score+' ／ 最大ブロック '+maxTile;
+  document.getElementById('overlay').style.display='flex';
+  updateHud(); updateTimeDisplay();
 }
 function currentHalf(){ return sizeForValue(currentValue)/2; }
 function makeBlock(x,y,value,shape,opts){
@@ -242,6 +280,7 @@ function processMerges(){
 // ---- dropping ----
 function drop(){
   if(gameOver||!canDrop) return;
+  timerStarted=true;
   canDrop=false; lastDropAt=performance.now();
   var h=currentHalf();
   var x=Math.max(h+3,Math.min(W-h-3,dropX));
@@ -267,6 +306,7 @@ function checkGameOver(dt){
   if(overTimer>1.8&&!gameOver){
     gameOver=true;
     if(score>best){ best=score; try{localStorage.setItem('blocks2048physics_best',String(best));}catch(e){} }
+    document.getElementById('overTitle').textContent='Game Over';
     document.getElementById('final').textContent='スコア '+score+' ／ 最大ブロック '+maxTile;
     document.getElementById('overlay').style.display='flex';
     updateHud();
@@ -284,6 +324,12 @@ document.getElementById('shapeMode').addEventListener('change',function(){
   currentShape=pickShape(); nextShape=pickShape(); updateHud();
 });
 document.getElementById('difficulty').addEventListener('change',function(){ updateHud(); });
+document.getElementById('customGrowth').addEventListener('change',function(){ updateHud(); });
+document.getElementById('timeLimit').addEventListener('change',function(){
+  timeLimitSec=parseTimeLimit();
+  if(!timerStarted||gameOver) timeLeftSec=timeLimitSec;
+  updateTimeDisplay();
+});
 
 // ---- input ----
 function pointerX(e){
@@ -303,8 +349,10 @@ function restart(){
   blocks=[]; mergeQueue=[]; pops=[]; score=0; maxTile=0; gameOver=false; overTimer=0;
   currentValue=pickValue(); nextValue=pickValue();
   currentShape=pickShape(); nextShape=pickShape(); canDrop=true;
+  timerStarted=false; timeLimitSec=parseTimeLimit(); timeLeftSec=timeLimitSec;
+  document.getElementById('overTitle').textContent='Game Over';
   document.getElementById('overlay').style.display='none';
-  updateHud();
+  updateHud(); updateTimeDisplay();
 }
 document.getElementById('restart').addEventListener('click',restart);
 document.getElementById('again').addEventListener('click',restart);
@@ -383,6 +431,16 @@ function draw(){
     ctx.save(); ctx.globalAlpha=1-t; ctx.strokeStyle='#f59563'; ctx.lineWidth=3;
     ctx.beginPath(); ctx.arc(p.x,p.y,(p.size||SIZE)/2+ t*22,0,Math.PI*2); ctx.stroke(); ctx.restore();
   }
+  // remaining time (inside the board, top-right: adds no layout height)
+  if(timeLimitSec>0){
+    var tlabel='⏱ '+formatTime(timerStarted?timeLeftSec:timeLimitSec);
+    ctx.save(); ctx.font='700 16px system-ui,sans-serif'; ctx.textAlign='right';
+    var twd=ctx.measureText(tlabel).width;
+    ctx.fillStyle='rgba(250,248,239,.88)'; roundRect(W-twd-24,6,twd+16,24,6); ctx.fill();
+    ctx.fillStyle=(timerStarted&&timeLeftSec<=10.5)?'#e74c3c':'#776e65';
+    ctx.fillText(tlabel,W-16,24);
+    ctx.restore();
+  }
 }
 
 // ---- main loop ----
@@ -392,11 +450,17 @@ function loop(now){
   Matter.Engine.update(engine,1000/60);
   processMerges();
   wakeUnsupported();
+  if(timerStarted&&!gameOver&&timeLimitSec>0){
+    timeLeftSec-=dt;
+    if(timeLeftSec<=0){ timeLeftSec=0; doTimeUp(); }
+    updateTimeDisplay();
+  }
   if(!gameOver) checkGameOver(dt);
   draw();
   requestAnimationFrame(loop);
 }
-updateHud();
+timeLimitSec=parseTimeLimit(); timeLeftSec=timeLimitSec;
+updateHud(); updateTimeDisplay();
 requestAnimationFrame(loop);
 })();
 </script>
