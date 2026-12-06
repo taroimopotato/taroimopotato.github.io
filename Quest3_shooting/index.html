@@ -31,9 +31,9 @@
 <div id="app"></div>
 <div id="hud">
   <h1>🎯 WebXR 射的試作</h1>
-  <div class="score">スコア <span id="score">0</span> ／ 残り <span id="time">60</span> 秒 ／ 弾 <span id="ammo">12</span></div>
+  <div class="score">スコア <span id="score">0</span> ／ 残り <span id="time">60</span> 秒 ／ 弾 左<span id="ammoL">12</span> ／ 右<span id="ammoR">12</span></div>
   <div>奥の壁の「スタート」を照準で撃つ（またはボタン）→ 60秒ゲーム開始。出てきた的を人差し指トリガーで撃ってください。中心に近いほど高得点（中心100点）。<br>
-  弾は12発まで。撃ち尽くしたら<b>中指ボタン（グリップ）</b>でリロード。後半は的が速く消え、横に動く的も出ます。</div>
+  弾は左右それぞれ12発まで。リロードは<b>銃を上に向けて中指ボタン（グリップ）</b>。左右別々にリロードできます。的の周りのリングが残り時間です。後半は的が速く消え、横に動く的も出ます。</div>
   <div class="row">
     <button id="btn-start" class="primary">▶ スタート</button>
     <button id="btn-exit">VR終了</button>
@@ -88,7 +88,11 @@ const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.86),
   new THREE.MeshBasicMaterial({ map:panelTex, transparent:true }));
 panel.position.set(0, 2.95, RANGE_Z + 0.03); scene.add(panel);
 const MAG = 12;
-let ammo = MAG, reloading = false;
+// 左右別々の弾数・リロード状態・空打ち回数
+const hands = [
+  { ammo: MAG, reloading: false, dry: 0, lastShotAt: 0 },
+  { ammo: MAG, reloading: false, dry: 0, lastShotAt: 0 }
+];
 let panelMsg = '「スタート」を撃って開始';
 function drawPanel(){
   pctx.fillStyle = 'rgba(6,8,20,0.9)'; pctx.fillRect(0,0,640,240);
@@ -97,13 +101,14 @@ function drawPanel(){
   pctx.font = 'bold 56px sans-serif';
   pctx.fillText(`スコア ${score}`, 320, 80);
   pctx.font = 'bold 40px sans-serif'; pctx.fillStyle = '#9fe8ff';
-  pctx.fillText(playing ? `残り ${Math.ceil(timeLeft)} 秒 ／ 弾 ${ammo}` : panelMsg, 320, 144);
+  pctx.fillText(playing ? `残り ${Math.ceil(timeLeft)} 秒 ／ 弾 左 ${hands[0].reloading ? '…' : hands[0].ammo} ・ 右 ${hands[1].reloading ? '…' : hands[1].ammo}` : panelMsg, 320, 144);
   pctx.font = '28px sans-serif'; pctx.fillStyle = '#ffd23f';
   pctx.fillText(`命中 ${hitsCount} / 発射 ${shots}`, 320, 198);
   panelTex.needsUpdate = true;
   el('score').textContent = score;
   el('time').textContent = Math.max(0, Math.ceil(timeLeft));
-  el('ammo').textContent = reloading ? '…' : ammo;
+  el('ammoL').textContent = hands[0].reloading ? '…' : hands[0].ammo;
+  el('ammoR').textContent = hands[1].reloading ? '…' : hands[1].ammo;
 }
 drawPanel();
 
@@ -179,10 +184,15 @@ function makeTarget(){
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 8),
     new THREE.MeshStandardMaterial({ color:0x555f75 }));
   pole.position.y = -TARGET_R - 0.3;
-  g.add(back, disc, pole);
+  // 残り時間リング（円周バー）：上から時計回りに減っていく
+  const ringGeo = new THREE.RingGeometry(TARGET_R + 0.035, TARGET_R + 0.09, 48, 1, Math.PI / 2, Math.PI * 2);
+  const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color:0x51ff7a, side:THREE.DoubleSide, transparent:true, opacity:0.95 }));
+  ring.position.z = 0.006;
+  ring.name = 'ring';
+  g.add(back, disc, pole, ring);
   g.visible = false;
   scene.add(g);
-  const t = { group:g, disc, active:false, born:0, life:2, moving:false, baseX:0, phase:0, speed:0 };
+  const t = { group:g, disc, ring, active:false, born:0, life:2, moving:false, baseX:0, phase:0, speed:0 };
   targets.push(t); return t;
 }
 for (let i = 0; i < 5; i++) makeTarget();
@@ -202,6 +212,7 @@ function spawnTarget(now){
   t.baseX = x; t.phase = Math.random() * Math.PI * 2;
   t.speed = 0.5 + Math.random() * 0.5;
   t.born = now;
+  t.ring.geometry.setDrawRange(0, Infinity);
   t.group.position.set(x, y, RANGE_Z + 0.06);
   t.group.visible = true;
   t.group.scale.setScalar(0.01);
@@ -216,13 +227,14 @@ function scoreFor(dist){
 // ヒット表示（浮かぶ得点文字）
 const floaters = [];
 const floaterCanvas = document.createElement('canvas'); floaterCanvas.width = 256; floaterCanvas.height = 128;
-function spawnFloater(pos, text, color = '#ffd23f'){
+function spawnFloater(pos, text, color = '#ffd23f', wide = false){
   const x = floaterCanvas.getContext('2d');
   x.clearRect(0,0,256,128);
-  x.fillStyle = color; x.font = 'bold 72px sans-serif'; x.textAlign = 'center';
-  x.fillText(text, 128, 84);
+  x.fillStyle = color; x.textAlign = 'center';
+  if (wide){ x.font = 'bold 30px sans-serif'; x.fillText(text, 128, 76); }
+  else { x.font = 'bold 72px sans-serif'; x.fillText(text, 128, 84); }
   const tex = new THREE.CanvasTexture(floaterCanvas);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.275),
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(wide ? 1.7 : 0.55, wide ? 0.42 : 0.275),
     new THREE.MeshBasicMaterial({ map:tex, transparent:true, depthWrite:false }));
   m.position.copy(pos); m.position.z += 0.15;
   scene.add(m);
@@ -239,7 +251,6 @@ function stepFloaters(dt){
 }
 
 // ================= 銃（コントローラー） =================
-let lastShotAt = 0;
 const guns = [], pointers = [], sources = [null, null];
 function makeGun(){
   const g = new THREE.Group();
@@ -273,24 +284,37 @@ for (let i = 0; i < 2; i++){
     pointer.getWorldPosition(origin);
     dir.applyQuaternion(pointer.getWorldQuaternion(new THREE.Quaternion()));
     if (pressButtonIfHit(origin, dir)) return;
-    if (playing) shoot(origin, dir, sources[i], gun);
+    if (playing) shoot(origin, dir, sources[i], gun, i);
   });
   pointers.push(pointer); guns.push(gun);
 }
-function startReload(src){
-  if (reloading || ammo === MAG) return;
-  reloading = true; drawPanel();
+function startReload(handIdx, src){
+  const h = hands[handIdx];
+  if (h.reloading || h.ammo === MAG) return;
+  h.reloading = true; drawPanel();
   clickSound();
-  setTimeout(() => { ammo = MAG; reloading = false; clickSound(); drawPanel(); }, 800);
+  setTimeout(() => { h.ammo = MAG; h.reloading = false; h.dry = 0; clickSound(); drawPanel(); }, 800);
   vibrate(src, 0.4, 30);
 }
-// 中指ボタン（グリップ）でリロードを監視
+// 中指ボタン（グリップ）でリロードを監視：銃を上に向けているときだけ発動（左右独立）
+const _upQ = new THREE.Quaternion(), _upDir = new THREE.Vector3(), _upPos = new THREE.Vector3();
 function pollReload(){
   for (let i = 0; i < 2; i++){
     const src = sources[i];
     try{
       const pressed = !!(src && src.gamepad && src.gamepad.buttons && src.gamepad.buttons[1] && src.gamepad.buttons[1].pressed);
-      if (pressed && !pollReload.prev[i]) startReload(src);
+      if (pressed && !pollReload.prev[i]){
+        // その手の銃の向き：-Z が銃口方向。Y成分が大きい＝上を向いている
+        pointers[i].getWorldQuaternion(_upQ);
+        _upDir.set(0, 0, -1).applyQuaternion(_upQ);
+        if (_upDir.y > 0.5){
+          startReload(i, src);
+        } else if (!hands[i].reloading && hands[i].ammo < MAG){
+          pointers[i].getWorldPosition(_upPos);
+          spawnFloater(_upPos.clone().addScaledVector(_upDir, 0.9), '上に向けてグリップ!', '#ffb84d');
+          clickSound();
+        }
+      }
       pollReload.prev[i] = pressed;
     }catch(_){}
   }
@@ -341,13 +365,25 @@ function pressButtonIfHit(origin, dir){
 
 // ================= 発射 =================
 const _hitP = new THREE.Vector3();
-function shoot(origin, dir, src, gun){
+function shoot(origin, dir, src, gun, handIdx = 0){
+  const h = hands[handIdx];
   const nowMs = performance.now();
-  if (nowMs - lastShotAt < 140) return;
-  lastShotAt = nowMs;
-  if (reloading) return;
-  if (ammo <= 0){ clickSound(); spawnFloater(origin.clone().addScaledVector(dir, 1.2), 'リロード!', '#ff8a8a'); return; }
-  ammo--; shots++;
+  if (nowMs - h.lastShotAt < 140) return;
+  h.lastShotAt = nowMs;
+  if (h.reloading) return;
+  if (h.ammo <= 0){
+    clickSound();
+    h.dry++;
+    if (h.dry >= 3){
+      // 空打ちを繰り返したら、やり方を案内する
+      spawnFloater(origin.clone().addScaledVector(dir, 1.6), 'リロードは上に向けてグリップボタン', '#ff8a8a', true);
+      h.dry = 0;
+    } else {
+      spawnFloater(origin.clone().addScaledVector(dir, 1.2), 'リロード!', '#ff8a8a');
+    }
+    return;
+  }
+  h.ammo--; shots++;
   shotSound(); vibrate(src, 0.85, 45);
   if (gun){
     const flash = gun.getObjectByName('flash');
@@ -375,7 +411,8 @@ function shoot(origin, dir, src, gun){
 let spawnTimer = 0;
 function startGame(){
   ensureAudio();
-  score = 0; shots = 0; hitsCount = 0; timeLeft = 60; ammo = MAG; reloading = false;
+  score = 0; shots = 0; hitsCount = 0; timeLeft = 60;
+  for (const h of hands){ h.ammo = MAG; h.reloading = false; h.dry = 0; }
   spawnTimer = 0;
   for (const t of targets){ t.active = false; t.group.visible = false; }
   playing = true;
@@ -398,7 +435,7 @@ renderer.domElement.addEventListener('click', e => {
   const ndc = new THREE.Vector2((e.clientX/innerWidth)*2-1, -(e.clientY/innerHeight)*2+1);
   raycaster.setFromCamera(ndc, camera);
   if (pressButtonIfHit(raycaster.ray.origin, raycaster.ray.direction)) return;
-  if (playing) shoot(raycaster.ray.origin, raycaster.ray.direction, null, null);
+  if (playing) shoot(raycaster.ray.origin, raycaster.ray.direction, null, null, 0);
 });
 
 // ================= VR入室 =================
@@ -445,6 +482,9 @@ renderer.setAnimationLoop(() => {
         const grow = Math.min(1, age / 0.18);
         t.group.scale.setScalar(grow);
         if (t.moving) t.group.position.x = t.baseX + Math.sin(now * t.speed * 2 + t.phase) * 0.45;
+        const frac = Math.max(0, 1 - age / t.life);
+        t.ring.geometry.setDrawRange(0, Math.floor(frac * 48) * 6);
+        t.ring.material.color.setHSL(0.33 * frac, 0.9, 0.55);
         if (age > t.life){ t.active = false; t.group.visible = false; dirty = true; }
       }
       // 秒表示の更新
