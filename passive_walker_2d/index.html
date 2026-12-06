@@ -448,10 +448,10 @@ function draw(){
   const gam = (+document.getElementById('rngSlope').value) * Math.PI / 180;
   const S = H * 0.55;
   ctx.save();
-  ctx.translate(W * 0.36, H * 0.30);
+  ctx.translate(W * 0.36, H * 0.86);
   ctx.rotate(gam);
   ctx.scale(S, -S);
-  ctx.translate(-Hp[0], -Hp[1]);
+  ctx.translate(-Hp[0], 0);
   ctx.lineCap = 'round';
   // 地面
   ctx.strokeStyle = '#8fa3c8'; ctx.lineWidth = 2.5 / S;
