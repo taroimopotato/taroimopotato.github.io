@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ポリリズム・五線譜バージョン（ピアノ譜）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #10131f; color: #eef; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 14px 14px 30px; }
+  main { max-width: 1060px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  p.sub { color: #9aa7c2; font-size: 13px; margin: 0 0 12px; }
+  .card { background: #171d31; border: 1px solid #2b3a5f; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+  .row + .row { margin-top: 10px; }
+  button.play { font-size: 16px; padding: 8px 18px; border-radius: 9px; border: 1px solid #ffb37a; background: #b3541e; color: #fff; cursor: pointer; }
+  #score { font-size: 17px; font-weight: 700; }
+  #combo { color: #ffd23f; font-weight: 700; }
+  #judge { font-size: 17px; font-weight: 700; min-width: 90px; text-align: center; }
+  .ctl { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: #c6cfe6; }
+  .ctl input[type=range] { accent-color: #e8a33d; }
+  .pname { font-weight: 700; font-size: 15px; min-width: 86px; }
+  .key { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; background: #232c52; border: 1px solid #3a4a7d; font-weight: 800; font-size: 15px; }
+  .stepper { display: inline-flex; align-items: center; gap: 4px; }
+  .stepper button { width: 28px; height: 28px; border-radius: 7px; border: 1px solid #3a4a7d; background: #232c52; color: #fff; font-size: 16px; cursor: pointer; }
+  .stepper .num { min-width: 28px; text-align: center; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .notename { color: #ffd23f; font-size: 13px; }
+  canvas#grand { width: 100%; display: block; }
+  #pads { display: flex; gap: 12px; }
+  .pad { flex: 1; text-align: center; padding: 20px 8px; border-radius: 14px; border: 2px solid #3a4a7d; background: #1a2140; font-size: 19px; font-weight: 800; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  .pad small { display: block; font-size: 12.5px; color: #9aa7c2; font-weight: 400; margin-top: 4px; }
+  .pad.hit { filter: brightness(1.7); }
+  .hint { color: #8494b8; font-size: 12.5px; margin-top: 8px; line-height: 1.7; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎼 ポリリズム・五線譜バージョン（ピアノ譜）</h1>
+  <p class="sub">ピアノの大譜表（右手＝ト音記号、左手＝ヘ音記号）で表示します。音符はどちらも「ソ」の線の位置。音符（薄いものも含む）をクリックするとオン／オフでき、譜面は休符や音符の長さを計算し直して書き直されます。</p>
+
+  <div class="card" id="gamebar">
+    <div class="row">
+      <button class="play" id="btnPlay">▶ スタート</button>
+      <span id="score">SCORE 0</span>
+      <span id="combo"></span>
+      <span id="judge"></span>
+      <span id="missInfo" style="color:#e88; font-weight:700;"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <canvas id="grand" height="330"></canvas>
+  </div>
+
+  <div id="pads">
+    <div class="pad" id="padL" style="border-color:#7ab8ff;color:#7ab8ff">左手<small>キー F ／ ここをタップ</small></div>
+    <div class="pad" id="padR" style="border-color:#ff8c66;color:#ff8c66">右手<small>キー J ／ ここをタップ</small></div>
+  </div>
+
+  <div class="card" id="settings">
+    <div class="row">
+      <span class="ctl" style="font-weight:700; color:#eef;">モード</span>
+      <label class="chk"><input type="radio" name="mode" value="endless" checked> エンドレス</label>
+      <label class="chk"><input type="radio" name="mode" value="miss"> ミス
+        <input type="number" id="missLimit" value="10" min="1" max="99" style="width:58px; background:#232c52; color:#fff; border:1px solid #3a4a7d; border-radius:6px; padding:4px 6px;"> 回で終了</label>
+    </div>
+    <div class="row">
+      <span class="ctl">テンポ <input type="range" id="bpm" min="40" max="160" step="1" value="60"> <output id="bpmOut">♩=60（1小節 4.0秒）</output></span>
+      <span class="ctl">音量 <input type="range" id="vol" min="0" max="100" value="70"></span>
+    </div>
+    <div id="partSettings"></div>
+  </div>
+
+  <p class="hint">
+    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。音はバーが音符を通過するときに自動で鳴ります。<br>
+    分割を4にすると音符の位置は8個（等間隔＋その中間）になり、全部クリックでオン／オフできます。オフの部分は休符で埋められ、つながった休符は長い休符にまとめ直されます。連符になる分割では譜面の上に数字が出ます。<br>
+    モードは「エンドレス」と「ミス○回で終了」（回数は変更可）から選べます。ミス回数と残りは上のバーに表示されます。
+  </p>
+</main>
+
+<script>
+'use strict';
+// ===== 音符表現: グリッド数 g（1小節の等分数）→ 単位音符 =====
+const NOTE_NAMES = { 0: '全音符', 1: '2分音符', 2: '4分音符', 3: '8分音符', 4: '16分音符', 5: '32分音符' };
+function noteFor(g){
+  let a = 0, m = g;
+  while (m % 2 === 0){ m /= 2; a++; }
+  if (m === 1) return { label: NOTE_NAMES[a], base: a, tuplet: 1 };
+  return { label: `${NOTE_NAMES[a + 1]}の${m}連符`, base: a + 1, tuplet: m };
+}
+// ===== 休符の分解: gapUnits（グリッド単位）→ 休符記号の列 =====
+// 1小節 = 32n ticks、グリッド1単位 = 16 ticks として整数で計算する
+function decomposeRests(gapUnits, n){
+  const g = 2 * n, info = noteFor(g);
+  const T = 32 * n, UNIT = 16;
+  const cands = [];
+  const add = (ticks, base, dotted, fam) => {
+    if (ticks > 0 && ticks % UNIT === 0 && base >= 0 && base <= 5) cands.push({ ticks, base, dotted, fam });
+  };
+  for (let k = 0; k <= 5; k++) add(T / Math.pow(2, k), k, false, false);            // 通常音符
+  for (let k = 0; k <= 4; k++) add(3 * T / Math.pow(2, k + 1), k, true, false);      // 付点
+  if (info.tuplet > 1){                                                              // 連符ファミリー
+    for (let j = 0; j <= 3; j++) add(UNIT * Math.pow(2, j), info.base - j, false, true);
+    for (let j = 0; j <= 2; j++) add(24 * Math.pow(2, j), info.base - j, true, true); // 付点連符: 1.5単位=24 ticks
+  }
+  add(UNIT, info.base, false, info.tuplet > 1);                                      // 単位そのもの（保険）
+  const uniq = [];
+  const seen = new Set();
+  for (const c of cands){ const key = c.ticks + ':' + c.base + ':' + c.dotted; if (!seen.has(key)){ seen.add(key); uniq.push(c); } }
+  uniq.sort((a, b) => b.ticks - a.ticks);
+  let rest = gapUnits * UNIT;
+  const out = [];
+  while (rest > 0){
+    const c = uniq.find(c => c.ticks <= rest);
+    if (!c) break;
+    out.push(c); rest -= c.ticks;
+  }
+  return out;
+}
+
+// ===== 音（ピアノ合成） =====
+let actx = null, master = null;
+function audio(){
+  if (!actx){
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain(); master.gain.value = 0.7; master.connect(actx.destination);
+  }
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function playClick(t, accent){
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = 'square'; o.frequency.value = accent ? 1760 : 1175;
+  g.gain.setValueAtTime(accent ? 0.22 : 0.15, t);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + 0.045);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + 0.06);
+}
+function playPiano(freq, t, vol = 0.5){
+  if (!actx) return;
+  const partials = [[1, 1.0, 1.4], [2, 0.55, 0.9], [3, 0.28, 0.55], [4, 0.14, 0.3]];
+  for (const [mul, amp, dur] of partials){
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.value = freq * mul;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol * amp, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+}
+
+// ===== パート（右手・左手） =====
+const PARTS = [
+  { id: 'R', name: '右手', key: 'j', keyLabel: 'J', color: '#ff8c66', freq: 392.00, n: 4, clef: 'treble' },
+  { id: 'L', name: '左手', key: 'f', keyLabel: 'F', color: '#7ab8ff', freq: 98.00, n: 3, clef: 'bass' },
+];
+const partSettingsEl = document.getElementById('partSettings');
+for (const p of PARTS){
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.style.marginTop = '10px';
+  row.innerHTML = `
+    <span class="pname" style="color:${p.color}">${p.name}パート</span>
+    <span class="key" style="border-color:${p.color};color:${p.color}">${p.keyLabel}</span>
+    <span class="stepper">分割
+      <button data-act="minus">−</button><span class="num">${p.n}</span><button data-act="plus">＋</button>
+    </span>
+    <span class="notename"></span>
+    <span class="ctl" style="color:#8494b8">音符の位置は ${2 * p.n} 個（クリックでオン／オフ）</span>`;
+  partSettingsEl.appendChild(row);
+  p.numEl = row.querySelector('.num');
+  p.noteNameEl = row.querySelector('.notename');
+  p.posEl = row.querySelector('.ctl');
+  row.querySelector('[data-act=minus]').onclick = () => { p.n = Math.max(1, p.n - 1); rebuildPart(p); };
+  row.querySelector('[data-act=plus]').onclick = () => { p.n = Math.min(12, p.n + 1); rebuildPart(p); };
+}
+function rebuildPart(p){
+  const g = 2 * p.n;
+  p.grid = g;
+  p.info = noteFor(g);
+  p.on = [];
+  for (let j = 0; j < g; j++) p.on.push(j % 2 === 0); // 主位置オン、中間オフが初期値
+  p.judged = new Map();
+  p.numEl.textContent = p.n;
+  p.noteNameEl.textContent = `単位は ${p.info.label}（${g}等分）`;
+  p.posEl.textContent = `音符の位置は ${g} 個（クリックでオン／オフ）`;
+  buildEvents(p);
+}
+// 描画用イベント列（音符と休符）を作る
+function buildEvents(p){
+  const g = p.grid;
+  if (!p.on.some(v => v)){ p.events = [{ type: 'fullrest', pos: 0 }]; return; } // 全オフは全休符1つ
+  p.events = [];
+  let j = 0;
+  while (j < g){
+    if (p.on[j]){
+      p.events.push({ type: 'note', j, pos: j / g });
+      j++;
+    } else {
+      let gap = 0;
+      while (j < g && !p.on[j]){ gap++; j++; }
+      const startPos = (j - gap) / g;
+      let used = 0;
+      for (const r of decomposeRests(gap, p.n)){
+        const durTicks = r.ticks, unitTicks = 16;
+        const durPos = (durTicks / unitTicks) / g;
+        p.events.push({ type: 'rest', pos: startPos + used, dur: durPos, base: r.base, dotted: r.dotted });
+        used += durPos;
+      }
+    }
+  }
+  if (!p.events.length) p.events.push({ type: 'fullrest', pos: 0 });
+}
+for (const p of PARTS) rebuildPart(p);
+
+// ===== 再生・判定 =====
+let playing = false, bpm = 60, startAt = 0;
+let score = 0, combo = 0, maxCombo = 0;
+let missCount = 0, gameOverState = null;
+const missInfoEl = document.getElementById('missInfo');
+function currentMode(){ const r = document.querySelector('input[name=mode]:checked'); return r ? r.value : 'endless'; }
+function missLimitVal(){ return Math.max(1, parseInt(document.getElementById('missLimit').value) || 10); }
+function updateMissInfo(){
+  if (currentMode() === 'miss'){
+    const lim = missLimitVal();
+    missInfoEl.textContent = `ミス ${missCount}/${lim}（残り ${Math.max(0, lim - missCount)}）`;
+  } else missInfoEl.textContent = missCount > 0 ? `ミス ${missCount}` : '';
+}
+for (const r of document.querySelectorAll('input[name=mode]')) r.addEventListener('change', updateMissInfo);
+document.getElementById('missLimit').addEventListener('input', updateMissInfo);
+function gameOver(){
+  playing = false;
+  gameOverState = { score, maxCombo };
+  btnPlay.textContent = '▶ スタート';
+  judgeShow('終了', '#e23b3b');
+}
+const cycleSec = () => 240 / bpm;
+const scoreEl = document.getElementById('score'), comboEl = document.getElementById('combo'), judgeEl = document.getElementById('judge');
+const btnPlay = document.getElementById('btnPlay');
+let countScheduled = new Set();
+btnPlay.onclick = () => {
+  audio();
+  if (!playing){
+    playing = true;
+    gameOverState = null;
+    missCount = 0;
+    score = 0; combo = 0; maxCombo = 0;
+    scoreEl.textContent = 'SCORE 0'; comboEl.textContent = ''; judgeEl.textContent = '';
+    updateMissInfo();
+    countScheduled = new Set();
+    lastPhase = -1;
+    startAt = actx.currentTime + 0.1 + cycleSec(); // 1小節ぶんのカウントインの後に開始
+    for (const p of PARTS) p.judged.clear();
+    btnPlay.textContent = '⏸ ストップ';
+  } else { playing = false; btnPlay.textContent = '▶ スタート'; }
+};
+const bpmEl = document.getElementById('bpm'), bpmOut = document.getElementById('bpmOut');
+function bpmLabel(){ bpmOut.textContent = `♩=${bpm}（1小節 ${cycleSec().toFixed(1)}秒）`; }
+bpmEl.addEventListener('input', () => {
+  // 再生中でも位相（小節番号）が連続するよう startAt を組み直す
+  const newBpm = parseInt(bpmEl.value);
+  if (playing && actx){
+    const ph = phaseNow();
+    bpm = newBpm;
+    if (ph >= 0) startAt = actx.currentTime - ph * cycleSec();
+  } else bpm = newBpm;
+  bpmLabel();
+});
+bpmLabel();
+document.getElementById('vol').addEventListener('input', (e) => { if (master) master.gain.value = e.target.value / 100; });
+
+function phaseNow(){
+  if (!playing || !actx) return -10; // 停止中の番兵値
+  return (actx.currentTime - startAt) / cycleSec(); // カウントイン中は -1〜0
+}
+function judgeShow(text, color){
+  judgeEl.textContent = text; judgeEl.style.color = color;
+  judgeEl.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 160 });
+}
+function addScore(kind){
+  if (kind === 'perfect'){ score += 300; combo++; }
+  else if (kind === 'good'){ score += 100; combo++; }
+  else {
+    combo = 0;
+    missCount++;
+    updateMissInfo();
+    if (currentMode() === 'miss' && missCount >= missLimitVal() && playing){ gameOver(); return; }
+  }
+  maxCombo = Math.max(maxCombo, combo);
+  scoreEl.textContent = `SCORE ${score}`;
+  comboEl.textContent = combo >= 2 ? `${combo} コンボ` : '';
+}
+function onPositions(p){
+  const out = [];
+  for (let j = 0; j < p.grid; j++) if (p.on[j]) out.push(j);
+  return out;
+}
+function tap(pi){
+  const p = PARTS[pi];
+  flashPad(pi);
+  if (!playing) return;
+  const ph = phaseNow();
+  if (ph < -0.07) return; // カウントイン中でも、1音目を早めに打った分は有効にする
+  const cyc = Math.floor(ph);
+  let best = null;
+  for (const c of [cyc - 1, cyc, cyc + 1]){
+    if (c < 0) continue;
+    for (const j of onPositions(p)){
+      const key = c + ':' + j;
+      if (p.judged.has(key)) continue;
+      const dt = Math.abs((c + j / p.grid) - ph);
+      if (!best || dt < best.dt) best = { dt, key };
+    }
+  }
+  if (!best) return;
+  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); }
+  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); }
+}
+// 発音とミス判定のスケジューラ
+let lastPhase = -1;
+setInterval(() => {
+  if (!playing || !actx) return;
+  const ph = phaseNow(); if (ph < -1.05) return;
+  const ahead = ph + 0.15 / cycleSec();
+  // カウントインのクリック（4拍）
+  if (ph < 0){
+    for (let b = 0; b < 4; b++){
+      const bp = -1 + b / 4;
+      if (bp >= ph && bp <= ahead && !countScheduled.has(b)){
+        countScheduled.add(b);
+        playClick(startAt + bp * cycleSec(), b === 0);
+      }
+    }
+  }
+  for (const p of PARTS){
+    for (let c = Math.floor(ph); c <= Math.floor(ahead); c++){
+      if (c < 0) continue;
+      for (const j of onPositions(p)){
+        const tPhase = c + j / p.grid;
+        const key = c + ':' + j;
+        if (tPhase >= ph && tPhase <= ahead && !p.judged.has(key + ':s')){
+          p.judged.set(key + ':s', 1);
+          playPiano(p.freq, startAt + tPhase * cycleSec(), 0.5);
+        }
+        if (lastPhase >= 0 && tPhase < ph - 0.07 && tPhase >= lastPhase - 0.07 && !p.judged.has(key)){
+          p.judged.set(key, 'miss'); addScore('miss'); judgeShow('MISS', '#e23b3b');
+        }
+      }
+    }
+  }
+  lastPhase = ph;
+}, 30);
+addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  const pi = PARTS.findIndex(p => p.key === e.key.toLowerCase());
+  if (pi >= 0){ audio(); tap(pi); }
+});
+function flashPad(pi){
+  const el = document.getElementById(pi === 0 ? 'padR' : 'padL');
+  el.classList.add('hit');
+  setTimeout(() => el.classList.remove('hit'), 110);
+}
+document.getElementById('padR').addEventListener('pointerdown', () => { audio(); tap(0); });
+document.getElementById('padL').addEventListener('pointerdown', () => { audio(); tap(1); });
+let padPrev = [false, false];
+setInterval(() => {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const gp = pads && [...pads].find(p => p && p.connected);
+  if (!gp) return;
+  const map = [0, 1];
+  for (let i = 0; i < 2; i++){
+    const now = gp.buttons[map[i]] && gp.buttons[map[i]].pressed;
+    if (now && !padPrev[i]){ audio(); tap(i); }
+    padPrev[i] = !!now;
+  }
+}, 40);
+
+// ===== 描画 =====
+const cv = document.getElementById('grand'), ctx = cv.getContext('2d');
+const SP = 9;                       // 線間隔
+const TREBLE_TOP = 64, BASS_TOP = 196;
+const STAFF_L = 96, STAFF_R_PAD = 18;
+function staffGeom(){ const w = cv.clientWidth; return { l: STAFF_L, r: w - STAFF_R_PAD, w: w - STAFF_L - STAFF_R_PAD }; }
+function gLineY(p, top){ return p.clef === 'treble' ? top + SP * 3 : top + SP * 4; } // どちらもソの線
+function drawNoteHead(x, y, base, col, alpha, ghost){
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = col; ctx.strokeStyle = col;
+  ctx.beginPath();
+  ctx.ellipse(x, y, 6.4, 4.5, -0.32, 0, 7);
+  if (base <= 1 || ghost){ ctx.fillStyle = 'rgba(23,29,49,0.9)'; ctx.fill(); ctx.lineWidth = ghost ? 1.4 : 2.2; ctx.stroke(); }
+  else ctx.fill();
+  ctx.restore();
+}
+function drawNoteFull(x, y, base, col, alpha){
+  drawNoteHead(x, y, base, col, alpha, false);
+  if (base === 0) return;
+  const sx = x + 5.6, sy = y - 32;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = col;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(sx, y - 1); ctx.lineTo(sx, sy); ctx.stroke();
+  ctx.lineWidth = 2.3;
+  const flags = base - 2;
+  for (let f = 0; f < flags; f++){
+    const fy = sy + f * 7.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, fy);
+    ctx.quadraticCurveTo(sx + 10, fy + 4, sx + 3, fy + 15);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawRest(cx, top, base, dotted, col){
+  const midY = top + SP * 2;
+  ctx.save();
+  ctx.fillStyle = col; ctx.strokeStyle = col;
+  if (base === 0){          // 全休符: 線から下がる
+    ctx.fillRect(cx - 6, top + SP, 12, 5.5);
+  } else if (base === 1){   // 2分休符: 線に乗る
+    ctx.fillRect(cx - 6, midY - 5.5, 12, 5.5);
+  } else if (base === 2){   // 4分休符: 渦巻き風
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + 2, midY - 13);
+    ctx.quadraticCurveTo(cx - 6, midY - 8, cx + 1, midY - 3);
+    ctx.quadraticCurveTo(cx + 6, midY + 1, cx - 1, midY + 4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx - 1, midY + 9, 3.6, 2.6, -0.4, 0, 7);
+    ctx.fill();
+  } else {                  // 8分〜32分休符: 丸＋棒
+    const heads = base - 2;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx + 3, midY - 12); ctx.lineTo(cx - 2, midY + 12); ctx.stroke();
+    for (let i = 0; i < heads; i++){
+      ctx.beginPath();
+      ctx.ellipse(cx - 1, midY - 8 + i * 9, 3.4, 2.7, -0.3, 0, 7);
+      ctx.fill();
+    }
+  }
+  if (dotted){
+    ctx.beginPath(); ctx.arc(cx + 12, midY - SP / 2, 2.1, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawStaff(p, top, ph){
+  const { l, r, w } = staffGeom();
+  const cyc = ph >= 0 ? Math.floor(ph) : 0;
+  // 五線
+  ctx.strokeStyle = '#c9d2ea'; ctx.lineWidth = 1.2;
+  for (let i = 0; i < 5; i++){
+    ctx.beginPath(); ctx.moveTo(l - 52, top + i * SP); ctx.lineTo(r, top + i * SP); ctx.stroke();
+  }
+  // 記号
+  ctx.fillStyle = '#c9d2ea';
+  ctx.font = '42px "Segoe UI Symbol","Noto Music",serif';
+  ctx.fillText(p.clef === 'treble' ? '𝄞' : '𝄢', l - 50, top + 31);
+  ctx.font = 'bold 15px serif';
+  ctx.fillText('4', l - 24, top + SP * 1.6);
+  ctx.fillText('4', l - 24, top + SP * 3.6);
+  // パート名
+  ctx.font = 'bold 13px sans-serif'; ctx.fillStyle = p.color;
+  ctx.fillText(`${p.name}（${p.keyLabel}）`, 6, top + SP * 2 + 4);
+  ctx.fillStyle = 'rgba(255,210,63,0.8)'; ctx.font = '10.5px sans-serif';
+  ctx.fillText('ソ', l - 24, gLineY(p, top) + 3);
+  // 連符ブラケット
+  if (p.info.tuplet > 1){
+    const y = top - 13;
+    ctx.strokeStyle = '#9aa7c2'; ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(l, y + 5); ctx.lineTo(l, y); ctx.lineTo(r - 6, y); ctx.lineTo(r - 6, y + 5);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23f'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(String(p.info.tuplet), (l + r) / 2, y - 3);
+    ctx.textAlign = 'left';
+  }
+  const gY = gLineY(p, top);
+  // オフ位置のゴースト（クリック用）
+  for (let j = 0; j < p.grid; j++){
+    if (p.on[j]) continue;
+    const x = l + (j / p.grid) * w;
+    drawNoteHead(x, gY, p.info.base, '#8494b8', 0.4, true);
+  }
+  // イベント（音符・休符）
+  for (const ev of p.events){
+    if (ev.type === 'note'){
+      const x = l + ev.pos * w;
+      const judged = ph >= 0 ? p.judged.get(cyc + ':' + ev.j) : undefined;
+      let col = p.color, alpha = 1;
+      if (judged === 'miss'){ col = '#5a6378'; alpha = 0.5; }
+      else if (judged === 'perfect' || judged === 'good') col = '#ffffff';
+      drawNoteFull(x, gY, p.info.base, col, alpha);
+    } else if (ev.type === 'rest'){
+      const cx = l + (ev.pos + ev.dur / 2) * w;
+      drawRest(cx, top, ev.base, ev.dotted, '#aeb9d9');
+    } else if (ev.type === 'fullrest'){
+      drawRest((l + r) / 2, top, 0, false, '#aeb9d9');
+    }
+  }
+}
+function drawTempo(){
+  // テンポ表示（譜面の左上）: ♩= 60 を音符で描く
+  const x = STAFF_L - 52, y = 26;
+  drawNoteFull(x, y, 2, '#e8ecf8', 1);
+  ctx.fillStyle = '#e8ecf8'; ctx.font = 'bold 17px sans-serif';
+  ctx.fillText(`= ${bpm}`, x + 16, y + 5);
+}
+function draw(){
+  const dpr = devicePixelRatio || 1;
+  const Wpx = Math.round(cv.clientWidth * dpr), Hpx = Math.round(330 * dpr);
+  if (cv.width !== Wpx) cv.width = Wpx;
+  if (cv.height !== Hpx) cv.height = Hpx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = cv.clientWidth;
+  ctx.clearRect(0, 0, w, 330);
+  const ph = phaseNow();
+  drawTempo();
+  drawStaff(PARTS[0], TREBLE_TOP, ph);
+  drawStaff(PARTS[1], BASS_TOP, ph);
+  // カウントインの数字（4→1）
+  if (ph >= -1 && ph < 0){
+    const num = Math.min(4, Math.max(1, Math.ceil(-ph * 4)));
+    ctx.save();
+    ctx.fillStyle = 'rgba(10,12,24,0.45)';
+    ctx.fillRect(0, 30, w, 260);
+    ctx.fillStyle = '#ffd23f';
+    ctx.font = 'bold 92px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(num), w / 2, 205);
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#c6cfe6';
+    ctx.fillText('カウントイン', w / 2, 240);
+    ctx.restore();
+    ctx.textAlign = 'left';
+  }
+  // 大譜表の縦線（左の連結と小節末）
+  const { l, r } = staffGeom();
+  ctx.strokeStyle = '#c9d2ea';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.moveTo(l - 52, TREBLE_TOP); ctx.lineTo(l - 52, BASS_TOP + SP * 4); ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(r, TREBLE_TOP); ctx.lineTo(r, BASS_TOP + SP * 4); ctx.stroke();
+  ctx.lineWidth = 3.4;
+  ctx.beginPath(); ctx.moveTo(r - 4.5, TREBLE_TOP); ctx.lineTo(r - 4.5, BASS_TOP + SP * 4); ctx.stroke();
+  // 再生バー
+  if (ph >= 0){
+    const frac = ph - Math.floor(ph);
+    const x = l + frac * (r - l);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, 34); ctx.lineTo(x, BASS_TOP + SP * 4 + 12); ctx.stroke();
+  }
+  // ゲームオーバー表示
+  if (gameOverState && !playing){
+    ctx.save();
+    ctx.fillStyle = 'rgba(10,12,24,0.55)';
+    ctx.fillRect(0, 30, w, 260);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff7a7a';
+    ctx.font = 'bold 54px sans-serif';
+    ctx.fillText('終了', w / 2, 165);
+    ctx.fillStyle = '#e8ecf8';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText(`SCORE ${gameOverState.score}　最大コンボ ${gameOverState.maxCombo}`, w / 2, 205);
+    ctx.restore();
+    ctx.textAlign = 'left';
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+// ===== 音符のクリックでオン／オフ =====
+cv.addEventListener('pointerdown', (e) => {
+  const rect = cv.getBoundingClientRect();
+  const x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const { l, w } = staffGeom();
+  if (x < l - 10 || x > l + w) return;
+  const pi = y < (TREBLE_TOP + BASS_TOP) / 2 ? 0 : 1;
+  const p = PARTS[pi];
+  const j = Math.round(((x - l) / w) * p.grid) % p.grid;
+  const jx = l + (j / p.grid) * w;
+  if (Math.abs(x - jx) > Math.min(26, w / p.grid / 2)) return;
+  p.on[j] = !p.on[j];
+  buildEvents(p);
+  audio();
+  if (p.on[j]) playPiano(p.freq, actx.currentTime + 0.02, 0.4); // オンにした音の確認
+});
+</script>
+</body>
+</html>
