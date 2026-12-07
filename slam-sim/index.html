@@ -40,7 +40,7 @@ h2{font-size:14px;margin:4px 0 8px;color:#ffd166}
 以前来た場所に戻ると、古いキーフレームとの照合が成功して<b>ループクロージャ</b>となり、溜まっていた誤差をその間の軌跡全体に配り直して、
 <b>過去のキーフレームの位置ごと動かして地図を作り直します</b>。だから二重になっていた壁が1本に戻ります。
 前版は「今の位置」だけを補正して過去の地図を描き直さなかったため、二重の壁が残り続けていました。
-<b>走行ルート：</b>道路データのうち、建物の敷地（グレーの建物の輪郭）と重なる区間は除外し、1階の外から見える地上の道だけでルートを組んでいます（駅舎の中を通る道や、建物を突っ切る区間は使いません）。残った道のうち、つながっている最大のネットワークだけを使います。<br><b>建物へのめり込み防止：</b>ロボットの移動には当たり判定があり、建物の中には入らないようになっています（壁際では壁に沿って滑ります）。操舵は経路の少し先の点を見て曲がる方式（ピュアパシュート）で、カーブでは自動で減速します。以前の「目標点をまっすぐ狙う」方式だと、高速時に大回りして壁に押し付けられ、滑りながら這うようにしか進めなくなっていました。<br><b>歪んだ地図の立て直し：</b>通常のループクロージャで届かない大きなズレには、広範囲の照合（大きなループクロージャ）と、スキャンの形の特徴から場所を思い出す再発見（🌐の合図）を試みます。それでも戻らないほど大きく歪むと復旧できないことがあります（実物のSLAMでも場所認識の失敗は致命的です）。<br><b>経路の近道：</b>経由点の並びは、元の道筋から3m以上離れない範囲で直線にまとめています（細かいジグザグで小回りし続けないため。公園の園路なども道に沿って走ります）。<br><b>経由点の通過判定：</b>目標点に近づいた／目標点を通り過ぎた／一番近づいた後で離れ始めた、のどれかで「通過した」とみなして次の点へ進みます（点の周りを回り続ける問題の対策）。近づいたら減速もします。<br><b>古い点の消え方：</b>各マスは「壁あり確率」を持っていて、後からレーザーがそのマスを素通りすると「ここは空きだ」という証拠が積まれて壁が薄れて消えます（占有格子地図の確率更新）。バランスは「壁の証拠を強め（命中マス＋隣のマスにも加点）、消去側は控えめ」に調整してあります。以前は消去を強くしすぎて、長距離を走ると位置ズレで重なったレイに本物の壁まで消され、地図が白っぽくなっていました。その代わり、古い点（ゴースト）が消えるまでは空スキャン数回〜7回ほどかかるようになっています。なお本物の壁の裏側など、レーザーが二度と届かない場所の古い点は消えません（実物でも同じです）。<br><b>速度と精度：</b>スキャンは「時間ごと」ではなく「1.5m進むごと」に取る方式なので、速度を上げても計測の新しさと密度は変わりません（以前は0.2秒ごとのスキャンを流用していたため、高速だと最大で速度×0.2秒ぶん古いスキャンを今の位置のものとして使ってしまい、地図がぼやけていました）。ただし旋回半径は速度とともに大きくなるので、速いと大回りして同じ場所の再訪は雑になります。<br><b>地図を使った自己位置の修正：</b>各キーフレームでは、直近8キーフレーム分（約100m）のスキャンを重ねた局所地図（サブマップ）に対しても照合し、壁の位置から自分の位置を直します。相手にするのは「最近作ったばかりで歪みの小さい局所地図」だけにし、オドメトリと大きく食い違う照合は棄却する安全弁を付けています。町全体の格子地図に直接照合する方式も試しましたが、ズレた地図に自分を合わせる悪循環と、平行な隣の通りへの引き込みで発散したため不採用でした。サブマップ方式では最大ズレが一貫して小さくなっています。<br><b>実験：</b>補正チェックを外すと、オドメトリのズレがそのまま溜まって地図が歪みます。建物の少ない場所では照合が効かず、補正が弱くなるのも実物と同じです。
+<b>走行ルート：</b>道路データのうち、建物の敷地（グレーの建物の輪郭）と重なる区間は除外し、1階の外から見える地上の道だけでルートを組んでいます（駅舎の中を通る道や、建物を突っ切る区間は使いません）。残った道のうち、つながっている最大のネットワークだけを使います。<br><b>建物へのめり込み防止：</b>ロボットの移動には当たり判定があり、建物の中には入らないようになっています。壁に当たったときは、経路の先読み点がある側へ移動方向を回してすり抜けます（以前は世界のX／Y軸方向にだけ滑っていたため、進みたい方向と無関係な横滑りをして見えました）。引っかかった状態が0.35秒続くと、今いる場所から直線で建物に当たらずに行ける先の経由点まで飛んで経路に復帰し、それも無理なら経由点を諦めて目的地を引き直します。自動探索の目的地には、建物の敷地の中にある点は選ばないようにもしています。操舵は経路の少し先の点を見て曲がる方式（ピュアパシュート）で、カーブでは自動で減速します。以前の「目標点をまっすぐ狙う」方式だと、高速時に大回りして壁に押し付けられ、滑りながら這うようにしか進めなくなっていました。<br><b>歪んだ地図の立て直し：</b>通常のループクロージャで届かない大きなズレには、広範囲の照合（大きなループクロージャ）と、スキャンの形の特徴から場所を思い出す再発見（🌐の合図）を試みます。それでも戻らないほど大きく歪むと復旧できないことがあります（実物のSLAMでも場所認識の失敗は致命的です）。<br><b>経路の近道：</b>経由点の並びは、元の道筋から3m以上離れない範囲で直線にまとめています（細かいジグザグで小回りし続けないため。公園の園路なども道に沿って走ります）。<br><b>経由点の通過判定：</b>目標点に近づいた／目標点を通り過ぎた／一番近づいた後で離れ始めた、のどれかで「通過した」とみなして次の点へ進みます（点の周りを回り続ける問題の対策）。近づいたら減速もします。<br><b>古い点の消え方：</b>各マスは「壁あり確率」を持っていて、後からレーザーがそのマスを素通りすると「ここは空きだ」という証拠が積まれて壁が薄れて消えます（占有格子地図の確率更新）。バランスは「壁の証拠を強め、消去側は控えめ」に調整してあります。命中したマスの隣への加点は小さくしてあり（隣のマスは、それだけでは壁表示になりません）、表示も確信度の高い芯だけを黒、縁をグレーに分けています。以前は隣への加点が大きすぎて、走るほど壁が太って細い通路が潰れて見えました。その代わり、壁の検出率は少し下がっています。以前は消去を強くしすぎて、長距離を走ると位置ズレで重なったレイに本物の壁まで消され、地図が白っぽくなっていました。その代わり、古い点（ゴースト）が消えるまでは空スキャン数回〜7回ほどかかるようになっています。なお本物の壁の裏側など、レーザーが二度と届かない場所の古い点は消えません（実物でも同じです）。<br><b>速度と精度：</b>スキャンは「時間ごと」ではなく「1.5m進むごと」に取る方式なので、速度を上げても計測の新しさと密度は変わりません（以前は0.2秒ごとのスキャンを流用していたため、高速だと最大で速度×0.2秒ぶん古いスキャンを今の位置のものとして使ってしまい、地図がぼやけていました）。ただし旋回半径は速度とともに大きくなるので、速いと大回りして同じ場所の再訪は雑になります。<br><b>地図を使った自己位置の修正：</b>各キーフレームでは、直近8キーフレーム分（約100m）のスキャンを重ねた局所地図（サブマップ）に対しても照合し、壁の位置から自分の位置を直します。相手にするのは「最近作ったばかりで歪みの小さい局所地図」だけにし、オドメトリと大きく食い違う照合は棄却する安全弁を付けています。町全体の格子地図に直接照合する方式も試しましたが、ズレた地図に自分を合わせる悪循環と、平行な隣の通りへの引き込みで発散したため不採用でした。サブマップ方式では最大ズレが一貫して小さくなっています。<br><b>実験：</b>補正チェックを外すと、オドメトリのズレがそのまま溜まって地図が歪みます。建物の少ない場所では照合が効かず、補正が弱くなるのも実物と同じです。
 </div>
 <script>
 "use strict";
@@ -98,6 +98,7 @@ let scanOdom=null, lastOdomScan=null, lastLoopTravel=-1e9;
 let scanDistAcc=0;
 let wpPath=null, wpIdx=-1, wpMin=1e9;
 let stallTime=0, lastIntent=0, lastMoved=1;
+let GBONUS=0.3;
 let SUBMAP=true;
 let lastWideTry=-1e9, wideCount=0, lastGlobalTry=-1e9, globalCount=0;
 function currentEst(){ if(!kfs.length) return {...odom}; const a=kfs[kfs.length-1]; return comp(a.pose, relP(a.odom, odom)); }
@@ -111,7 +112,7 @@ function addScanToGrid(p, scan){ const co=Math.cos(p.th), si=Math.sin(p.th);
       if(gx>=0&&gx<GN&&gy>=0&&gy<GN){ const i=gy*GN+gx; grid[i]=Math.max(-4,grid[i]-0.15); } }
     if(hit){ const wx=p.x+dx*d, wy=p.y+dy*d; const gx=Math.floor((wx+HALF)/CELL), gy=Math.floor((wy+HALF)/CELL);
       if(gx>=0&&gx<GN&&gy>=0&&gy<GN){ const i=gy*GN+gx; grid[i]=Math.min(2.6,grid[i]+1.2);
-        for(const [ox,oy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const jx=gx+ox, jy=gy+oy; if(jx>=0&&jx<GN&&jy>=0&&jy<GN){ const j=jy*GN+jx; grid[j]=Math.min(2.6,grid[j]+0.6); } } } } } }
+        for(const [ox,oy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const jx=gx+ox, jy=gy+oy; if(jx>=0&&jx<GN&&jy>=0&&jy<GN){ const j=jy*GN+jx; grid[j]=Math.min(2.6,grid[j]+GBONUS); } } } } } }
 function rebuildGrid(){ grid=new Float32Array(GN*GN); for(const kf of kfs) addScanToGrid(kf.pose, kf.scan); }
 // scan-to-scan matching: find T mapping cur local -> target local, near initial guess T0
 // scan points in ray order from a scan object
@@ -329,7 +330,7 @@ function reset(){ grid=new Float32Array(GN*GN); const sn=nearestNode(0,70); cons
   kfs=[]; gedges=[]; loopCount=0; lastLoopTravel=-1e9; lastWideTry=-1e9; wideCount=0; lastGlobalTry=-1e9; globalCount=0; eventMsg=""; eventTimer=0; lastOptShift=0; kfDistAcc=0; kfTurnAcc=0; playing=true;
   $("btnPlay").textContent="⏸ 停止"; doScan(); createKeyframe(); }
 function pickDestination(tx,ty){ const a=nearestNode(pose.x,pose.y); let b;
-  if(tx!==undefined)b=nearestNode(tx,ty); else { for(let t=0;t<20;t++){ const cand=nodes[Math.floor(Math.random()*nodes.length)]; const d=Math.hypot(cand[0]-pose.x,cand[1]-pose.y); if(d>120&&d<320){ b=nearestNode(cand[0],cand[1]); break; } } if(b===undefined)b=nearestNode(pose.x+150,pose.y); }
+  if(tx!==undefined)b=nearestNode(tx,ty); else { for(let t=0;t<20;t++){ const cand=nodes[Math.floor(Math.random()*nodes.length)]; const d=Math.hypot(cand[0]-pose.x,cand[1]-pose.y); if(d>120&&d<320){ const nb=nearestNode(cand[0],cand[1]); if(!pointInBuilding(nodes[nb][0],nodes[nb][1])){ b=nb; break; } } } if(b===undefined)b=nearestNode(pose.x+150,pose.y); }
   const p=simplifyPath(dijkstra(a,b)); if(p&&p.length>1){ path=p; pathIdx=1; stallTime=0; } }
 function segClear(x1,y1,x2,y2){ const d=Math.hypot(x2-x1,y2-y1); if(d<0.01)return true;
   const px=-(y2-y1)/d*2, py=(x2-x1)/d*2, n=Math.max(2,Math.ceil(d/2));
@@ -368,8 +369,16 @@ function step(dt){
         const turn=Math.max(-1.6*dt,Math.min(1.6*dt,omega*dt));
         pose.th+=turn;
         const mx=Math.cos(pose.th)*v*dt, my=Math.sin(pose.th)*v*dt;
-        let nx=pose.x+mx, ny=pose.y+my;
-        if(pointInBuilding(nx,ny)){ if(!pointInBuilding(nx,pose.y))ny=pose.y; else if(!pointInBuilding(pose.x,ny))nx=pose.x; else { nx=pose.x; ny=pose.y; } }
+        let nx=pose.x, ny=pose.y;
+        if(pointInBuilding(pose.x,pose.y)){ nx=pose.x+mx; ny=pose.y+my; } // already inside (road-data quirk): move freely toward the path to get out
+        else { // try the intended step, then steps rotated toward the path (lookahead) direction, then axis slides
+          const laA=Math.atan2(LA[1]-pose.y, LA[0]-pose.x); let rel=laA-Math.atan2(my,mx);
+          while(rel>Math.PI)rel-=2*Math.PI; while(rel<-Math.PI)rel+=2*Math.PI;
+          const sgn=rel>=0?1:-1; let done=false;
+          for(const da of [0, sgn*0.6, -sgn*0.6, sgn*1.2, -sgn*1.2]){ const ca=Math.cos(da), sa2=Math.sin(da);
+            const sx=mx*ca-my*sa2, sy=mx*sa2+my*ca; const tx=pose.x+sx, ty=pose.y+sy;
+            if(!pointInBuilding(tx,ty)&&!pointInBuilding(pose.x+sx*0.5,pose.y+sy*0.5)){ nx=tx; ny=ty; done=true; break; } }
+          if(!done){ if(!pointInBuilding(pose.x+mx,pose.y)){ nx=pose.x+mx; ny=pose.y; } else if(!pointInBuilding(pose.x,pose.y+my)){ nx=pose.x; ny=pose.y+my; } } }
         pose.x=nx; pose.y=ny;
         const moved=Math.hypot(pose.x-old.x,pose.y-old.y); distTravel+=moved; kfDistAcc+=moved; kfTurnAcc+=Math.abs(pose.th-old.th); scanDistAcc+=moved;
         lastIntent=Math.hypot(mx,my); lastMoved=moved;
@@ -383,7 +392,10 @@ function step(dt){
         odom=comp(odom,{x:ndx,y:ndy,th:ndt}); } } }
   if(path&&pathIdx<path.length){
       if(lastIntent>0.001&&lastMoved<0.25*lastIntent)stallTime+=dt; else stallTime=0;
-      if(stallTime>0.8){ pathIdx++; stallTime=0; } }
+      if(stallTime>0.35){ let jumped=false;
+        for(let k=pathIdx+1;k<Math.min(path.length,pathIdx+7);k++){ if(!segHitsBuilding(pose.x,pose.y,path[k][0],path[k][1])){ pathIdx=k; jumped=true; break; } }
+        if(!jumped)pathIdx++; // may exhaust the path -> a new destination is picked (this is the last-resort escape)
+        stallTime=0; } }
   if(scanDistAcc>=1.5){ doScan(); scanDistAcc=0; }
   if(kfDistAcc>12||kfTurnAcc>0.7){ kfDistAcc=0; kfTurnAcc=0; doScan(); scanDistAcc=0; createKeyframe(); } }
 // drawing
@@ -402,7 +414,7 @@ function drawTrue(){ const c=ctxT; const est=currentEst(); c.fillStyle="#e8e6df"
   c.fillStyle="#333"; c.font="12px sans-serif"; c.fillText("■ 本当のロボット（青） ■ 推定位置（橙）",8,16); c.fillText("明石駅",252,262); }
 function drawSlam(){ const img=offCtx.createImageData(GN,GN); let known=0;
   for(let i=0;i<GN*GN;i++){ const v=grid[i]; let r,g,b;
-    if(v>0.5){ r=30;g=30;b=30; known++; } else if(v<-0.3){ r=245;g=245;b=245; known++; } else { r=120;g=120;b=128; }
+    if(v>0.9){ r=30;g=30;b=30; known++; } else if(v>0.5){ r=110;g=110;b=116; known++; } else if(v<-0.3){ r=245;g=245;b=245; known++; } else { r=120;g=120;b=128; }
     img.data[i*4]=r; img.data[i*4+1]=g; img.data[i*4+2]=b; img.data[i*4+3]=255; }
   offCtx.putImageData(img,0,0); const c=ctxS; c.imageSmoothingEnabled=false; c.clearRect(0,0,520,520); c.drawImage(off,0,0,520,520);
   // keyframe trajectory
