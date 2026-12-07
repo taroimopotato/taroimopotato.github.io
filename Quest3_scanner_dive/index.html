@@ -499,22 +499,25 @@ function makeScannerMesh(){
   g.add(body, lens, cone);
   return g;
 }
-// スキャナーの向き: グリップ基準の -Z を、X軸周りに -45° 回した方向へ出す（左右共通）。
-// （当初 -90° にしたが、実機感想で +45° 戻して -45° にした）
-// メッシュ自体も同じだけ回して見た目を一致させる。
-const SCAN_ROT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 4);
+// スキャナーの向き: WebXR標準の targetRaySpace（getController）を使う。
+// これは「照準レイ」の空間で、原点はコントローラー先端、-Z がプラットフォーム
+// （QuestならMeta）が定義した標準のポインティング方向。Questホームのレーザー
+// ポインターと同じ向きになる。手の保持姿勢を表す gripSpace とは角度が違い、
+// grip 側で手作業の角度補正（-90°→-45°と試した）を重ねるより、こちらに
+// 合わせるのが標準準拠で端末ごとの差も吸収される。
+// スキャナー本体メッシュも pointer 側に付けて、見た目と発射方向を一致させる。
 const scanners = [], pointers = [], sources = [null, null];
 const squeezeHeld = [false, false], triggerHeld = [false, false];
 let beamButtonPrev = [false, false, false, false];
 for (let i = 0; i < 2; i++){
   const grip = renderer.xr.getControllerGrip(i);
-  const scanner = makeScannerMesh();
-  scanner.rotation.x = -Math.PI / 4;
-  grip.add(scanner); rig.add(grip);
+  rig.add(grip);
   grip.addEventListener('connected', e => { sources[i] = e.data; });
   grip.addEventListener('disconnected', () => { sources[i] = null; triggerHeld[i] = false; squeezeHeld[i] = false; });
-  scanners.push(scanner);
   const pointer = renderer.xr.getController(i);
+  const scanner = makeScannerMesh();
+  pointer.add(scanner);
+  scanners.push(scanner);
   const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0), new THREE.Vector3(0,0,-3)]);
   pointer.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color:0x57c8ff, transparent:true, opacity:0.0 })));
   rig.add(pointer); pointers.push(pointer);
@@ -754,9 +757,9 @@ renderer.setAnimationLoop(() => {
       lastScanAt = performance.now();
       for (let i = 0; i < 2; i++){
         if (!triggerHeld[i]) continue;
-        const gripObj = renderer.xr.getControllerGrip(i);
-        const q = gripObj.getWorldQuaternion(new THREE.Quaternion()).multiply(SCAN_ROT);
-        doScan(gripObj, q, squeezeHeld[i]);
+        const pointerObj = pointers[i];
+        const q = pointerObj.getWorldQuaternion(new THREE.Quaternion());
+        doScan(pointerObj, q, squeezeHeld[i]);
       }
     }
     checkGoal();
