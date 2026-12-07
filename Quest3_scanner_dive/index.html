@@ -499,16 +499,17 @@ function makeScannerMesh(){
   g.add(body, lens, cone);
   return g;
 }
-// スキャナーの向き: グリップ基準の -Z を、X軸周りに -90° 回した方向へ出す（左右共通）。
-// 回すと発射方向はグリップの -Y 方向になる。メッシュ自体も同じだけ回して見た目を一致させる。
-const SCAN_ROT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+// スキャナーの向き: グリップ基準の -Z を、X軸周りに -45° 回した方向へ出す（左右共通）。
+// （当初 -90° にしたが、実機感想で +45° 戻して -45° にした）
+// メッシュ自体も同じだけ回して見た目を一致させる。
+const SCAN_ROT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 4);
 const scanners = [], pointers = [], sources = [null, null];
 const squeezeHeld = [false, false], triggerHeld = [false, false];
 let beamButtonPrev = [false, false, false, false];
 for (let i = 0; i < 2; i++){
   const grip = renderer.xr.getControllerGrip(i);
   const scanner = makeScannerMesh();
-  scanner.rotation.x = -Math.PI / 2;
+  scanner.rotation.x = -Math.PI / 4;
   grip.add(scanner); rig.add(grip);
   grip.addEventListener('connected', e => { sources[i] = e.data; });
   grip.addEventListener('disconnected', () => { sources[i] = null; triggerHeld[i] = false; squeezeHeld[i] = false; });
@@ -577,15 +578,29 @@ for (let i = 0; i < 2; i++){
 function headWorldPos(out){ return camera.getWorldPosition(out); }
 const _hw = new THREE.Vector3(), _mv = new THREE.Vector3();
 function canStand(x, z){ return pointInWalkable(x, z, WALKABLE, 0.28) && !hitsPillar(x, z); }
+// 最後に「立てた」頭の位置。めり込んだときの復帰先（＝入ってきた側）として使う。
+const lastGood = { x:0, z:0 };
+function noteGoodPosition(){
+  headWorldPos(_hw);
+  if (canStand(_hw.x, _hw.z)){ lastGood.x = _hw.x; lastGood.z = _hw.z; }
+}
+function tryMoveAxis(axis, delta){
+  headWorldPos(_hw);
+  const nx = axis === 'x' ? _hw.x + delta : _hw.x;
+  const nz = axis === 'z' ? _hw.z + delta : _hw.z;
+  if (canStand(nx, nz)){ rig.position[axis] += delta; return; }
+  if (!canStand(_hw.x, _hw.z)){
+    // めり込み中は「最後に立てた場所（入ってきた側）へ近づく」移動だけ許可する。
+    // 反対側へ抜ける方向の移動は、最後に立てた場所から遠ざかるので許可されない。
+    const dNow = (_hw.x - lastGood.x) ** 2 + (_hw.z - lastGood.z) ** 2;
+    const dNew = (nx - lastGood.x) ** 2 + (nz - lastGood.z) ** 2;
+    if (dNew < dNow) rig.position[axis] += delta;
+  }
+}
 function tryMove(dx, dz){
-  // XとZを分けて試す（壁に沿って滑れるように）。
-  // 実際に歩いて柱や壁にめり込んだ状態（今の位置自体が立てない場所）では、
-  // 行き先が立てる場所でなくても移動を許可する（そうしないと1歩目が常に
-  // 「めり込み先への移動」として弾かれ、二度と抜け出せなくなるため）。
-  headWorldPos(_hw);
-  if (canStand(_hw.x + dx, _hw.z) || !canStand(_hw.x, _hw.z)) rig.position.x += dx;
-  headWorldPos(_hw);
-  if (canStand(_hw.x, _hw.z + dz) || !canStand(_hw.x, _hw.z)) rig.position.z += dz;
+  // XとZを分けて試す（壁に沿って滑れるように）
+  if (dx !== 0) tryMoveAxis('x', dx);
+  if (dz !== 0) tryMoveAxis('z', dz);
 }
 const PILLARS = [[-1.5,-9.6],[1.5,-9.6],[-1.5,-11.4],[1.5,-11.4]];
 function hitsPillar(x, z){
@@ -748,6 +763,7 @@ renderer.setAnimationLoop(() => {
   } else {
     updateDesktop(dt);
   }
+  noteGoodPosition();
   hudTimer += dt;
   if (hudTimer > 0.4){ hudTimer = 0; updateHud(); }
   if (wristDirty) drawWrist();
