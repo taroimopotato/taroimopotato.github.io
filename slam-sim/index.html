@@ -40,7 +40,7 @@ h2{font-size:14px;margin:4px 0 8px;color:#ffd166}
 以前来た場所に戻ると、古いキーフレームとの照合が成功して<b>ループクロージャ</b>となり、溜まっていた誤差をその間の軌跡全体に配り直して、
 <b>過去のキーフレームの位置ごと動かして地図を作り直します</b>。だから二重になっていた壁が1本に戻ります。
 前版は「今の位置」だけを補正して過去の地図を描き直さなかったため、二重の壁が残り続けていました。
-<b>走行ルート：</b>道路データのうち、建物の敷地（グレーの建物の輪郭）と重なる区間は除外し、1階の外から見える地上の道だけでルートを組んでいます（駅舎の中を通る道や、建物を突っ切る区間は使いません）。残った道のうち、つながっている最大のネットワークだけを使います。<br><b>建物へのめり込み防止：</b>ロボットの移動には当たり判定があり、建物の中には入らないようになっています（壁際では壁に沿って滑ります）。操舵は経路の少し先の点を見て曲がる方式（ピュアパシュート）で、カーブでは自動で減速します。以前の「目標点をまっすぐ狙う」方式だと、高速時に大回りして壁に押し付けられ、滑りながら這うようにしか進めなくなっていました。<br><b>歪んだ地図の立て直し：</b>通常のループクロージャで届かない大きなズレには、広範囲の照合（大きなループクロージャ）と、スキャンの形の特徴から場所を思い出す再発見（🌐の合図）を試みます。それでも戻らないほど大きく歪むと復旧できないことがあります（実物のSLAMでも場所認識の失敗は致命的です）。<br><b>経路の近道：</b>経由点の並びは、元の道筋から3m以上離れない範囲で直線にまとめています（細かいジグザグで小回りし続けないため。公園の園路なども道に沿って走ります）。<br><b>経由点の通過判定：</b>目標点に近づいた／目標点を通り過ぎた／一番近づいた後で離れ始めた、のどれかで「通過した」とみなして次の点へ進みます（点の周りを回り続ける問題の対策）。近づいたら減速もします。<br><b>古い点の消え方：</b>各マスは「壁あり確率」を持っていて、後からレーザーがそのマスを素通りすると「ここは空きだ」という証拠が積まれて壁が薄れて消えます（占有格子地図の確率更新）。バランスは「壁の証拠を強め（命中マス＋隣のマスにも加点）、消去側は控えめ」に調整してあります。以前は消去を強くしすぎて、長距離を走ると位置ズレで重なったレイに本物の壁まで消され、地図が白っぽくなっていました。その代わり、古い点（ゴースト）が消えるまでは空スキャン数回〜7回ほどかかるようになっています。なお本物の壁の裏側など、レーザーが二度と届かない場所の古い点は消えません（実物でも同じです）。<br><b>速度と精度：</b>スキャンは「時間ごと」ではなく「1.5m進むごと」に取る方式なので、速度を上げても計測の新しさと密度は変わりません（以前は0.2秒ごとのスキャンを流用していたため、高速だと最大で速度×0.2秒ぶん古いスキャンを今の位置のものとして使ってしまい、地図がぼやけていました）。ただし旋回半径は速度とともに大きくなるので、速いと大回りして同じ場所の再訪は雑になります。<br><b>実験：</b>補正チェックを外すと、オドメトリのズレがそのまま溜まって地図が歪みます。建物の少ない場所では照合が効かず、補正が弱くなるのも実物と同じです。
+<b>走行ルート：</b>道路データのうち、建物の敷地（グレーの建物の輪郭）と重なる区間は除外し、1階の外から見える地上の道だけでルートを組んでいます（駅舎の中を通る道や、建物を突っ切る区間は使いません）。残った道のうち、つながっている最大のネットワークだけを使います。<br><b>建物へのめり込み防止：</b>ロボットの移動には当たり判定があり、建物の中には入らないようになっています（壁際では壁に沿って滑ります）。操舵は経路の少し先の点を見て曲がる方式（ピュアパシュート）で、カーブでは自動で減速します。以前の「目標点をまっすぐ狙う」方式だと、高速時に大回りして壁に押し付けられ、滑りながら這うようにしか進めなくなっていました。<br><b>歪んだ地図の立て直し：</b>通常のループクロージャで届かない大きなズレには、広範囲の照合（大きなループクロージャ）と、スキャンの形の特徴から場所を思い出す再発見（🌐の合図）を試みます。それでも戻らないほど大きく歪むと復旧できないことがあります（実物のSLAMでも場所認識の失敗は致命的です）。<br><b>経路の近道：</b>経由点の並びは、元の道筋から3m以上離れない範囲で直線にまとめています（細かいジグザグで小回りし続けないため。公園の園路なども道に沿って走ります）。<br><b>経由点の通過判定：</b>目標点に近づいた／目標点を通り過ぎた／一番近づいた後で離れ始めた、のどれかで「通過した」とみなして次の点へ進みます（点の周りを回り続ける問題の対策）。近づいたら減速もします。<br><b>古い点の消え方：</b>各マスは「壁あり確率」を持っていて、後からレーザーがそのマスを素通りすると「ここは空きだ」という証拠が積まれて壁が薄れて消えます（占有格子地図の確率更新）。バランスは「壁の証拠を強め（命中マス＋隣のマスにも加点）、消去側は控えめ」に調整してあります。以前は消去を強くしすぎて、長距離を走ると位置ズレで重なったレイに本物の壁まで消され、地図が白っぽくなっていました。その代わり、古い点（ゴースト）が消えるまでは空スキャン数回〜7回ほどかかるようになっています。なお本物の壁の裏側など、レーザーが二度と届かない場所の古い点は消えません（実物でも同じです）。<br><b>速度と精度：</b>スキャンは「時間ごと」ではなく「1.5m進むごと」に取る方式なので、速度を上げても計測の新しさと密度は変わりません（以前は0.2秒ごとのスキャンを流用していたため、高速だと最大で速度×0.2秒ぶん古いスキャンを今の位置のものとして使ってしまい、地図がぼやけていました）。ただし旋回半径は速度とともに大きくなるので、速いと大回りして同じ場所の再訪は雑になります。<br><b>地図を使った自己位置の修正：</b>各キーフレームでは、直近8キーフレーム分（約100m）のスキャンを重ねた局所地図（サブマップ）に対しても照合し、壁の位置から自分の位置を直します。相手にするのは「最近作ったばかりで歪みの小さい局所地図」だけにし、オドメトリと大きく食い違う照合は棄却する安全弁を付けています。町全体の格子地図に直接照合する方式も試しましたが、ズレた地図に自分を合わせる悪循環と、平行な隣の通りへの引き込みで発散したため不採用でした。サブマップ方式では最大ズレが一貫して小さくなっています。<br><b>実験：</b>補正チェックを外すと、オドメトリのズレがそのまま溜まって地図が歪みます。建物の少ない場所では照合が効かず、補正が弱くなるのも実物と同じです。
 </div>
 <script>
 "use strict";
@@ -98,6 +98,7 @@ let scanOdom=null, lastOdomScan=null, lastLoopTravel=-1e9;
 let scanDistAcc=0;
 let wpPath=null, wpIdx=-1, wpMin=1e9;
 let stallTime=0, lastIntent=0, lastMoved=1;
+let SUBMAP=true;
 let lastWideTry=-1e9, wideCount=0, lastGlobalTry=-1e9, globalCount=0;
 function currentEst(){ if(!kfs.length) return {...odom}; const a=kfs[kfs.length-1]; return comp(a.pose, relP(a.odom, odom)); }
 function doScan(){ const range=+$("rngRange").value, NR=90; const cand=nearbySegs(pose.x,pose.y,range+5); const rays=[], hits=[];
@@ -191,6 +192,57 @@ function scanMatchICP(target, cur, T0, opt){
   const mean=inl?sum/inl:9;
   if(inl>=Math.max(12,cPts.length*opt.minFrac)&&mean<opt.maxMean) return {T, inl, mean};
   scanMatchICP.lastDiag={T, inl, frac: inl/cPts.length, mean}; return null; }
+// scan-to-submap: same point-to-line ICP scheme as scanMatchICP, but the target is a merged
+// point/segment set in the world frame, so T is the candidate world pose of cur.
+function scanMatchSubmap(tSegs, tPts, cur, T0){
+  const cPts=scanPoints(cur.scan||cur).filter(p=>p);
+  if(tSegs.length<40||cPts.length<12)return null;
+  const CS=4, segHash=new Map();
+  const addCell=(x,y,idx)=>{ const k=Math.floor(x/CS)+","+Math.floor(y/CS); if(!segHash.has(k))segHash.set(k,[]); segHash.get(k).push(idx); };
+  tSegs.forEach((sg,idx)=>{ addCell(sg[0][0],sg[0][1],idx); addCell(sg[1][0],sg[1][1],idx); addCell((sg[0][0]+sg[1][0])/2,(sg[0][1]+sg[1][1])/2,idx); });
+  const nearSegIdx=(x,y)=>{ const cx=Math.floor(x/CS), cy=Math.floor(y/CS); const out=[]; for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){ const arr=segHash.get((cx+a)+","+(cy+b)); if(arr)for(const i of arr)out.push(i); } return out; };
+  let T={...T0};
+  { const CS2=2, hash=new Map();
+    tPts.forEach((p,idx)=>{ const k=Math.floor(p[0]/CS2)+","+Math.floor(p[1]/CS2); if(!hash.has(k))hash.set(k,[]); hash.get(k).push(idx); });
+    const evalC=(Tc)=>{ const co=Math.cos(Tc.th), si=Math.sin(Tc.th); let inl=0,sum=0;
+      for(const [lx,ly] of cPts){ const wx=Tc.x+lx*co-ly*si, wy=Tc.y+lx*si+ly*co; let best=4; const cx=Math.floor(wx/CS2), cy=Math.floor(wy/CS2);
+        for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){ const arr=hash.get((cx+a)+","+(cy+b)); if(!arr)continue; for(const idx2 of arr){ const p=tPts[idx2]; const d=Math.hypot(p[0]-wx,p[1]-wy); if(d<best)best=d; } }
+        if(best<2){ inl++; sum+=best; } }
+      return {inl, score: inl-5*(inl?sum/inl:9), T:Tc}; };
+    let bestC=evalC(T);
+    for(const dx of [-3,-1.5,0,1.5,3])for(const dy of [-3,-1.5,0,1.5,3])for(const dt of [-0.06,-0.03,0,0.03,0.06]){
+      const r=evalC(comp({x:dx,y:dy,th:dt},T0)); if(r.score>bestC.score)bestC=r; }
+    if(bestC.inl>=15)T=bestC.T; }
+  for(let it=0;it<10;it++){
+    const co=Math.cos(T.th), si=Math.sin(T.th);
+    let H=[[0,0,0],[0,0,0],[0,0,0]], g=[0,0,0], used=0;
+    for(const [lx,ly] of cPts){ const px=T.x+lx*co-ly*si, py=T.y+lx*si+ly*co;
+      let bestD=(it<3?16:it<6?4:2.25), bq=null, bn=null;
+      for(const idx2 of nearSegIdx(px,py)){ const a=tSegs[idx2][0], b=tSegs[idx2][1]; const ex=b[0]-a[0], ey=b[1]-a[1]; const L2=ex*ex+ey*ey; if(L2<0.04)continue;
+        let t=((px-a[0])*ex+(py-a[1])*ey)/L2; t=Math.max(0,Math.min(1,t)); const qx=a[0]+t*ex, qy=a[1]+t*ey;
+        const dx=px-qx, dy=py-qy, d2=dx*dx+dy*dy;
+        if(d2<bestD){ const L=Math.sqrt(L2); bestD=d2; bq=[qx,qy]; bn=[-ey/L, ex/L]; } }
+      if(!bq)continue; used++;
+      const r=bn[0]*(px-bq[0])+bn[1]*(py-bq[1]);
+      const J=[bn[0], bn[1], bn[0]*(-(py-T.y))+bn[1]*(px-T.x)];
+      for(let a2=0;a2<3;a2++){ g[a2]+=J[a2]*r; for(let b2=0;b2<3;b2++)H[a2][b2]+=J[a2]*J[b2]; } }
+    if(used<10)break;
+    for(let a2=0;a2<3;a2++)H[a2][a2]+=0.5;
+    const det=H[0][0]*(H[1][1]*H[2][2]-H[1][2]*H[2][1])-H[0][1]*(H[1][0]*H[2][2]-H[1][2]*H[2][0])+H[0][2]*(H[1][0]*H[2][1]-H[1][1]*H[2][0]);
+    if(Math.abs(det)<1e-9)break;
+    const inv=[[ (H[1][1]*H[2][2]-H[1][2]*H[2][1])/det, (H[0][2]*H[2][1]-H[0][1]*H[2][2])/det, (H[0][1]*H[1][2]-H[0][2]*H[1][1])/det],
+               [ (H[1][2]*H[2][0]-H[1][0]*H[2][2])/det, (H[0][0]*H[2][2]-H[0][2]*H[2][0])/det, (H[0][2]*H[1][0]-H[0][0]*H[1][2])/det],
+               [ (H[1][0]*H[2][1]-H[1][1]*H[2][0])/det, (H[0][1]*H[2][0]-H[0][0]*H[2][1])/det, (H[0][0]*H[1][1]-H[0][1]*H[1][0])/det]];
+    const d=[ -(inv[0][0]*g[0]+inv[0][1]*g[1]+inv[0][2]*g[2]), -(inv[1][0]*g[0]+inv[1][1]*g[1]+inv[1][2]*g[2]), -(inv[2][0]*g[0]+inv[2][1]*g[1]+inv[2][2]*g[2]) ];
+    T=comp({x:d[0],y:d[1],th:d[2]}, T);
+    if(Math.hypot(d[0],d[1])<0.01&&Math.abs(d[2])<0.001)break; }
+  const co=Math.cos(T.th), si=Math.sin(T.th); let inl=0, sum=0;
+  for(const [lx,ly] of cPts){ const px=T.x+lx*co-ly*si, py=T.y+lx*si+ly*co; let best=1e9;
+    for(const idx2 of nearSegIdx(px,py)){ const a=tSegs[idx2][0], b=tSegs[idx2][1]; const ex=b[0]-a[0], ey=b[1]-a[1]; const L2=ex*ex+ey*ey||1; let t=((px-a[0])*ex+(py-a[1])*ey)/L2; t=Math.max(0,Math.min(1,t)); const dd=Math.hypot(px-(a[0]+t*ex), py-(a[1]+t*ey)); if(dd<best)best=dd; }
+    if(best<1.5){ inl++; sum+=best; } }
+  const mean=inl?sum/inl:9;
+  if(inl>=Math.max(12,cPts.length*0.4)&&mean<0.4) return {T, inl, mean};
+  return null; }
 function blendToward(from, to, k){ return comp(from, scaleP(relP(from, to), k)); }
 function scanSig(scan){ const ds=scan.rays.map(r=>r[1]).slice().sort((a,b)=>a-b); const sig=[];
   for(let q=0;q<24;q++)sig.push(ds[Math.min(ds.length-1, Math.floor((q+0.5)/24*ds.length))]); return sig; }
@@ -208,7 +260,16 @@ function createKeyframe(){ const est0=currentEst(); const kf={pose:{...est0}, od
       const ro=relP(kfs[ci].odom, kf.odom); const devO=Math.hypot(m.T.x-ro.x, m.T.y-ro.y)+8*Math.abs(m.T.th-ro.th);
       if(devO>0.45)continue;
       const implied=comp(kfs[ci].pose, m.T);
-      kf.pose=blendToward(kf.pose, implied, 0.5); gedges.push({a:ci, b:idx, T:{...m.T}, w:1}); }
+      kf.pose=blendToward(kf.pose, implied, 0.5); gedges.push({a:ci, b:idx, T:{...m.T}, w:1});
+}
+    // 1.5) scan-to-submap: correct the pose against the accumulated local map (recent keyframes' scans)
+    if(SUBMAP && idx>=5){ const segsW=[], ptsW=[];
+      for(let j=Math.max(0,idx-8);j<idx;j++){ const kj=kfs[j]; if(kf.travel-kj.travel>160)continue; const co=Math.cos(kj.pose.th), si=Math.sin(kj.pose.th);
+        for(const [a,b] of scanSegments(kj.scan)) segsW.push([[kj.pose.x+a[0]*co-a[1]*si, kj.pose.y+a[0]*si+a[1]*co],[kj.pose.x+b[0]*co-b[1]*si, kj.pose.y+b[0]*si+b[1]*co]]);
+        for(const p of scanPoints(kj.scan)) if(p) ptsW.push([kj.pose.x+p[0]*co-p[1]*si, kj.pose.y+p[0]*si+p[1]*co]); }
+      if(segsW.length>=40){ const ms=scanMatchSubmap(segsW, ptsW, kf, kf.pose);
+        if(ms){ const dth=Math.atan2(Math.sin(ms.T.th-est0.th), Math.cos(ms.T.th-est0.th)); const devO=Math.hypot(ms.T.x-est0.x, ms.T.y-est0.y)+8*Math.abs(dth);
+          if(devO<=0.45) kf.pose=blendToward(kf.pose, ms.T, 0.4); } } }
     // 2) loop closure: old keyframe nearby, visited long ago, and not too soon after the last one
     for(const [ci] of near){ const gap=idx-ci; if(gap<15)break;
       if(distTravel-kfs[ci].travel<250)continue;
