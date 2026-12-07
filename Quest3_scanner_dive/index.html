@@ -277,27 +277,65 @@ let portalOpen = false, cleared = false;
 }
 
 // ---------- 点群 ----------
+// 色はスキャン時に固定せず、描画時に「今の自分の位置からの距離」で決める（シェーダー）。
+// だから近づけば赤く、離れれば青〜紫に、点の色がその場で変わる。位置だけを保存する。
 const MAX_POINTS = 150000, SCAN_RANGE = 16;
 const pGeo = new THREE.BufferGeometry();
-const pPos = new Float32Array(MAX_POINTS * 3), pCol = new Float32Array(MAX_POINTS * 3);
+const pPos = new Float32Array(MAX_POINTS * 3);
 pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
 pGeo.setDrawRange(0, 0);
-const pointsObj = new THREE.Points(pGeo, new THREE.PointsMaterial({
-  size:0.032, map:makeDotTexture(), vertexColors:true, sizeAttenuation:true,
-  transparent:true, opacity:0.95, depthWrite:true, alphaTest:0.01 }));
+const pointUniforms = {
+  uScale:   { value: 600 },        // 画面高さ(px) / (2*tan(fov/2))。毎フレーム更新
+  uSize:    { value: 0.016 },      // 点の大きさ（ワールド単位の直径）。旧 0.032 の半分
+  uMaxDist: { value: SCAN_RANGE },
+};
+const pointsObj = new THREE.Points(pGeo, new THREE.ShaderMaterial({
+  uniforms: pointUniforms,
+  transparent: true, depthWrite: true,
+  vertexShader: `
+    uniform float uScale; uniform float uSize; uniform float uMaxDist;
+    varying vec3 vColor;
+    vec3 hsl2rgb(float h, float s, float l){
+      float c = (1.0 - abs(2.0*l - 1.0)) * s;
+      float x = c * (1.0 - abs(mod(h*6.0, 2.0) - 1.0));
+      float m = l - c/2.0;
+      vec3 rgb;
+      float seg = floor(mod(h*6.0, 6.0));
+      if (seg < 0.5) rgb = vec3(c, x, 0.0);
+      else if (seg < 1.5) rgb = vec3(x, c, 0.0);
+      else if (seg < 2.5) rgb = vec3(0.0, c, x);
+      else if (seg < 3.5) rgb = vec3(0.0, x, c);
+      else if (seg < 4.5) rgb = vec3(x, 0.0, c);
+      else rgb = vec3(c, 0.0, x);
+      return rgb + m;
+    }
+    void main(){
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      float d = distance(wp.xyz, cameraPosition);
+      float t = clamp(d / uMaxDist, 0.0, 1.0);
+      vColor = hsl2rgb(t * 0.78, 1.0, 0.55);
+      vec4 mv = viewMatrix * wp;
+      gl_PointSize = uSize * uScale / max(0.1, -mv.z);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    varying vec3 vColor;
+    void main(){
+      vec2 uv = gl_PointCoord - vec2(0.5);
+      float a = smoothstep(0.5, 0.12, length(uv));
+      if (a < 0.02) discard;
+      gl_FragColor = vec4(vColor, a * 0.95);
+    }`,
+}));
 pointsObj.frustumCulled = false;
 scene.add(pointsObj);
 let pointCount = 0, pointHead = 0, pointFilled = false;
-function addPoint(px, py, pz, dist){
+function addPoint(px, py, pz){
   const i = pointHead;
   pPos[i*3] = px; pPos[i*3+1] = py; pPos[i*3+2] = pz;
-  const [r, g, b] = colorForDistance(dist, SCAN_RANGE);
-  pCol[i*3] = r; pCol[i*3+1] = g; pCol[i*3+2] = b;
   pointHead = (pointHead + 1) % MAX_POINTS;
   if (!pointFilled){ pointCount++; if (pointCount >= MAX_POINTS) pointFilled = true; }
   pGeo.attributes.position.needsUpdate = true;
-  pGeo.attributes.color.needsUpdate = true;
   pGeo.setDrawRange(0, pointFilled ? MAX_POINTS : pointCount);
 }
 function clearPoints(){
@@ -323,11 +361,10 @@ function raycastWorld(ox, oy, oz, dx, dy, dz, maxD){
 // ---------- スキャン ----------
 const BEAMS = [ { name:'広', half:0.46 }, { name:'中', half:0.24 }, { name:'狭', half:0.09 } ];
 let beamIdx = 1;
-let scanCounter = 0, lastScanAt = 0;
+let lastScanAt = 0;
 const _origin = new THREE.Vector3(), _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3(), _dir = new THREE.Vector3();
-const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 function doScan(originObj, quatObj, narrow){
-  // コーンスパイラル状にレイをばらまく（黄金角で均一に）
+  // コーンの中にランダムにレイをばらまく（円形の回転パターンは使わない）
   const half = BEAMS[beamIdx].half * (narrow ? 0.38 : 1);
   const tanH = Math.tan(half);
   _fwd.set(0, 0, -1).applyQuaternion(quatObj);
@@ -336,16 +373,14 @@ function doScan(originObj, quatObj, narrow){
   originObj.getWorldPosition(_origin);
   const RAYS = 120;
   for (let i = 0; i < RAYS; i++){
-    scanCounter++;
-    const frac = ((scanCounter * 0.6180339887) % 1);
-    const rad = Math.sqrt(frac) * tanH;
-    const ang = scanCounter * GOLDEN;
+    const rad = Math.sqrt(Math.random()) * tanH;   // 面内で一様になるよう sqrt を使う
+    const ang = Math.random() * Math.PI * 2;
     _dir.copy(_fwd)
       .addScaledVector(_right, Math.cos(ang) * rad)
       .addScaledVector(_up, Math.sin(ang) * rad).normalize();
     const hit = raycastWorld(_origin.x, _origin.y, _origin.z, _dir.x, _dir.y, _dir.z, SCAN_RANGE);
     if (!hit) continue;
-    addPoint(_origin.x + _dir.x * hit.t, _origin.y + _dir.y * hit.t, _origin.z + _dir.z * hit.t, hit.t);
+    addPoint(_origin.x + _dir.x * hit.t, _origin.y + _dir.y * hit.t, _origin.z + _dir.z * hit.t);
     if (hit.tag && hit.tag.startsWith('artifact')) onArtifactHit(+hit.tag.slice(8));
   }
   playScanTick();
@@ -666,6 +701,7 @@ const clock = new THREE.Clock();
 let hudTimer = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
+  pointUniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
   const t = clock.elapsedTime;
   const flame = scene.getObjectByName('flame');
   if (flame){ flame.scale.set(1 + Math.sin(t * 11) * 0.12, 1 + Math.sin(t * 13) * 0.2, 1); }
