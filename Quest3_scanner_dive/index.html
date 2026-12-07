@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>WebXR スキャナーダイブ v1 — Quest 3</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#000;color:#eef;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  #hud{position:fixed;left:12px;top:12px;z-index:10;background:rgba(6,8,14,.78);border:1px solid rgba(120,200,255,.35);
+       border-radius:12px;padding:10px 14px;line-height:1.55;font-size:14px;max-width:min(92vw,500px);backdrop-filter:blur(6px)}
+  #hud h1{font-size:16px;margin:0 0 4px}
+  #hud .score{font-size:18px;font-weight:700}
+  #hud .btns{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+  #hud .btns button{font-size:14px;font-weight:700;padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.35);
+       background:#16283d;color:#eef;cursor:pointer}
+  #enter{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:10;
+         font-size:17px;font-weight:700;padding:13px 26px;border-radius:999px;border:0;cursor:pointer;
+         background:#57c8ff;color:#03131f;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+  #enter:disabled{background:#445;color:#ccd;cursor:default}
+  #note{position:fixed;right:12px;bottom:12px;z-index:10;font-size:12px;color:#9ab;background:rgba(6,8,14,.6);
+        padding:6px 10px;border-radius:8px}
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <h1>🔦 WebXR スキャナーダイブ v1（Scanner Sombre 風）</h1>
+  <div class="score">遺物 <span id="found">0</span> / 3 ／ 点群 <span id="points">0</span> 点 ／ ビーム: <span id="beam">中</span></div>
+  <div id="msg">真っ暗な洞窟です。<b>トリガーを引いている間</b>、コントローラーの先からスキャンして点群で地形を描きます。</div>
+  <div>
+  ・<b>左スティック</b>: 移動（頭の向き基準）／ <b>右スティック左右</b>: 30°スナップターン<br>
+  ・<b>グリップを握っている間</b>: 細い精密ビーム ／ <b>A/X・B/Yボタン</b>: ビーム幅の切替（広・中・狭）<br>
+  ・遺物（水晶）3つをスキャンで見つけると、最奥の出口ポータルが開きます。<br>
+  ・スタート地点の赤い「VR 終了」ボタンに照準＋トリガーでも終了できます。<br>
+  PCでは <b>WASD移動＋マウスドラッグで視点＋クリック長押しでスキャン</b> できます。</div>
+  <div class="btns">
+    <button id="btn-clear">点群を消す</button>
+    <button id="btn-exit">VR終了</button>
+  </div>
+</div>
+<button id="enter" disabled>VR 対応を確認中…</button>
+<div id="note">Three.js + WebXR（点群は距離で色付け） / 要 HTTPS（GitHub Pages 可）</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// === PURE HELPERS START ===
+// 純粋関数（THREE非依存）。{x,y,z} の素オブジェクトで計算し、Nodeで単体テストする。
+// 距離 → 色。近い=赤(色相0) → 橙→黄→緑→青→紫(0.78)。Scanner Sombre の虹色グラデーション。
+function colorForDistance(d, maxD){
+  const t = Math.max(0, Math.min(1, d / maxD));
+  const h = t * 0.78, s = 1.0, l = 0.55;
+  const c = (1 - Math.abs(2*l - 1)) * s;
+  const x = c * (1 - Math.abs(((h * 6) % 2) - 1));
+  const m = l - c / 2;
+  let r, g, b;
+  const seg = Math.floor(h * 6) % 6;
+  if (seg === 0){ r=c; g=x; b=0; } else if (seg === 1){ r=x; g=c; b=0; }
+  else if (seg === 2){ r=0; g=c; b=x; } else if (seg === 3){ r=0; g=x; b=c; }
+  else if (seg === 4){ r=x; g=0; b=c; } else { r=c; g=0; b=x; }
+  return [r + m, g + m, b + m];
+}
+// レイ vs AABB（スラブ法）。当たれば t（>0）、なければ null。
+function rayBox(o, d, min, max){
+  let tmin = 0, tmax = Infinity;
+  for (const ax of ['x','y','z']){
+    if (Math.abs(d[ax]) < 1e-9){
+      if (o[ax] < min[ax] || o[ax] > max[ax]) return null;
+    } else {
+      let t1 = (min[ax] - o[ax]) / d[ax], t2 = (max[ax] - o[ax]) / d[ax];
+      if (t1 > t2){ const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return null;
+    }
+  }
+  return tmin > 1e-6 ? tmin : (tmax > 1e-6 ? tmax : null);
+}
+// レイ vs 球
+function raySphere(o, d, c, r){
+  const ox = o.x - c.x, oy = o.y - c.y, oz = o.z - c.z;
+  const b = ox*d.x + oy*d.y + oz*d.z;
+  const cc = ox*ox + oy*oy + oz*oz - r*r;
+  const disc = b*b - cc;
+  if (disc < 0) return null;
+  const sq = Math.sqrt(disc);
+  let t = -b - sq;
+  if (t <= 1e-6) t = -b + sq;
+  return t > 1e-6 ? t : null;
+}
+// レイ vs Y軸シリンダー（側面＋上下キャップ）
+function rayCylinderY(o, d, c, r, h){
+  let best = null;
+  const y0 = c.y - h/2, y1 = c.y + h/2;
+  // 側面
+  const ox = o.x - c.x, oz = o.z - c.z;
+  const a = d.x*d.x + d.z*d.z, b = 2*(ox*d.x + oz*d.z), cc = ox*ox + oz*oz - r*r;
+  if (a > 1e-12){
+    const disc = b*b - 4*a*cc;
+    if (disc >= 0){
+      const sq = Math.sqrt(disc);
+      for (const t of [(-b - sq)/(2*a), (-b + sq)/(2*a)]){
+        if (t > 1e-6){
+          const y = o.y + d.y * t;
+          if (y >= y0 && y <= y1 && (best === null || t < best)) best = t;
+        }
+      }
+    }
+  }
+  // キャップ（y=y0 / y1 の円盤）
+  if (Math.abs(d.y) > 1e-9){
+    for (const yy of [y0, y1]){
+      const t = (yy - o.y) / d.y;
+      if (t > 1e-6){
+        const x = o.x + d.x * t - c.x, z = o.z + d.z * t - c.z;
+        if (x*x + z*z <= r*r && (best === null || t < best)) best = t;
+      }
+    }
+  }
+  return best;
+}
+// 歩行可能エリア（矩形の和集合）の中か。radius 分だけ内側に寄せて判定する。
+function pointInWalkable(x, z, rects, radius){
+  for (const r of rects){
+    if (x >= r.x0 + radius && x <= r.x1 - radius && z >= r.z0 + radius && z <= r.z1 - radius) return true;
+  }
+  return false;
+}
+// === PURE HELPERS END ===
+
+// ---------- 基本セットアップ ----------
+const container = document.getElementById('app');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.012);
+
+const camera = new THREE.PerspectiveCamera(72, innerWidth/innerHeight, 0.03, 80);
+camera.position.set(0, 1.55, 0);
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+container.appendChild(renderer.domElement);
+
+// ---------- 洞窟の定義 ----------
+// 歩行エリア（上から見た矩形の和集合）。スタート広間→通路→柱の広間→通路→最奥の広間。
+// ※接続部は通路側を広間へ0.8m食い込ませて重ねること。端同士が接するだけだと、
+//   半径分だけ内側で判定したときに部屋の境目を永遠に越えられなくなる。
+const WALKABLE = [
+  { x0:-2.2, x1: 2.2, z0:-2.5, z1: 2.0 },   // スタート広間
+  { x0:-0.8, x1: 0.8, z0:-8.3, z1:-1.7 },   // 通路1（両端は広間に食い込む）
+  { x0:-3.0, x1: 3.0, z0:-12.5, z1:-7.5 },  // 柱の広間
+  { x0:-3.0, x1:-1.4, z0:-17.3, z1:-11.7 }, // 通路2（西へ折れる、両端は広間に食い込む）
+  { x0:-3.0, x1: 1.0, z0:-21.5, z1:-16.5 }, // 最奥の広間
+];
+const colliders = [];   // {kind:'box'|'sphere'|'cyl', ..., tag}
+const hiddenMat = new THREE.MeshBasicMaterial({ colorWrite:false, depthWrite:false });
+function addBox(cx, cy, cz, sx, sy, sz, tag){
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), hiddenMat);
+  mesh.position.set(cx, cy, cz); scene.add(mesh);
+  colliders.push({ kind:'box',
+    min:{ x:cx-sx/2, y:cy-sy/2, z:cz-sz/2 }, max:{ x:cx+sx/2, y:cy+sy/2, z:cz+sz/2 }, tag:tag||null });
+  return mesh;
+}
+function addSphere(cx, cy, cz, r, tag){
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), hiddenMat);
+  mesh.position.set(cx, cy, cz); scene.add(mesh);
+  colliders.push({ kind:'sphere', c:{ x:cx, y:cy, z:cz }, r, tag:tag||null });
+  return mesh;
+}
+function addCylinder(cx, cy, cz, r, h, tag){
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 14), hiddenMat);
+  mesh.position.set(cx, cy, cz); scene.add(mesh);
+  colliders.push({ kind:'cyl', c:{ x:cx, y:cy, z:cz }, r, h, tag:tag||null });
+  return mesh;
+}
+const WALL_H = 3.2, WT = 0.3; // 壁の高さ / 厚み
+function wallX(cx, cz, len){ addBox(cx, WALL_H/2, cz, len, WALL_H, WT); }       // X方向に伸びる壁
+function wallZ(cx, cz, len){ addBox(cx, WALL_H/2, cz, WT, WALL_H, len); }       // Z方向に伸びる壁
+function floorRect(x0, x1, z0, z1){
+  addBox((x0+x1)/2, -0.05, (z0+z1)/2, (x1-x0)+0.6, 0.1, (z1-z0)+0.6);           // 床
+  addBox((x0+x1)/2, WALL_H+0.05, (z0+z1)/2, (x1-x0)+0.6, 0.1, (z1-z0)+0.6);     // 天井
+}
+// スタート広間（南に壁、北に通路1の開口 幅1.6）
+floorRect(-2.2, 2.2, -2.5, 2.0);
+wallX(-1.5, -2.65, 1.4); wallX(1.5, -2.65, 1.4); // 北壁（開口の左右）※z=-2.5が北端
+wallX(0, 2.15, 4.7);                                      // 南壁
+wallZ(-2.35, -0.25, 4.8); wallZ(2.35, -0.25, 4.8);        // 西壁・東壁
+// 通路1
+floorRect(-0.8, 0.8, -7.5, -2.5);
+wallZ(-0.95, -5.0, 5.3); wallZ(0.95, -5.0, 5.3);
+// 柱の広間（南に通路2の開口：西寄り x -3.0〜-1.4）
+floorRect(-3.0, 3.0, -12.5, -7.5);
+wallX(-1.98, -7.65, 2.35); wallX(1.98, -7.65, 2.35);       // 北壁（通路1開口の左右）
+wallX(0.88, -12.65, 4.54);                                 // 南壁（通路2開口より東）
+wallZ(-3.15, -10.0, 5.3); wallZ(3.15, -10.0, 5.3);
+// 柱（円柱×4）と転がった岩
+for (const [px, pz] of [[-1.5,-9.6],[1.5,-9.6],[-1.5,-11.4],[1.5,-11.4]]) addCylinder(px, WALL_H/2, pz, 0.34, WALL_H);
+addSphere(-2.3, 0.35, -8.4, 0.5); addSphere(2.45, 0.28, -11.9, 0.42); addSphere(0.4, 0.22, -8.15, 0.3);
+// 通路2
+floorRect(-3.0, -1.4, -16.5, -12.5);
+wallZ(-1.25, -14.5, 4.3); wallZ(-3.15, -14.5, 4.3);
+// 最奥の広間（北壁中央にポータルの枠）
+floorRect(-3.0, 1.0, -21.5, -16.5);
+wallX(-0.12, -16.65, 2.54);                                // 北壁（通路2開口の東）
+wallX(-2.4, -21.65, 1.5); wallX(0.4, -21.65, 1.5);         // 南壁（ポータル開口の左右）
+wallZ(-3.15, -19.0, 5.3); wallZ(1.15, -19.0, 5.3);
+addSphere(-2.5, 0.4, -17.3, 0.55); addSphere(0.55, 0.3, -20.7, 0.4);
+// 石像（最奥）: 台座＋胴＋頭
+addBox(-2.45, 0.3, -20.6, 0.9, 0.6, 0.9); addBox(-2.45, 1.05, -20.6, 0.62, 0.9, 0.62); addSphere(-2.45, 1.85, -20.6, 0.34);
+
+// ---------- 遺物（水晶）3つ ----------
+const artifacts = [];
+function addArtifact(x, z, name){
+  const idx = artifacts.length;
+  addBox(x, 0.45, z, 0.52, 0.9, 0.52);                                   // 台座
+  addSphere(x, 1.18, z, 0.19, 'artifact' + idx);                          // 水晶（当たり判定）
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.19, 20, 14),
+    new THREE.MeshStandardMaterial({ color:0x113344, emissive:0x27c8ff, emissiveIntensity:2.2, roughness:0.2 }));
+  glow.position.set(x, 1.18, z); glow.visible = false; scene.add(glow);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map:makeDotTexture(), color:0x66d9ff, transparent:true, opacity:0.55, depthWrite:false }));
+  halo.scale.set(0.85, 0.85, 1); halo.position.set(x, 1.18, z); halo.visible = false; scene.add(halo);
+  artifacts.push({ idx, name, x, z, hits:0, found:false, glow, halo, need:10 });
+}
+function makeDotTexture(){
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(32,32,0,32,32,32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,0.6)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0,0,64,64);
+  return new THREE.CanvasTexture(c);
+}
+addArtifact(1.75, 1.45, '東の水晶');       // スタート広間の隅（チュートリアル用）
+addArtifact(2.55, -8.15, '柱の間の水晶');  // 柱の広間・東の壁際
+addArtifact(0.45, -20.9, '最奥の水晶');    // 最奥の広間
+
+// ---------- 出口ポータル ----------
+const portalPos = new THREE.Vector3(-1.0, 0, -20.9);
+const portalFrameMat = new THREE.MeshStandardMaterial({ color:0x0a141c, emissive:0x224455, emissiveIntensity:0.7, roughness:0.4 });
+const portalFrame = new THREE.Group();
+{
+  const left = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.5, 0.18), portalFrameMat); left.position.set(-0.65, 1.25, 0);
+  const right = left.clone(); right.position.x = 0.65;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.18, 0.18), portalFrameMat); top.position.set(0, 2.55, 0);
+  portalFrame.add(left, right, top);
+}
+portalFrame.position.set(portalPos.x, 0, -21.55); scene.add(portalFrame);
+const portalGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 2.45),
+  new THREE.MeshBasicMaterial({ color:0x1c5f7a, transparent:true, opacity:0.0, side:THREE.DoubleSide }));
+portalGlow.position.set(portalPos.x, 1.24, -21.55); scene.add(portalGlow);
+let portalOpen = false, cleared = false;
+
+// ---------- スタート地点の焚き火（唯一の普通の明かり） ----------
+{
+  const fire = new THREE.PointLight(0xff8c3a, 6, 6.5, 1.8);
+  fire.position.set(1.35, 0.55, 1.35); scene.add(fire);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.42, 10),
+    new THREE.MeshBasicMaterial({ color:0xffa63e }));
+  flame.position.set(1.35, 0.32, 1.35); flame.name = 'flame'; scene.add(flame);
+  const logMat = new THREE.MeshStandardMaterial({ color:0x4a3220, roughness:0.9 });
+  for (let i = 0; i < 3; i++){
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.55, 8), logMat);
+    log.rotation.z = Math.PI/2; log.rotation.y = i * Math.PI/3;
+    log.position.set(1.35, 0.06, 1.35); scene.add(log);
+  }
+  scene.add(new THREE.AmbientLight(0x181c26, 0.6));
+}
+
+// ---------- 点群 ----------
+const MAX_POINTS = 150000, SCAN_RANGE = 16;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(MAX_POINTS * 3), pCol = new Float32Array(MAX_POINTS * 3);
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+pGeo.setDrawRange(0, 0);
+const pointsObj = new THREE.Points(pGeo, new THREE.PointsMaterial({
+  size:0.032, map:makeDotTexture(), vertexColors:true, sizeAttenuation:true,
+  transparent:true, opacity:0.95, depthWrite:true, alphaTest:0.01 }));
+pointsObj.frustumCulled = false;
+scene.add(pointsObj);
+let pointCount = 0, pointHead = 0, pointFilled = false;
+function addPoint(px, py, pz, dist){
+  const i = pointHead;
+  pPos[i*3] = px; pPos[i*3+1] = py; pPos[i*3+2] = pz;
+  const [r, g, b] = colorForDistance(dist, SCAN_RANGE);
+  pCol[i*3] = r; pCol[i*3+1] = g; pCol[i*3+2] = b;
+  pointHead = (pointHead + 1) % MAX_POINTS;
+  if (!pointFilled){ pointCount++; if (pointCount >= MAX_POINTS) pointFilled = true; }
+  pGeo.attributes.position.needsUpdate = true;
+  pGeo.attributes.color.needsUpdate = true;
+  pGeo.setDrawRange(0, pointFilled ? MAX_POINTS : pointCount);
+}
+function clearPoints(){
+  pointCount = 0; pointHead = 0; pointFilled = false;
+  pGeo.setDrawRange(0, 0); updateHud();
+}
+
+// ---------- レイキャスト（解析式・全コライダー） ----------
+const _o = { x:0, y:0, z:0 }, _d = { x:0, y:0, z:0 };
+function raycastWorld(ox, oy, oz, dx, dy, dz, maxD){
+  _o.x = ox; _o.y = oy; _o.z = oz; _d.x = dx; _d.y = dy; _d.z = dz;
+  let bestT = maxD, bestTag = null;
+  for (const c of colliders){
+    let t = null;
+    if (c.kind === 'box') t = rayBox(_o, _d, c.min, c.max);
+    else if (c.kind === 'sphere') t = raySphere(_o, _d, c.c, c.r);
+    else t = rayCylinderY(_o, _d, c.c, c.r, c.h);
+    if (t !== null && t < bestT){ bestT = t; bestTag = c.tag; }
+  }
+  return bestT < maxD ? { t:bestT, tag:bestTag } : null;
+}
+
+// ---------- スキャン ----------
+const BEAMS = [ { name:'広', half:0.46 }, { name:'中', half:0.24 }, { name:'狭', half:0.09 } ];
+let beamIdx = 1;
+let scanCounter = 0, lastScanAt = 0;
+const _origin = new THREE.Vector3(), _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3(), _dir = new THREE.Vector3();
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+function doScan(originObj, quatObj, narrow){
+  // コーンスパイラル状にレイをばらまく（黄金角で均一に）
+  const half = BEAMS[beamIdx].half * (narrow ? 0.38 : 1);
+  const tanH = Math.tan(half);
+  _fwd.set(0, 0, -1).applyQuaternion(quatObj);
+  _right.set(1, 0, 0).applyQuaternion(quatObj);
+  _up.set(0, 1, 0).applyQuaternion(quatObj);
+  originObj.getWorldPosition(_origin);
+  const RAYS = 120;
+  for (let i = 0; i < RAYS; i++){
+    scanCounter++;
+    const frac = ((scanCounter * 0.6180339887) % 1);
+    const rad = Math.sqrt(frac) * tanH;
+    const ang = scanCounter * GOLDEN;
+    _dir.copy(_fwd)
+      .addScaledVector(_right, Math.cos(ang) * rad)
+      .addScaledVector(_up, Math.sin(ang) * rad).normalize();
+    const hit = raycastWorld(_origin.x, _origin.y, _origin.z, _dir.x, _dir.y, _dir.z, SCAN_RANGE);
+    if (!hit) continue;
+    addPoint(_origin.x + _dir.x * hit.t, _origin.y + _dir.y * hit.t, _origin.z + _dir.z * hit.t, hit.t);
+    if (hit.tag && hit.tag.startsWith('artifact')) onArtifactHit(+hit.tag.slice(8));
+  }
+  playScanTick();
+}
+function onArtifactHit(idx){
+  const a = artifacts[idx];
+  if (!a || a.found) return;
+  a.hits++;
+  if (a.hits >= a.need){
+    a.found = true; a.glow.visible = true; a.halo.visible = true;
+    playChime();
+    const n = artifacts.filter(v => v.found).length;
+    setMsg(`✨ ${a.name} を発見！（${n} / 3）`);
+    if (n >= 3){
+      portalOpen = true;
+      portalGlow.material.opacity = 0.55;
+      portalFrameMat.emissive.setHex(0x2fa8cc); portalFrameMat.emissiveIntensity = 2.0;
+      setMsg('✨ 遺物を3つ揃えた！ 最奥のポータルが開いた。ポータルの前まで進もう。');
+    }
+    updateHud();
+  }
+}
+
+// ---------- 音（全て合成） ----------
+let audioCtx = null, masterGain = null, noiseBuf = null, lastTickAt = 0;
+function ensureAudio(){
+  try{
+    if (!audioCtx){
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = audioCtx.createGain(); masterGain.gain.value = 0.5; masterGain.connect(audioCtx.destination);
+      const len = audioCtx.sampleRate;
+      noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }catch(_){}
+}
+function playScanTick(){
+  if (!audioCtx) return;
+  const now = performance.now();
+  if (now - lastTickAt < 90) return;
+  lastTickAt = now;
+  const t = audioCtx.currentTime;
+  const src = audioCtx.createBufferSource(); src.buffer = noiseBuf; src.loop = true; src.loopStart = Math.random();
+  const bp = audioCtx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2400 + Math.random() * 800; bp.Q.value = 6;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.06, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  src.connect(bp).connect(g).connect(masterGain); src.start(t); src.stop(t + 0.06);
+}
+function playChime(){
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  for (const [f, dt] of [[880, 0], [1318, 0.09], [1760, 0.18]]){
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + dt);
+    g.gain.exponentialRampToValueAtTime(0.22, t + dt + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dt + 0.5);
+    o.connect(g).connect(masterGain); o.start(t + dt); o.stop(t + dt + 0.55);
+  }
+}
+function playClear(){
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  for (const [f, dt] of [[523, 0], [659, 0.12], [784, 0.24], [1046, 0.36]]){
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'triangle'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + dt);
+    g.gain.exponentialRampToValueAtTime(0.25, t + dt + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dt + 0.7);
+    o.connect(g).connect(masterGain); o.start(t + dt); o.stop(t + dt + 0.75);
+  }
+}
+
+// ---------- HUD ----------
+const elFound = document.getElementById('found'), elPoints = document.getElementById('points'),
+      elBeam = document.getElementById('beam'), elMsg = document.getElementById('msg');
+function setMsg(s){ elMsg.textContent = s; wristDirty = true; }
+function updateHud(){
+  elFound.textContent = artifacts.filter(v => v.found).length;
+  elPoints.textContent = pointFilled ? MAX_POINTS + '（上限・古い点から上書き中）' : pointCount;
+  elBeam.textContent = BEAMS[beamIdx].name;
+  wristDirty = true;
+}
+document.getElementById('btn-clear').onclick = () => { clearPoints(); setMsg('点群を消しました。'); };
+// 手首パネル（左コントローラー）
+const wristCanvas = document.createElement('canvas'); wristCanvas.width = 512; wristCanvas.height = 192;
+const wristCtx = wristCanvas.getContext('2d');
+const wristTex = new THREE.CanvasTexture(wristCanvas);
+let wristDirty = true;
+function drawWrist(){
+  const x = wristCtx;
+  x.fillStyle = 'rgba(4,10,16,0.92)'; x.fillRect(0,0,512,192);
+  x.strokeStyle = '#57c8ff'; x.lineWidth = 5; x.strokeRect(3,3,506,186);
+  x.fillStyle = '#fff'; x.font = 'bold 44px sans-serif'; x.textAlign = 'left';
+  x.fillText(`遺物 ${artifacts.filter(v => v.found).length} / 3`, 24, 58);
+  x.font = '34px sans-serif'; x.fillStyle = '#bfe9ff';
+  x.fillText(`点群 ${pointFilled ? MAX_POINTS : pointCount} 点`, 24, 112);
+  x.fillText(`ビーム: ${BEAMS[beamIdx].name}${portalOpen ? ' ／ ポータル開放' : ''}`, 24, 162);
+  wristTex.needsUpdate = true; wristDirty = false;
+}
+
+// ---------- スキャナー本体（コントローラー先端）＋ VR終了ボタン ----------
+function makeScannerMesh(){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.05, 0.16),
+    new THREE.MeshStandardMaterial({ color:0x2b3644, roughness:0.5, metalness:0.4 }));
+  body.position.z = -0.09;
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.03, 14),
+    new THREE.MeshStandardMaterial({ color:0x101418, emissive:0x1c6f8f, emissiveIntensity:1.4 }));
+  lens.rotation.x = Math.PI/2; lens.position.z = -0.18;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.6, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color:0x66ccff, transparent:true, opacity:0.05, side:THREE.DoubleSide, depthWrite:false }));
+  cone.rotation.x = -Math.PI/2; cone.position.z = -0.98; cone.name = 'beamCone'; cone.visible = false;
+  g.add(body, lens, cone);
+  return g;
+}
+const scanners = [], pointers = [], sources = [null, null];
+const squeezeHeld = [false, false], triggerHeld = [false, false];
+let beamButtonPrev = [false, false, false, false];
+for (let i = 0; i < 2; i++){
+  const grip = renderer.xr.getControllerGrip(i);
+  const scanner = makeScannerMesh();
+  grip.add(scanner); rig.add(grip);
+  grip.addEventListener('connected', e => { sources[i] = e.data; });
+  grip.addEventListener('disconnected', () => { sources[i] = null; triggerHeld[i] = false; squeezeHeld[i] = false; });
+  scanners.push(scanner);
+  const pointer = renderer.xr.getController(i);
+  const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0), new THREE.Vector3(0,0,-3)]);
+  pointer.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color:0x57c8ff, transparent:true, opacity:0.0 })));
+  rig.add(pointer); pointers.push(pointer);
+}
+// 手首パネルは左グリップへ
+{
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.071),
+    new THREE.MeshBasicMaterial({ map:wristTex, transparent:true }));
+  panel.position.set(0, 0.055, 0.02); panel.rotation.x = -0.9;
+  renderer.xr.getControllerGrip(0).add(panel);
+}
+// VR終了ボタン（スタート広間の南壁際・焚き火の反対側）
+const exitButton = new THREE.Group();
+{
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.font = 'bold 62px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('VR 終了', 256, 84);
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.17, 0.045),
+    new THREE.MeshStandardMaterial({ color:0xb23a3a, roughness:0.5 }));
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.50, 0.155),
+    new THREE.MeshBasicMaterial({ map:new THREE.CanvasTexture(c), transparent:true }));
+  label.position.z = 0.024;
+  exitButton.add(box, label);
+}
+exitButton.position.set(-1.35, 1.6, 1.92); exitButton.rotation.y = Math.PI;
+scene.add(exitButton);
+const exitHitMeshes = []; exitButton.traverse(o => { if (o.isMesh) exitHitMeshes.push(o); });
+const _exitRay = new THREE.Raycaster();
+function exitVR(){ const s = renderer.xr.getSession(); if (s) s.end(); }
+document.getElementById('btn-exit').onclick = () => exitVR();
+for (let i = 0; i < 2; i++){
+  pointers[i].addEventListener('selectstart', () => {
+    ensureAudio();
+    const origin = new THREE.Vector3(), dir = new THREE.Vector3(0, 0, -1), q = new THREE.Quaternion();
+    pointers[i].getWorldPosition(origin); pointers[i].getWorldQuaternion(q); dir.applyQuaternion(q);
+    _exitRay.set(origin, dir);
+    if (_exitRay.intersectObjects(exitHitMeshes, false).length) exitVR();
+  });
+}
+
+// ---------- 移動 ----------
+function headWorldPos(out){ return camera.getWorldPosition(out); }
+const _hw = new THREE.Vector3(), _mv = new THREE.Vector3();
+function tryMove(dx, dz){
+  // XとZを分けて試す（壁に沿って滑れるように）
+  headWorldPos(_hw);
+  if (pointInWalkable(_hw.x + dx, _hw.z, WALKABLE, 0.28) && !hitsPillar(_hw.x + dx, _hw.z)) rig.position.x += dx;
+  headWorldPos(_hw);
+  if (pointInWalkable(_hw.x, _hw.z + dz, WALKABLE, 0.28) && !hitsPillar(_hw.x, _hw.z + dz)) rig.position.z += dz;
+}
+const PILLARS = [[-1.5,-9.6],[1.5,-9.6],[-1.5,-11.4],[1.5,-11.4]];
+function hitsPillar(x, z){
+  for (const [px, pz] of PILLARS){ const dx = x - px, dz = z - pz; if (dx*dx + dz*dz < 0.62*0.62) return true; }
+  return false;
+}
+function snapTurn(angle){
+  headWorldPos(_hw);
+  rig.position.sub(_hw);
+  rig.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+  rig.position.add(_hw);
+  rig.rotation.y += angle;
+}
+
+// ---------- 入力ポーリング（VR） ----------
+let snapPrev = 0;
+function pollGamepads(dt){
+  let anyScan = false;
+  for (let i = 0; i < 2; i++){
+    const src = sources[i];
+    triggerHeld[i] = false; squeezeHeld[i] = false;
+    if (!src || !src.gamepad) { scanners[i].getObjectByName('beamCone').visible = false; continue; }
+    const b = src.gamepad.buttons, ax = src.gamepad.axes;
+    triggerHeld[i] = !!(b[0] && b[0].pressed);
+    squeezeHeld[i] = !!(b[1] && b[1].pressed);
+    // ビーム切替: A/X(4) or B/Y(5) の押下エッジ
+    for (const bi of [4, 5]){
+      const key = i * 2 + (bi - 4), now = !!(b[bi] && b[bi].pressed);
+      if (now && !beamButtonPrev[key]){ beamIdx = (beamIdx + 1) % BEAMS.length; updateHud(); }
+      beamButtonPrev[key] = now;
+    }
+    const cone = scanners[i].getObjectByName('beamCone');
+    cone.visible = triggerHeld[i];
+    if (triggerHeld[i]){
+      cone.scale.set(narrowScale(), 1, narrowScale());
+      anyScan = true;
+    }
+    // 左スティック移動 / 右スティックスナップターン
+    const stickX = ax.length > 2 ? ax[2] : 0, stickY = ax.length > 3 ? ax[3] : 0;
+    if (src.handedness === 'left' && (Math.abs(stickX) > 0.15 || Math.abs(stickY) > 0.15)){
+      // 頭の向き（水平）基準で移動。前倒しは axes[3] が負、右倒しは axes[2] が正。
+      const f = new THREE.Vector3(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
+      f.y = 0; f.normalize();
+      const r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0,1,0)); // f×up = 右
+      const speed = 1.6 * dt;
+      tryMove((f.x * -stickY + r.x * stickX) * speed, (f.z * -stickY + r.z * stickX) * speed);
+    }
+    if (src.handedness === 'right'){
+      const now = performance.now();
+      if (Math.abs(stickX) > 0.7 && now - snapPrev > 280){
+        snapTurn(stickX > 0 ? -Math.PI/6 : Math.PI/6);
+        snapPrev = now;
+      }
+    }
+  }
+  return anyScan;
+}
+function narrowScale(){ return (BEAMS[beamIdx].half * (squeezeHeld[0] || squeezeHeld[1] ? 0.38 : 1)) / 0.30; }
+
+// ---------- 非VR（PCプレビュー） ----------
+let mouseScanning = false, dragYaw = 0, dragPitch = 0, dragging = false, lastMX = 0, lastMY = 0;
+const keysDown = {};
+addEventListener('keydown', e => { keysDown[e.code] = true; });
+addEventListener('keyup', e => { keysDown[e.code] = false; });
+renderer.domElement.addEventListener('pointerdown', e => {
+  ensureAudio();
+  if (renderer.xr.isPresenting) return;
+  dragging = true; mouseScanning = true; lastMX = e.clientX; lastMY = e.clientY;
+});
+addEventListener('pointerup', () => { dragging = false; mouseScanning = false; });
+addEventListener('pointermove', e => {
+  if (!dragging || renderer.xr.isPresenting) return;
+  dragYaw -= (e.clientX - lastMX) * 0.004; dragPitch -= (e.clientY - lastMY) * 0.003;
+  dragPitch = Math.max(-1.2, Math.min(1.2, dragPitch));
+  lastMX = e.clientX; lastMY = e.clientY;
+});
+function updateDesktop(dt){
+  camera.position.set(0, 1.55, 0);
+  camera.rotation.set(0, 0, 0);
+  camera.rotateY(dragYaw); camera.rotateX(dragPitch);
+  const f = new THREE.Vector3(0,0,-1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion())); f.y = 0; f.normalize();
+  const r = new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0), f).normalize();
+  let mx = 0, mz = 0;
+  if (keysDown['KeyW']) { mx += f.x; mz += f.z; }
+  if (keysDown['KeyS']) { mx -= f.x; mz -= f.z; }
+  if (keysDown['KeyA']) { mx += r.x; mz += r.z; }
+  if (keysDown['KeyD']) { mx -= r.x; mz -= r.z; }
+  const len = Math.hypot(mx, mz);
+  if (len > 0) tryMove(mx / len * 1.7 * dt, mz / len * 1.7 * dt);
+  if (mouseScanning && performance.now() - lastScanAt > 33){
+    lastScanAt = performance.now();
+    const q = camera.getWorldQuaternion(new THREE.Quaternion());
+    doScan(camera, q, keysDown['ShiftLeft'] || keysDown['ShiftRight']);
+  }
+}
+
+// ---------- VR 入室 ----------
+const enterBtn = document.getElementById('enter');
+(async () => {
+  if (!('xr' in navigator)){ enterBtn.textContent = 'このブラウザは WebXR 非対応です'; return; }
+  try{
+    const ok = await navigator.xr.isSessionSupported('immersive-vr');
+    if (!ok){ enterBtn.textContent = 'この端末では VR モード非対応です'; return; }
+    enterBtn.disabled = false; enterBtn.textContent = '🥽 VR に入る';
+    enterBtn.onclick = async () => {
+      ensureAudio();
+      try{
+        const session = await navigator.xr.requestSession('immersive-vr',
+          { optionalFeatures:['local-floor','bounded-floor'] });
+        await renderer.xr.setSession(session);
+      }catch(e){ enterBtn.textContent = 'VR を開始できませんでした'; }
+    };
+  }catch(_){ enterBtn.textContent = 'VR 対応を確認できませんでした'; }
+})();
+
+// ---------- ゴール判定 ----------
+const _goalCheck = new THREE.Vector3();
+function checkGoal(){
+  if (!portalOpen || cleared) return;
+  headWorldPos(_goalCheck);
+  const dx = _goalCheck.x - portalPos.x, dz = _goalCheck.z - portalPos.z;
+  if (dx*dx + dz*dz < 0.85 * 0.85){
+    cleared = true;
+    playClear();
+    setMsg('🎉 クリア！ 洞窟の出口にたどり着いた。おつかれさま！ 点群を消してもう一周してもOK。');
+    // お祝いに周囲を一気にスキャン
+    for (let k = 0; k < 14; k++){
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, k * (Math.PI*2/14), 0));
+      const fake = { getWorldPosition: (v) => v.set(_goalCheck.x, 1.4, _goalCheck.z) };
+      doScan(fake, q, false);
+    }
+    updateHud();
+  }
+}
+
+// ---------- ループ ----------
+updateHud(); drawWrist();
+const clock = new THREE.Clock();
+let hudTimer = 0;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+  const flame = scene.getObjectByName('flame');
+  if (flame){ flame.scale.set(1 + Math.sin(t * 11) * 0.12, 1 + Math.sin(t * 13) * 0.2, 1); }
+  if (portalOpen && !cleared) portalGlow.material.opacity = 0.45 + Math.sin(t * 2.4) * 0.15;
+  for (const a of artifacts) if (a.found){ a.glow.rotation.y += dt * 1.2; }
+  if (renderer.xr.isPresenting){
+    const scanning = pollGamepads(dt);
+    if (scanning && performance.now() - lastScanAt > 33){
+      lastScanAt = performance.now();
+      for (let i = 0; i < 2; i++){
+        if (!triggerHeld[i]) continue;
+        const gripObj = renderer.xr.getControllerGrip(i);
+        const q = gripObj.getWorldQuaternion(new THREE.Quaternion());
+        doScan(gripObj, q, squeezeHeld[i]);
+      }
+    }
+    checkGoal();
+  } else {
+    updateDesktop(dt);
+  }
+  hudTimer += dt;
+  if (hudTimer > 0.4){ hudTimer = 0; updateHud(); }
+  if (wristDirty) drawWrist();
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
