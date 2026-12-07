@@ -36,7 +36,7 @@
   ・<b>左スティック</b>: 移動（頭の向き基準）／ <b>右スティック左右</b>: 30°スナップターン<br>
   ・<b>グリップを握っている間</b>: 細い精密ビーム ／ <b>A/X・B/Yボタン</b>: ビーム幅の切替（広・中・狭）<br>
   ・遺物（水晶）3つをスキャンで見つけると、最奥の出口ポータルが開きます。<br>
-  ・スタート地点の赤い「VR 終了」ボタンに照準＋トリガーでも終了できます。<br>
+  ・赤い「VR 終了」ボタン（スタート地点／左手首のメニュー下）に照準＋トリガーでも終了できます。<br>
   PCでは <b>WASD移動＋マウスドラッグで視点＋クリック長押しでスキャン</b> できます。</div>
   <div class="btns">
     <button id="btn-clear">点群を消す</button>
@@ -499,12 +499,16 @@ function makeScannerMesh(){
   g.add(body, lens, cone);
   return g;
 }
+// スキャナーの向き: グリップ基準の -Z を、X軸周りに -90° 回した方向へ出す（左右共通）。
+// 回すと発射方向はグリップの -Y 方向になる。メッシュ自体も同じだけ回して見た目を一致させる。
+const SCAN_ROT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 const scanners = [], pointers = [], sources = [null, null];
 const squeezeHeld = [false, false], triggerHeld = [false, false];
 let beamButtonPrev = [false, false, false, false];
 for (let i = 0; i < 2; i++){
   const grip = renderer.xr.getControllerGrip(i);
   const scanner = makeScannerMesh();
+  scanner.rotation.x = -Math.PI / 2;
   grip.add(scanner); rig.add(grip);
   grip.addEventListener('connected', e => { sources[i] = e.data; });
   grip.addEventListener('disconnected', () => { sources[i] = null; triggerHeld[i] = false; squeezeHeld[i] = false; });
@@ -514,12 +518,29 @@ for (let i = 0; i < 2; i++){
   pointer.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color:0x57c8ff, transparent:true, opacity:0.0 })));
   rig.add(pointer); pointers.push(pointer);
 }
-// 手首パネルは左グリップへ
+// 手首パネル＋VR終了ボタンは左グリップへ
+let wristExitBtn = null;
 {
+  const gripL = renderer.xr.getControllerGrip(0);
   const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.071),
     new THREE.MeshBasicMaterial({ map:wristTex, transparent:true }));
   panel.position.set(0, 0.055, 0.02); panel.rotation.x = -0.9;
-  renderer.xr.getControllerGrip(0).add(panel);
+  gripL.add(panel);
+  // パネルの下に赤い「VR 終了」ボタン（もう一方のコントローラーの照準＋トリガーで押す）
+  const c = document.createElement('canvas'); c.width = 512; c.height = 144;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.font = 'bold 64px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('VR 終了', 256, 76);
+  const btn = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.04, 0.016),
+    new THREE.MeshStandardMaterial({ color:0xb23a3a, roughness:0.5 }));
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.126, 0.036),
+    new THREE.MeshBasicMaterial({ map:new THREE.CanvasTexture(c), transparent:true }));
+  label.position.z = 0.009;
+  btn.add(box, label);
+  btn.position.set(0, 0.028, 0.052); btn.rotation.x = -0.9;
+  gripL.add(btn);
+  wristExitBtn = btn;
 }
 // VR終了ボタン（スタート広間の南壁際・焚き火の反対側）
 const exitButton = new THREE.Group();
@@ -538,6 +559,7 @@ const exitButton = new THREE.Group();
 exitButton.position.set(-1.35, 1.6, 1.92); exitButton.rotation.y = Math.PI;
 scene.add(exitButton);
 const exitHitMeshes = []; exitButton.traverse(o => { if (o.isMesh) exitHitMeshes.push(o); });
+if (wristExitBtn) wristExitBtn.traverse(o => { if (o.isMesh) exitHitMeshes.push(o); });
 const _exitRay = new THREE.Raycaster();
 function exitVR(){ const s = renderer.xr.getSession(); if (s) s.end(); }
 document.getElementById('btn-exit').onclick = () => exitVR();
@@ -554,12 +576,16 @@ for (let i = 0; i < 2; i++){
 // ---------- 移動 ----------
 function headWorldPos(out){ return camera.getWorldPosition(out); }
 const _hw = new THREE.Vector3(), _mv = new THREE.Vector3();
+function canStand(x, z){ return pointInWalkable(x, z, WALKABLE, 0.28) && !hitsPillar(x, z); }
 function tryMove(dx, dz){
-  // XとZを分けて試す（壁に沿って滑れるように）
+  // XとZを分けて試す（壁に沿って滑れるように）。
+  // 実際に歩いて柱や壁にめり込んだ状態（今の位置自体が立てない場所）では、
+  // 行き先が立てる場所でなくても移動を許可する（そうしないと1歩目が常に
+  // 「めり込み先への移動」として弾かれ、二度と抜け出せなくなるため）。
   headWorldPos(_hw);
-  if (pointInWalkable(_hw.x + dx, _hw.z, WALKABLE, 0.28) && !hitsPillar(_hw.x + dx, _hw.z)) rig.position.x += dx;
+  if (canStand(_hw.x + dx, _hw.z) || !canStand(_hw.x, _hw.z)) rig.position.x += dx;
   headWorldPos(_hw);
-  if (pointInWalkable(_hw.x, _hw.z + dz, WALKABLE, 0.28) && !hitsPillar(_hw.x, _hw.z + dz)) rig.position.z += dz;
+  if (canStand(_hw.x, _hw.z + dz) || !canStand(_hw.x, _hw.z)) rig.position.z += dz;
 }
 const PILLARS = [[-1.5,-9.6],[1.5,-9.6],[-1.5,-11.4],[1.5,-11.4]];
 function hitsPillar(x, z){
@@ -714,7 +740,7 @@ renderer.setAnimationLoop(() => {
       for (let i = 0; i < 2; i++){
         if (!triggerHeld[i]) continue;
         const gripObj = renderer.xr.getControllerGrip(i);
-        const q = gripObj.getWorldQuaternion(new THREE.Quaternion());
+        const q = gripObj.getWorldQuaternion(new THREE.Quaternion()).multiply(SCAN_ROT);
         doScan(gripObj, q, squeezeHeld[i]);
       }
     }
