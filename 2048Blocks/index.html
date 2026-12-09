@@ -28,6 +28,11 @@
   .settings input[type=checkbox]{width:17px; height:17px; accent-color:#8f7a66}
   .settings input[type=number]{font-size:14px; padding:6px 8px; border-radius:6px; border:1px solid #bbada0; background:#fff; color:#776e65; width:76px}
   .settings2{margin-top:10px; margin-bottom:0}
+  .spawnList{width:100%; max-width:420px; margin-top:10px; font-size:13.5px; font-weight:600; color:#776e65}
+  .spawnList summary{cursor:pointer; text-align:center; padding:4px}
+  .spawnItems{display:flex; gap:8px 14px; flex-wrap:wrap; justify-content:center; margin-top:8px}
+  .spawnItems label{display:flex; align-items:center; gap:4px; cursor:pointer}
+  .spawnItems input[type=checkbox]{width:17px; height:17px; accent-color:#8f7a66}
 </style>
 </head>
 <body>
@@ -71,6 +76,24 @@
   <span id="timeLeft"></span>
   <label>成長率カスタム <input type="number" id="customGrowth" min="0" max="100" step="1" value="20"> %</label>
 </div>
+<details class="spawnList">
+  <summary>出現するブロック（タップで開く）</summary>
+  <div class="spawnItems">
+    <label><input type="checkbox" id="spawn2" checked> 2</label>
+    <label><input type="checkbox" id="spawn4" checked> 4</label>
+    <label><input type="checkbox" id="spawn8" checked> 8</label>
+    <label><input type="checkbox" id="spawn16" checked> 16</label>
+    <label><input type="checkbox" id="spawn32" checked> 32</label>
+    <label><input type="checkbox" id="spawn64"> 64</label>
+    <label><input type="checkbox" id="spawn128"> 128</label>
+    <label><input type="checkbox" id="spawn256"> 256</label>
+    <label><input type="checkbox" id="spawn512"> 512</label>
+    <label><input type="checkbox" id="spawn1024"> 1024</label>
+    <label><input type="checkbox" id="spawn2048"> 2048</label>
+    <label><input type="checkbox" id="spawn4096"> 4096</label>
+  </div>
+  <p class="hint" style="margin-top:6px">OFFにした数字は落ちてこなくなる（合体で作ることはできる）。64以上は初期状態では落ちてこないので、ONにすると落ちてくるようになる（大きい数字ほど低確率）。全部OFFにはできない（最低1つ必要）。変更は次に落とすブロックから反映。</p>
+</details>
 <p class="hint">スマホ：指で動かして離すと落下 ／ PC：マウスで動かしてクリック、または ← → で動かして Space で落下<br>赤い点線より上にブロックが積み上がったままになるとゲームオーバー。<br>形と難易度の変更は、次に落とすブロックから反映。難易度は「数が大きいほど大きくなる」割合：やさしい＝大きくならない／ふつう＝2倍ごとに+7%／むずかしい＝+14%。形が違う同士が合体したら、合体結果は新しい方（後からできた方）の形になる。<br>時間制限は最初の1個を落とした瞬間からカウントダウンし、残り時間は盤の右上に表示される（時間切れでもゲームオーバー）。途中で時間制限を変えた場合は、次のリスタートから反映。成長率カスタムは難易度で「カスタム」を選んだときに効く。</p>
 
 <script>/*!
@@ -116,6 +139,16 @@ Composite.add(engine.world,[floor,wallL,wallR]);
 var blocks=[]; // physics bodies with plugin.value
 var score=0, best=0, maxTile=0, gameOver=false;
 try{ best=parseInt(localStorage.getItem('blocks2048physics_best')||'0',10)||0; }catch(e){}
+var SPAWN_TABLE=[[2,30],[4,30],[8,20],[16,12],[32,8],[64,6],[128,5],[256,4],[512,3],[1024,2],[2048,1],[4096,1]];
+var DEFAULT_SPAWN=[2,4,8,16,32];
+function enabledSpawn(){
+  var on=[];
+  for(var i=0;i<SPAWN_TABLE.length;i++){
+    var box=document.getElementById('spawn'+SPAWN_TABLE[i][0]);
+    if(box&&box.checked) on.push(SPAWN_TABLE[i][0]);
+  }
+  return on;
+}
 var currentValue=pickValue(), nextValue=pickValue();
 var currentShape=pickShape(), nextShape=pickShape();
 var seqCounter=0;
@@ -125,8 +158,14 @@ var pops=[]; // {x,y,value,t0}
 var mergeQueue=[];
 
 function pickValue(){
-  var r=Math.random();
-  if(r<0.30) return 2; if(r<0.60) return 4; if(r<0.80) return 8; if(r<0.92) return 16; return 32;
+  var on=enabledSpawn();
+  var active=on.length?on:DEFAULT_SPAWN;
+  var pool=SPAWN_TABLE.filter(function(e){ return active.indexOf(e[0])>=0; });
+  var total=0, i;
+  for(i=0;i<pool.length;i++) total+=pool[i][1];
+  var r=Math.random()*total;
+  for(i=0;i<pool.length;i++){ if(r<pool[i][1]) return pool[i][0]; r-=pool[i][1]; }
+  return pool[pool.length-1][0];
 }
 var SHAPE_SYMBOL={square:'■',triangle:'▲',circle:'●'};
 function pickShape(){
@@ -325,6 +364,13 @@ document.getElementById('shapeMode').addEventListener('change',function(){
 });
 document.getElementById('difficulty').addEventListener('change',function(){ updateHud(); });
 document.getElementById('customGrowth').addEventListener('change',function(){ updateHud(); });
+SPAWN_TABLE.forEach(function(e){
+  var v=e[0];
+  document.getElementById('spawn'+v).addEventListener('change',function(){
+    if(enabledSpawn().length===0){ document.getElementById('spawn'+v).checked=true; return; }
+    currentValue=pickValue(); nextValue=pickValue(); updateHud();
+  });
+});
 document.getElementById('timeLimit').addEventListener('change',function(){
   timeLimitSec=parseTimeLimit();
   if(!timerStarted||gameOver) timeLeftSec=timeLimitSec;
