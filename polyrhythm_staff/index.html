@@ -414,8 +414,8 @@ function pushMarker(pi, ph, kind, fracOverride){
 function tap(pi){
   const p = PARTS[pi];
   flashPad(pi);
-  if (!playing) return;
-  if (actx) playNote(p.inst, p.freq, actx.currentTime, 0.55, partGain(p)); // 打つたびに必ず音を出す（連打・判定外でも鳴る）
+  if (actx) playNote(p.inst, p.freq, actx.currentTime, 0.55, partGain(p)); // スタート前・カウントイン中も含め、打つたびに必ず音を出す
+  if (!playing) return; // スタート前は音だけで、判定・マーカーは付けない
   const ph = phaseNow();
   if (ph < -0.07){ pushMarker(pi, ph, 'off', ph); return; } // 1音目より早い分は、1音目の左側（負の位置）にマーカーを出す
   const cyc = Math.floor(ph);
