@@ -72,7 +72,7 @@
   </div>
 
   <p class="hint">
-    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。最初の音符より早めに打った場合は、その音符の左側にマーカーが出ます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。背景のリズムは小さな電子音（ピッ）で流れ、自分が打てたときだけ、設定で選んだ楽器の音が鳴ります。楽器は右手・左手で別々に選べます（ピアノ／マリンバ／ベル／シンセ／木琴／ドラム）。<br>
+    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。最初の音符より早めに打った場合は、その音符の左側にマーカーが出ます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。背景のリズムは小さな電子音（ピッ）で流れ、打つたびに設定で選んだ楽器の音が鳴ります（判定の対象でないタイミングや連打でも鳴ります）。楽器は右手・左手で別々に選べます（ピアノ／マリンバ／ベル／シンセ／木琴／ドラム）。<br>
     分割を4にすると音符の位置は8個（等間隔＋その中間）になり、全部クリックでオン／オフできます。オフの部分は休符で埋められ、つながった休符は長い休符にまとめ直されます。連符になる分割では譜面の上に数字が出ます。<br>
     モードは「エンドレス」と「ミス○回で終了」（回数は変更可）から選べます。ミス回数と残りは上のバーに表示されます。
   </p>
@@ -139,7 +139,10 @@ function playClick(t, accent){
 }
 function playPiano(freq, t, vol = 0.5){
   if (!actx) return;
-  const partials = [[1, 1.0, 1.4], [2, 0.55, 0.9], [3, 0.28, 0.55], [4, 0.14, 0.3]];
+  // 低い音（左手のソ=98Hz）はスマホのスピーカーで基音がほぼ聞こえないので、倍音を強めに出して聞こえるようにする
+  const partials = freq < 150
+    ? [[1, 0.85, 1.4], [2, 1.0, 1.1], [3, 0.75, 0.8], [4, 0.5, 0.55], [5, 0.32, 0.4], [6, 0.2, 0.3]]
+    : [[1, 1.0, 1.4], [2, 0.55, 0.9], [3, 0.28, 0.55], [4, 0.14, 0.3]];
   for (const [mul, amp, dur] of partials){
     const o = actx.createOscillator(), g = actx.createGain();
     o.type = 'sine'; o.frequency.value = freq * mul;
@@ -388,6 +391,7 @@ function tap(pi){
   const p = PARTS[pi];
   flashPad(pi);
   if (!playing) return;
+  if (actx) playNote(p.inst, p.freq, actx.currentTime, 0.55); // 打つたびに必ず音を出す（連打・判定外でも鳴る）
   const ph = phaseNow();
   if (ph < -0.07){ pushMarker(pi, ph, 'off', ph); return; } // 1音目より早い分は、1音目の左側（負の位置）にマーカーを出す
   const cyc = Math.floor(ph);
@@ -404,8 +408,8 @@ function tap(pi){
   if (!best){ pushMarker(pi, ph, 'off'); return; }
   // 1音目（j=0）への早打ちは、右端ではなく1音目の左側にマーカーを出す
   const earlyFirst = (best.j === 0 && ph < best.target) ? -(best.target - ph) : undefined;
-  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); pushMarker(pi, ph, 'perfect', earlyFirst); playNote(p.inst, p.freq, actx.currentTime, 0.55); }
-  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); pushMarker(pi, ph, 'good', earlyFirst); playNote(p.inst, p.freq, actx.currentTime, 0.55); }
+  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); pushMarker(pi, ph, 'perfect', earlyFirst); }
+  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); pushMarker(pi, ph, 'good', earlyFirst); }
   else pushMarker(pi, ph, 'off', earlyFirst);
 }
 // 発音とミス判定のスケジューラ
