@@ -6,22 +6,21 @@
 <title>数独</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; background: #10131f; color: #eef; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 14px 14px 34px; }
+  body { margin: 0; background: #10131f; color: #eef; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 10px 12px 30px; }
   main { max-width: 560px; margin: 0 auto; }
-  h1 { font-size: 21px; margin: 4px 0 2px; }
+  h1 { font-size: 19px; margin: 2px 0 6px; }
   p.sub { color: #9aa7c2; font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
-  .card { background: #171d31; border: 1px solid #2b3a5f; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .card { background: #171d31; border: 1px solid #2b3a5f; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-  .row + .row { margin-top: 10px; }
-  button { border: 1px solid #3a4a7d; background: #232c52; color: #fff; border-radius: 9px; padding: 9px 14px; font-size: 15px; cursor: pointer; }
+  .row + .row { margin-top: 8px; }
+  button { border: 1px solid #3a4a7d; background: #232c52; color: #fff; border-radius: 9px; padding: 8px 12px; font-size: 15px; cursor: pointer; }
   button.on { background: #b3541e; border-color: #ffb37a; }
   button.primary { background: #b3541e; border-color: #ffb37a; font-weight: 700; }
   button:disabled { opacity: 0.45; cursor: default; }
   select { background: #232c52; color: #fff; border: 1px solid #3a4a7d; border-radius: 8px; padding: 8px; font-size: 15px; }
   #timer { font-variant-numeric: tabular-nums; color: #c6cfe6; font-size: 15px; }
-  #levelDesc { color: #9aa7c2; font-size: 12.5px; }
   /* 盤面 */
-  #board { display: grid; grid-template-columns: repeat(9, 1fr); width: min(92vw, 468px); margin: 4px auto; border: 3px solid #c9d2ea; border-radius: 6px; overflow: hidden; background: #0d1120; }
+  #board { display: grid; grid-template-columns: repeat(9, 1fr); width: min(92vw, 468px, 48vh); margin: 4px auto; border: 3px solid #c9d2ea; border-radius: 6px; overflow: hidden; background: #0d1120; }
   .cell { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: clamp(19px, 6vw, 30px); cursor: pointer; border-right: 1px solid #39466b; border-bottom: 1px solid #39466b; user-select: none; -webkit-user-select: none; }
   .cell:nth-child(3n) { border-right-width: 3px; border-right-color: #c9d2ea; }
   .cell:nth-child(9n) { border-right: none; }
@@ -43,10 +42,10 @@
   .memo { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; height: 100%; padding: 2px; }
   .memo span { display: flex; align-items: center; justify-content: center; font-size: clamp(8px, 2.2vw, 11px); color: #9aa7c2; }
   /* 数字パッド */
-  #pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; width: min(92vw, 468px); margin: 10px auto 0; }
-  #pad button { font-size: 20px; padding: 12px 0; }
-  .hints { display: flex; flex-direction: column; gap: 8px; }
-  .hints button { text-align: left; }
+  #pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; width: min(92vw, 468px, 48vh); margin: 8px auto 0; }
+  #pad button { font-size: 18px; padding: 9px 0; }
+  .hints { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .hints button { text-align: center; padding: 9px 6px; }
   .hints button b { color: #ffd23f; }
   #msg { white-space: pre-wrap; line-height: 1.75; font-size: 14.5px; color: #e8ecf8; background: #12172a; border: 1px solid #2b3a5f; border-radius: 10px; padding: 10px 12px; min-height: 52px; }
   .hint { color: #8494b8; font-size: 12.5px; line-height: 1.7; margin-top: 10px; }
@@ -55,7 +54,6 @@
 <body>
 <main>
   <h1>🔢 数独</h1>
-  <p class="sub">解が1つに決まる問題だけを生成します。「むずかしい」は、数字だけを見て論理で詰めても決まらず、仮置きして矛盾したら戻る、という進め方が必要になる問題です。問題入力モードでは、本や新聞の問題を自分で入力して解けます。</p>
 
   <div class="card">
     <div class="row">
@@ -66,7 +64,7 @@
       <select id="level">
         <option value="1">かんたん</option>
         <option value="2" selected>ふつう</option>
-        <option value="3">むずかしい（仮置きが必要）</option>
+        <option value="3">むずかしい</option>
       </select>
       <button class="primary" id="btnNew">新しい問題</button>
       <span id="timer">0:00</span>
@@ -77,7 +75,6 @@
       <button id="btnClearInput">全て消す</button>
       <span style="color:#9aa7c2; font-size:13px;">マスを選んで数字を入れ、問題を写してください。重複は赤く表示されます。</span>
     </div>
-    <div class="row"><span id="levelDesc"></span></div>
   </div>
 
   <div id="board"></div>
@@ -97,13 +94,15 @@
       <span id="hypoStatus" style="color:#9aa7c2; font-size:13px;"></span>
     </div>
     <div class="row hints">
-      <button id="btnHint1"><b>ヒント1</b>　間違いチェック（入れた数字に間違いがあれば赤く光ります）</button>
-      <button id="btnHint2"><b>ヒント2</b>　わかるセル（今の数字だけで決まるマスを黄色く光らせます）</button>
-      <button id="btnHint3"><b>ヒント3</b>　なぜわかる？（ヒント2で光ったマスを選んでから押すと、使う数字と方法を説明します）</button>
-      <button id="btnHint4"><b>ヒント4</b>　仮置き推奨（論理で進めなくなったとき、仮置きすべきマスと候補の数字を出します）</button>
+      <button id="btnHint1"><b>ヒント1</b>　間違いチェック</button>
+      <button id="btnHint2"><b>ヒント2</b>　わかるセル</button>
+      <button id="btnHint3"><b>ヒント3</b>　なぜわかる？</button>
+      <button id="btnHint4"><b>ヒント4</b>　仮置き推奨</button>
     </div>
     <div class="row"><div id="msg" style="flex:1;">「新しい問題」を押して開始してください。</div></div>
   </div>
+
+  <p class="sub">解が1つに決まる問題だけを生成します。「むずかしい」は、数字だけを見て論理で詰めても決まらず、仮置きして矛盾したら戻る、という進め方が必要になる問題です。問題入力モードでは、本や新聞の問題を自分で入力して解けます。</p>
 
   <p class="hint">
     操作: マスをタップ／クリックして選び、下の数字ボタン（またはキー 1〜9）で入力。矢印キーで移動、Deleteで消去。メモモードでは候補数字を小さく書き込めます。<br>
@@ -645,11 +644,6 @@ function generatePuzzle(level){
 }
 
 /* ================= ゲーム状態・UI ================= */
-const LEVEL_DESC = {
-  1: 'かんたん: 候補が1つだけのマスと、行・列・ブロックで置ける場所が1つだけの数字（シングル）だけで最後まで解けます。',
-  2: 'ふつう: シングルに加えて、ペアやポインティングによる候補の絞り込みが必要です。仮置きは不要です。',
-  3: 'むずかしい: 論理だけでは途中で決まらなくなります。数字を仮置きして進め、矛盾したらそこまで戻る進め方が必要です。',
-};
 let givens = new Array(81).fill(0), solution = new Array(81).fill(0);
 let values = new Array(81).fill(0);
 let memos = Array.from({ length: 81 }, () => new Set());
@@ -940,6 +934,34 @@ function render(){
     } else el.textContent = '';
   }
   updateHypoUI();
+  refreshHintButtons();
+}
+/* ---- ヒントボタンの有効・無効（盤面の状態に連動） ---- */
+function refreshHintButtons(){
+  const b1 = document.getElementById('btnHint1'), b2 = document.getElementById('btnHint2'),
+        b3 = document.getElementById('btnHint3'), b4 = document.getElementById('btnHint4');
+  if (!b1) return;
+  const active = phase !== 'input' && solution.some(v => v);
+  b1.disabled = !active;
+  if (!active || finished){ b2.disabled = b3.disabled = b4.disabled = true; return; }
+  const v = boardValues();
+  const cand = computeCand(v);
+  let dead = false;
+  for (let i = 0; i < 81 && !dead; i++) if (!v[i] && cand[i] === 0) dead = true;
+  if (!dead){
+    outer: for (const u of UNITS){
+      let seen = 0;
+      for (const i of u.cells){
+        if (!v[i]) continue;
+        if (seen & bit(v[i])){ dead = true; break outer; }
+        seen |= bit(v[i]);
+      }
+    }
+  }
+  const det = findDeterminable(v).map.size;
+  b2.disabled = !(det > 0 || dead);  // 決まるマスがある間（と行き詰まり表示の間）は有効
+  b3.disabled = !(det > 0);          // 対象セルが無くなったら無効
+  b4.disabled = det > 0;             // 決まるマスがある間は無効、無くなったら有効
 }
 /* ---- ヒント ---- */
 function hintGuard(){
@@ -1144,9 +1166,6 @@ modeSel.addEventListener('change', () => {
   document.getElementById('inputBtns').style.display = isInput ? '' : 'none';
   document.getElementById('level').style.display = isInput ? 'none' : '';
   document.getElementById('btnNew').style.display = isInput ? 'none' : '';
-  document.getElementById('levelDesc').textContent = isInput
-    ? '問題入力モード: 本や新聞の問題を写して「この問題で解く」を押してください。解が存在するか、1つに決まるかも自動で確かめます。'
-    : LEVEL_DESC[levelEl.value];
   msg(isInput ? '問題入力モードです。マスを選んで数字を入れ、問題を写してください。' : '「新しい問題」を押して開始してください。');
   render();
 });
@@ -1185,9 +1204,6 @@ document.getElementById('btnStartInput').addEventListener('click', () => {
 });
 /* ---- 新規ゲーム・タイマー ---- */
 const levelEl = document.getElementById('level');
-function updateLevelDesc(){ document.getElementById('levelDesc').textContent = LEVEL_DESC[levelEl.value]; }
-levelEl.addEventListener('change', updateLevelDesc);
-updateLevelDesc();
 function stopTimer(){ if (timerId){ clearInterval(timerId); timerId = null; } }
 function startTimer(){
   stopTimer();
@@ -1212,7 +1228,7 @@ document.getElementById('btnNew').addEventListener('click', () => {
     memos = Array.from({ length: 81 }, () => new Set());
     undoStack = []; selected = -1; finished = false; resetHypo();
     clearHints();
-    document.getElementById('givenInfo').textContent = `ヒント数（最初から入っている数字）: ${g}`;
+    document.getElementById('givenInfo').textContent = '';
     msg(`新しい問題です（${levelEl.options[levelEl.selectedIndex].text}）。がんばってください。\n生成にかかった時間: ${((performance.now() - t0) / 1000).toFixed(1)}秒`);
     startTimer();
     render();
