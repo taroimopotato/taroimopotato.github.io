@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数独</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #10131f; color: #eef; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 14px 14px 34px; }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 21px; margin: 4px 0 2px; }
+  p.sub { color: #9aa7c2; font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
+  .card { background: #171d31; border: 1px solid #2b3a5f; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .row + .row { margin-top: 10px; }
+  button { border: 1px solid #3a4a7d; background: #232c52; color: #fff; border-radius: 9px; padding: 9px 14px; font-size: 15px; cursor: pointer; }
+  button.on { background: #b3541e; border-color: #ffb37a; }
+  button.primary { background: #b3541e; border-color: #ffb37a; font-weight: 700; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  select { background: #232c52; color: #fff; border: 1px solid #3a4a7d; border-radius: 8px; padding: 8px; font-size: 15px; }
+  #timer { font-variant-numeric: tabular-nums; color: #c6cfe6; font-size: 15px; }
+  #levelDesc { color: #9aa7c2; font-size: 12.5px; }
+  /* 盤面 */
+  #board { display: grid; grid-template-columns: repeat(9, 1fr); width: min(92vw, 468px); margin: 4px auto; border: 3px solid #c9d2ea; border-radius: 6px; overflow: hidden; background: #0d1120; }
+  .cell { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: clamp(19px, 6vw, 30px); cursor: pointer; border-right: 1px solid #39466b; border-bottom: 1px solid #39466b; user-select: none; -webkit-user-select: none; }
+  .cell:nth-child(3n) { border-right-width: 3px; border-right-color: #c9d2ea; }
+  .cell:nth-child(9n) { border-right: none; }
+  .cell.br { border-bottom-width: 3px; border-bottom-color: #c9d2ea; }
+  .cell.given { color: #e8ecf8; font-weight: 700; }
+  .cell.user { color: #7ab8ff; }
+  .cell.related { background: #1c2440; }
+  .cell.same { background: #2c3a68; }
+  .cell.selected { background: #51639c; }
+  .cell.err { background: #7a2030 !important; }
+  .cell.hintcell { box-shadow: inset 0 0 0 3px #ffd23f; }
+  .cell.hintsrc { box-shadow: inset 0 0 0 3px #7ae0a3; }
+  .cell.guess { box-shadow: inset 0 0 0 3px #c792ff; background: #3a2a5e !important; }
+  .cell.blocker { box-shadow: inset 0 0 0 3px #ff6b9d; }
+  .cell.blocker2 { box-shadow: inset 0 0 0 3px #22d3ee; }
+  .cell.fillctx { outline: 3px dashed #7ae0a3; outline-offset: -3px; }
+  .cell.dead { background: #5e1f2a !important; box-shadow: inset 0 0 0 3px #ff5252; }
+  .memo span.pm { color: #ff8fab; font-weight: 700; }
+  .memo { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; height: 100%; padding: 2px; }
+  .memo span { display: flex; align-items: center; justify-content: center; font-size: clamp(8px, 2.2vw, 11px); color: #9aa7c2; }
+  /* 数字パッド */
+  #pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; width: min(92vw, 468px); margin: 10px auto 0; }
+  #pad button { font-size: 20px; padding: 12px 0; }
+  .hints { display: flex; flex-direction: column; gap: 8px; }
+  .hints button { text-align: left; }
+  .hints button b { color: #ffd23f; }
+  #msg { white-space: pre-wrap; line-height: 1.75; font-size: 14.5px; color: #e8ecf8; background: #12172a; border: 1px solid #2b3a5f; border-radius: 10px; padding: 10px 12px; min-height: 52px; }
+  .hint { color: #8494b8; font-size: 12.5px; line-height: 1.7; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔢 数独</h1>
+  <p class="sub">解が1つに決まる問題だけを生成します。「むずかしい」は、数字だけを見て論理で詰めても決まらず、仮置きして矛盾したら戻る、という進め方が必要になる問題です。問題入力モードでは、本や新聞の問題を自分で入力して解けます。</p>
+
+  <div class="card">
+    <div class="row">
+      <select id="modeSel">
+        <option value="gen" selected>問題生成モード</option>
+        <option value="input">問題入力モード</option>
+      </select>
+      <select id="level">
+        <option value="1">かんたん</option>
+        <option value="2" selected>ふつう</option>
+        <option value="3">むずかしい（仮置きが必要）</option>
+      </select>
+      <button class="primary" id="btnNew">新しい問題</button>
+      <span id="timer">0:00</span>
+      <span id="givenInfo"></span>
+    </div>
+    <div class="row" id="inputBtns" style="display:none;">
+      <button class="primary" id="btnStartInput">この問題で解く</button>
+      <button id="btnClearInput">全て消す</button>
+      <span style="color:#9aa7c2; font-size:13px;">マスを選んで数字を入れ、問題を写してください。重複は赤く表示されます。</span>
+    </div>
+    <div class="row"><span id="levelDesc"></span></div>
+  </div>
+
+  <div id="board"></div>
+
+  <div id="pad"></div>
+
+  <div class="card" style="margin-top:12px;">
+    <div class="row">
+      <button id="btnUndo">↩ 戻す</button>
+      <button id="btnMemo">✏️ メモ: OFF</button>
+      <button id="btnErase">消す</button>
+    </div>
+    <div class="row">
+      <button id="btnHypoStart">🔖 仮置き1を開始</button>
+      <button id="btnHypoAdopt" style="display:none;">採用</button>
+      <button id="btnHypoDrop" style="display:none;">削除</button>
+      <span id="hypoStatus" style="color:#9aa7c2; font-size:13px;"></span>
+    </div>
+    <div class="row hints">
+      <button id="btnHint1"><b>ヒント1</b>　間違いチェック（入れた数字に間違いがあれば赤く光ります）</button>
+      <button id="btnHint2"><b>ヒント2</b>　わかるセル（今の数字だけで決まるマスを黄色く光らせます）</button>
+      <button id="btnHint3"><b>ヒント3</b>　なぜわかる？（ヒント2で光ったマスを選んでから押すと、使う数字と方法を説明します）</button>
+      <button id="btnHint4"><b>ヒント4</b>　仮置き推奨（論理で進めなくなったとき、仮置きすべきマスと候補の数字を出します）</button>
+    </div>
+    <div class="row"><div id="msg" style="flex:1;">「新しい問題」を押して開始してください。</div></div>
+  </div>
+
+  <p class="hint">
+    操作: マスをタップ／クリックして選び、下の数字ボタン（またはキー 1〜9）で入力。矢印キーで移動、Deleteで消去。メモモードでは候補数字を小さく書き込めます。<br>
+    ヒント2の「わかる」は、候補の絞り込み（シングル、ペア、ポインティング等）まで使って論理で決まるマスのことです。仮置きしないと分からないマスは光りません。論理で進めなくなったらヒント4が仮置き向きのマスと候補を教えてくれます。<br>
+    問題入力モードでは、入力した問題の解の有無と一意性を「この問題で解く」を押した時点で確かめます。
+  </p>
+</main>
+
+<script>
+'use strict';
+/* ================= コアロジック ================= */
+const ROWS = [], COLS = [], BOXES = [], UNITS = [], PEERS = [];
+for (let i = 0; i < 81; i++){
+  const r = Math.floor(i / 9), c = i % 9;
+  if (!ROWS[r]) ROWS[r] = []; ROWS[r].push(i);
+  if (!COLS[c]) COLS[c] = []; COLS[c].push(i);
+  const b = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+  if (!BOXES[b]) BOXES[b] = []; BOXES[b].push(i);
+}
+UNITS.push(...ROWS.map((u, i) => ({ type: 'row', idx: i, cells: u })));
+UNITS.push(...COLS.map((u, i) => ({ type: 'col', idx: i, cells: u })));
+UNITS.push(...BOXES.map((u, i) => ({ type: 'box', idx: i, cells: u })));
+for (let i = 0; i < 81; i++){
+  const s = new Set([...ROWS[Math.floor(i / 9)], ...COLS[i % 9], ...BOXES[Math.floor(Math.floor(i / 9) / 3) * 3 + Math.floor((i % 9) / 3)]]);
+  s.delete(i); PEERS.push([...s]);
+}
+const ALL = 0x1FF;
+const bit = d => 1 << (d - 1);
+const popcnt = m => { let n = 0; while (m){ m &= m - 1; n++; } return n; };
+const digitsOf = m => { const o = []; for (let d = 1; d <= 9; d++) if (m & bit(d)) o.push(d); return o; };
+function unitOf(idx){ const r = Math.floor(idx / 9), c = idx % 9; return { row: ROWS[r], col: COLS[c], box: BOXES[Math.floor(r / 3) * 3 + Math.floor(c / 3)], r, c }; }
+
+function computeCand(val){
+  const cand = new Array(81).fill(0);
+  for (let i = 0; i < 81; i++){
+    if (val[i]) continue;
+    let used = 0;
+    for (const p of PEERS[i]) if (val[p]) used |= bit(val[p]);
+    cand[i] = ALL & ~used;
+  }
+  return cand;
+}
+// 解の数を数える（cap で打ち切り）
+function countSolutions(grid, cap){
+  // 固定マス同士の重複（同じ行・列・ブロックに同じ数字）がある盤面は解なし。
+  // これを見落とすと、重複したまま残りを埋めた「解」が数えられてしまう
+  for (const u of UNITS){
+    let seen = 0;
+    for (const i of u.cells){
+      const v = grid[i];
+      if (!v) continue;
+      if (seen & bit(v)) return 0;
+      seen |= bit(v);
+    }
+  }
+  const val = grid.slice();
+  let count = 0;
+  (function bt(){
+    if (count >= cap) return;
+    const cand = computeCand(val);
+    let best = -1, bestMask = 0, bestN = 10;
+    for (let i = 0; i < 81; i++){
+      if (val[i]) continue;
+      const n = popcnt(cand[i]);
+      if (n === 0) return;
+      if (n < bestN){ bestN = n; best = i; bestMask = cand[i]; if (n === 1) break; }
+    }
+    if (best === -1){ count++; return; }
+    for (const d of digitsOf(bestMask)){
+      val[best] = d; bt(); val[best] = 0;
+      if (count >= cap) return;
+    }
+  })();
+  return count;
+}
+function solveOne(grid){
+  const val = grid.slice();
+  let done = false, out = null;
+  (function bt(){
+    if (done) return;
+    const cand = computeCand(val);
+    let best = -1, bestMask = 0, bestN = 10;
+    for (let i = 0; i < 81; i++){
+      if (val[i]) continue;
+      const n = popcnt(cand[i]);
+      if (n === 0) return;
+      if (n < bestN){ bestN = n; best = i; bestMask = cand[i]; if (n === 1) break; }
+    }
+    if (best === -1){ done = true; out = val.slice(); return; }
+    for (const d of digitsOf(bestMask)){
+      val[best] = d; bt(); val[best] = 0;
+      if (done) return;
+    }
+  })();
+  return out;
+}
+function generateSolution(){
+  const val = new Array(81).fill(0);
+  (function bt(){
+    const cand = computeCand(val);
+    let best = -1, bestMask = 0, bestN = 10;
+    for (let i = 0; i < 81; i++){
+      if (val[i]) continue;
+      const n = popcnt(cand[i]);
+      if (n === 0) return false;
+      if (n < bestN){ bestN = n; best = i; bestMask = cand[i]; if (n === 1) break; }
+    }
+    if (best === -1) return true;
+    const ds = digitsOf(bestMask);
+    for (let i = ds.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [ds[i], ds[j]] = [ds[j], ds[i]]; }
+    for (const d of ds){
+      val[best] = d;
+      if (bt()) return true;
+      val[best] = 0;
+    }
+    return false;
+  })();
+  return val;
+}
+/* ---- 候補の消去テクニック（level2）。reasons があれば消去理由を記録 ---- */
+function applyEliminations(cand, val, reasons){
+  let changed = true;
+  const rec = (idx, d, tech, cells, pairDigits) => {
+    if (!reasons) return;
+    if (!reasons[idx]) reasons[idx] = {};
+    if (!reasons[idx][d]) reasons[idx][d] = { tech, cells, pairDigits };
+  };
+  while (changed){
+    changed = false;
+    for (const u of UNITS){
+      const empties = u.cells.filter(i => !val[i] && cand[i]);
+      // ネイキッドペア
+      for (let a = 0; a < empties.length; a++){
+        if (popcnt(cand[empties[a]]) !== 2) continue;
+        for (let b = a + 1; b < empties.length; b++){
+          if (cand[empties[b]] !== cand[empties[a]]) continue;
+          const pairMask = cand[empties[a]];
+          for (const e of empties){
+            if (e === empties[a] || e === empties[b]) continue;
+            const before = cand[e];
+            cand[e] &= ~pairMask;
+            if (cand[e] !== before){
+              changed = true;
+              for (const d of digitsOf(before & pairMask)) rec(e, d, 'nakedPair', [empties[a], empties[b]], digitsOf(pairMask));
+            }
+          }
+        }
+      }
+      // ヒドゥンペア
+      for (let d1 = 1; d1 <= 9; d1++) for (let d2 = d1 + 1; d2 <= 9; d2++){
+        const cells = empties.filter(i => (cand[i] & bit(d1)) || (cand[i] & bit(d2)));
+        if (cells.length !== 2) continue;
+        if (!cells.every(i => (cand[i] & bit(d1)) && (cand[i] & bit(d2)))) continue;
+        const keep = bit(d1) | bit(d2);
+        for (const i of cells){
+          const before = cand[i];
+          cand[i] &= keep;
+          if (cand[i] !== before){
+            changed = true;
+            for (const d of digitsOf(before & ~keep)) rec(i, d, 'hiddenPair', cells.slice(), [d1, d2]);
+          }
+        }
+      }
+    }
+    // ポインティング（ブロック内の候補が1行/1列に並ぶ）
+    for (let b = 0; b < 9; b++){
+      const box = BOXES[b];
+      for (let d = 1; d <= 9; d++){
+        const cells = box.filter(i => !val[i] && (cand[i] & bit(d)));
+        if (cells.length < 2 || cells.length > 3) continue;
+        const rs = new Set(cells.map(i => Math.floor(i / 9)));
+        const cs = new Set(cells.map(i => i % 9));
+        if (rs.size === 1){
+          const r = [...rs][0];
+          for (const i of ROWS[r]){
+            if (box.includes(i) || val[i] || !(cand[i] & bit(d))) continue;
+            cand[i] &= ~bit(d); changed = true; rec(i, d, 'pointing', cells.slice(), [d]);
+          }
+        }
+        if (cs.size === 1){
+          const c = [...cs][0];
+          for (const i of COLS[c]){
+            if (box.includes(i) || val[i] || !(cand[i] & bit(d))) continue;
+            cand[i] &= ~bit(d); changed = true; rec(i, d, 'pointing', cells.slice(), [d]);
+          }
+        }
+      }
+    }
+  }
+}
+function findSingles(cand, val){
+  const out = [], seen = new Set();
+  for (let i = 0; i < 81; i++){
+    if (val[i] || !cand[i]) continue;
+    if (popcnt(cand[i]) === 1){
+      out.push({ idx: i, digit: digitsOf(cand[i])[0], tech: 'naked' });
+      seen.add(i);
+    }
+  }
+  for (const u of UNITS){
+    for (let d = 1; d <= 9; d++){
+      const cells = u.cells.filter(i => !val[i] && (cand[i] & bit(d)));
+      if (cells.length === 1 && !seen.has(cells[0])){
+        out.push({ idx: cells[0], digit: d, tech: 'hidden', unitType: u.type, unitIdx: u.idx });
+        seen.add(cells[0]);
+      }
+    }
+  }
+  return out;
+}
+// 論理だけで解けるか（level1: シングルのみ / level2: 消去テクニック込み）
+function logicalSolve(input, level){
+  const val = input.slice();
+  let cand = computeCand(val);
+  while (true){
+    if (val.every(v => v !== 0)) return { solved: true, grid: val };
+    if (level >= 2) applyEliminations(cand, val, null);
+    const singles = findSingles(cand, val);
+    if (!singles.length) return { solved: false, grid: val };
+    const placed = new Set();
+    for (const s of singles){
+      if (placed.has(s.idx) || val[s.idx]) continue;
+      placed.add(s.idx);
+      val[s.idx] = s.digit; cand[s.idx] = 0;
+      for (const p of PEERS[s.idx]) cand[p] &= ~bit(s.digit);
+    }
+    for (let i = 0; i < 81; i++) if (!val[i] && cand[i] === 0) return { solved: false, grid: val };
+  }
+}
+/* ---- ヒント2: 今の盤面で論理で決まるマス ---- */
+function findDeterminable(val){
+  const raw = computeCand(val);
+  const cand = raw.slice();
+  const reasons = {};
+  applyEliminations(cand, val, reasons);
+  const singles = findSingles(cand, val);
+  const map = new Map();
+  for (const s of singles){
+    // 説明の種類を決める: 素の候補で判定できれば naked / hidden を優先
+    let kind = 'elim', rawUnit = null;
+    if (popcnt(raw[s.idx]) === 1) kind = 'naked';
+    else {
+      for (const u of UNITS){
+        if (!u.cells.includes(s.idx)) continue;
+        const cells = u.cells.filter(i => !val[i] && (raw[i] & bit(s.digit)));
+        if (cells.length === 1){ kind = 'hidden'; rawUnit = { type: u.type, idx: u.idx }; break; }
+      }
+    }
+    map.set(s.idx, { digit: s.digit, kind, finalTech: s.tech,
+      unitType: rawUnit ? rawUnit.type : s.unitType,
+      unitIdx: rawUnit ? rawUnit.idx : s.unitIdx,
+      rawCand: digitsOf(raw[s.idx]), reasons: reasons[s.idx] || {} });
+  }
+  return { map, reasons, raw };
+}
+/* ---- 説明に必要な最小限の根拠マスを選ぶ（needMap: マス -> それをふさぐ数字のマス一覧） ---- */
+function pickMinimalBlockers(needMap){
+  const chosen = new Set();
+  const covered = new Set();
+  const coverOf = new Map();
+  for (const [e, bs] of needMap) for (const b of bs){
+    if (!coverOf.has(b)) coverOf.set(b, []);
+    coverOf.get(b).push(e);
+  }
+  // そのマスをふさぐのが1つだけの根拠は必須
+  for (const [e, bs] of needMap) if (bs.length === 1) chosen.add(bs[0]);
+  for (const b of chosen) for (const e of coverOf.get(b)) covered.add(e);
+  // 残りのマスは、どれか1つの根拠でふさげばよい
+  for (const [e, bs] of needMap){
+    if (covered.has(e)) continue;
+    chosen.add(bs[0]);
+    for (const e2 of coverOf.get(bs[0])) covered.add(e2);
+  }
+  return chosen;
+}
+/* ---- ヒント3用: 消去の記録をたどる説明生成 ---- */
+function posName(idx){ return `${Math.floor(idx / 9) + 1}行${idx % 9 + 1}列`; }
+function unitNameOf(u){ return u.type === 'row' ? `${u.idx + 1}行` : u.type === 'col' ? `${u.idx + 1}列` : 'ブロック'; }
+function unitLabelOfCells(cells){
+  const a = cells[0], b = cells[1];
+  if (Math.floor(a / 9) === Math.floor(b / 9)) return `${Math.floor(a / 9) + 1}行`;
+  if (a % 9 === b % 9) return `${a % 9 + 1}列`;
+  return 'ブロック';
+}
+function sharedUnitLabel(cell, other){
+  if (Math.floor(cell / 9) === Math.floor(other / 9)) return `${Math.floor(cell / 9) + 1}行`;
+  if (cell % 9 === other % 9) return `${cell % 9 + 1}列`;
+  return 'ブロック';
+}
+function reasonText(r, cell){
+  const [a, b] = r.cells;
+  if (r.tech === 'nakedPair')
+    return `同じ${sharedUnitLabel(cell, a)}の ${posName(a)}（候補 ${r.pairDigits.join('・')}）と ${posName(b)}（候補 ${r.pairDigits.join('・')}）が ${r.pairDigits.join('・')} のペアで、この2マスはこの2数字で埋まるため`;
+  if (r.tech === 'hiddenPair')
+    return `同じ${sharedUnitLabel(cell, a)}の中で ${r.pairDigits.join('・')} を置けるマスが ${posName(a)} と ${posName(b)} の2つだけなので、この2マスは ${r.pairDigits.join('・')} で埋まるため`;
+  if (r.tech === 'pointing'){
+    const sameRow = r.cells.every(ci => Math.floor(ci / 9) === Math.floor(r.cells[0] / 9));
+    const line = sameRow ? `${Math.floor(r.cells[0] / 9) + 1}行` : `${r.cells[0] % 9 + 1}列`;
+    return `${posName(r.cells[0])} を含むブロックの中で ${r.pairDigits[0]} の候補が ${r.cells.map(posName).join(' と ')} だけで、すべて同じ${line}にあるため、その${line}の他のマスは ${r.pairDigits[0]} を使えないため`;
+  }
+  return '';
+}
+// (cell, digit) が消えた理由を、前提の消去まで掘り下げて説明する
+function buildExplanation(target, info, reasons, raw, val){
+  const digit = info.digit;
+  // 根拠マスが何層目か（0=直接の根拠→緑、1層下以降→ピンク側で扱う）
+  const cellDepth = new Map();
+  const addCell = (ci, dep) => { if (!cellDepth.has(ci) || dep < cellDepth.get(ci)) cellDepth.set(ci, dep); };
+  const visited = new Set();
+  const pairExplained = new Set();
+  // 根拠マス（空きマス）に表示する候補と、その根拠になるマス
+  const marks = new Map();
+  // 「埋まっていること」自体が根拠になるマス（UIでは破線で表示）
+  const fillCells = new Set();
+  // 説明で使ったパターン（ペア/ポインティング）。他のマスがそのパターンでも塞がれるかの判定に使う
+  const patterns = [];
+  function addMark(cell, digitsArr){
+    if (!marks.has(cell)) marks.set(cell, { digits: new Set(), basis: new Set() });
+    const m = marks.get(cell);
+    for (const d of digitsArr) m.digits.add(d);
+  }
+  function addBasis(cell, basisCells){
+    if (!marks.has(cell)) marks.set(cell, { digits: new Set(), basis: new Set() });
+    const m = marks.get(cell);
+    for (const b of basisCells) if (b !== cell) m.basis.add(b);
+  }
+  // 隠れたペア: ペアの数字が他のマスに置けない根拠（既にある数字）を集める
+  function hiddenPairBlockers(r){
+    const [a, b] = r.cells;
+    const u = UNITS.find(u => u.cells.includes(a) && u.cells.includes(b));
+    const out = new Set();
+    if (!u) return out;
+    // ユニット内の他の空きマスにペア数字が入らない根拠 = そのマスの周囲にあるペア数字の既存マス（行・列・ブロックすべて）
+    for (const e of u.cells){
+      if (val[e] || r.cells.includes(e)) continue;
+      for (const p of PEERS[e]) if (r.pairDigits.includes(val[p])) out.add(p);
+    }
+    return out;
+  }
+  // ポインティング: ブロック内の他のマスにその数字が置けない根拠（既にある数字）
+  function pointingBlockers(r, d){
+    const b0 = r.cells[0];
+    const box = BOXES[Math.floor(Math.floor(b0 / 9) / 3) * 3 + Math.floor((b0 % 9) / 3)];
+    const out = new Set();
+    for (const e of box){
+      if (r.cells.includes(e) || val[e]) continue;
+      for (const p of PEERS[e]) if (val[p] === d) out.add(p);
+    }
+    return out;
+  }
+  // 使った理由に出てくる根拠マスへ、候補マークと根拠を登録する
+  const claims = []; // 説明で使った主張（ペア／ポインティング）の一覧。必要十分チェック用
+  function registerMarks(r, d){
+    if (r.tech === 'nakedPair' || r.tech === 'hiddenPair'){
+      if (!claims.some(cl => cl.type === 'pair' && cl.cells[0] === r.cells[0] && cl.cells[1] === r.cells[1]))
+        claims.push({ type: 'pair', cells: [...r.cells], digits: [...r.pairDigits] });
+      for (const ci of r.cells) addMark(ci, r.pairDigits);
+      for (const u of UNITS)
+        if (u.cells.includes(r.cells[0]) && u.cells.includes(r.cells[1]))
+          patterns.push({ type: 'pair', cells: r.cells, digits: r.pairDigits, unitCells: u.cells });
+      if (r.tech === 'hiddenPair'){
+        const bs = hiddenPairBlockers(r);
+        for (const ci of r.cells) addBasis(ci, bs);
+      }
+      if (r.tech === 'nakedPair'){
+        // ペアのマスの候補がペア数字だけになる根拠: 他の数字をふさぐ既存の数字（数字ごとに最小限）
+        for (const ci of r.cells){
+          const need = new Map();
+          for (let x = 1; x <= 9; x++){
+            if (r.pairDigits.includes(x)) continue;
+            const bs = PEERS[ci].filter(p => val[p] === x);
+            if (bs.length) need.set(x, bs);
+          }
+          addBasis(ci, pickMinimalBlockers(need));
+        }
+      }
+    } else if (r.tech === 'pointing'){
+      if (!claims.some(cl => cl.type === 'pointing' && cl.digit === d && cl.cells.join() === r.cells.join()))
+        claims.push({ type: 'pointing', cells: [...r.cells], digit: d });
+      for (const ci of r.cells) addMark(ci, [d]);
+      const bs = pointingBlockers(r, d);
+      for (const ci of r.cells) addBasis(ci, bs);
+      const sameRow = r.cells.every(ci => Math.floor(ci / 9) === Math.floor(r.cells[0] / 9));
+      patterns.push({ type: 'pointing', digit: d, lineCells: sameRow ? ROWS[Math.floor(r.cells[0] / 9)] : COLS[r.cells[0] % 9] });
+    }
+  }
+  // そのマスが、説明で使ったパターン（ペア/ポインティング）でも数字 d を置けないかを判定する
+  function patternCovers(e, d){
+    for (const p of patterns){
+      if (p.type === 'pair' && p.digits.includes(d) && p.unitCells.includes(e) && !p.cells.includes(e)) return true;
+      if (p.type === 'pointing' && p.digit === d && p.lineCells.includes(e)) return true;
+    }
+    return false;
+  }
+  function expand(cell, d, depth, label){
+    const key = cell + ':' + d;
+    if (visited.has(key) || depth > 4) return [];
+    visited.add(key);
+    const r = reasons[cell] && reasons[cell][d];
+    if (!r) return [];
+    // hiddenPair がペア自身のマスに効く場合は、数字ごとに繰り返さず1回にまとめる
+    if (label === 'prep' && r.tech === 'hiddenPair' && r.cells.includes(cell)){
+      const pk = 'hp:' + r.cells.join(',');
+      if (pairExplained.has(pk)) return [];
+      pairExplained.add(pk);
+      registerMarks(r, d);
+      return [`・（準備）${posName(r.cells[0])} と ${posName(r.cells[1])} は、同じ${unitLabelOfCells(r.cells)}の中で ${r.pairDigits.join('・')} を置けるのがこの2マスだけなので、${r.pairDigits.join('・')} で埋まります（他の候補は入りません）。`];
+    }
+    for (const ci of r.cells) addCell(ci, depth);
+    registerMarks(r, d);
+    const pre = [];
+    if (r.tech === 'nakedPair' || r.tech === 'hiddenPair'){
+      for (const c of r.cells)
+        for (const d2 of digitsOf(raw[c]))
+          if (!r.pairDigits.includes(d2)) pre.push(...expand(c, d2, depth + 1, 'prep'));
+    } else if (r.tech === 'pointing'){
+      const b0 = r.cells[0];
+      const box = BOXES[Math.floor(Math.floor(b0 / 9) / 3) * 3 + Math.floor((b0 % 9) / 3)];
+      for (const e of box)
+        if (!r.cells.includes(e) && (raw[e] & bit(d))) pre.push(...expand(e, d, depth + 1, 'prep'));
+    }
+    let main;
+    if (label === 'prep') main = `・（準備）${posName(cell)} の候補から ${d} が消えます。${reasonText(r, cell)}です。`;
+    else if (label === 'other') main = `・${posName(cell)} には ${d} が入りません。${reasonText(r, cell)}です。`;
+    else main = `・${d} は入りません。${reasonText(r, cell)}、このマスから ${d} が消えます。`;
+    return [...pre, main];
+  }
+  const lines = [`${posName(target)} のマスは ${digit} に決まります。候補は ${info.rawCand.join('・')} です。`];
+  // 対象マス自身が、候補以外の数字を取れない根拠（既存の数字）も示す
+  {
+    const tNeed = new Map(); const tExcluded = [];
+    const tBox = unitOf(target).box;
+    for (let x = 1; x <= 9; x++){
+      if (info.rawCand.includes(x)) continue;
+      // 「候補は…です」の根拠になるので、行・列・ブロックすべての既存の数字を対象にする（同ブロック優先で選ぶ）
+      const bs = PEERS[target].filter(p => val[p] === x)
+        .sort((a, b) => (tBox.includes(a) ? 0 : 1) - (tBox.includes(b) ? 0 : 1));
+      if (bs.length){ tExcluded.push(x); tNeed.set(x, bs); }
+    }
+    for (const b of pickMinimalBlockers(tNeed)) addCell(b, 0);
+    if (tExcluded.length)
+      lines.push(`・このマスには ${tExcluded.join('・')} は入りません。既にある数字（緑の数字）と同じ行・列・ブロックにあるためです。`);
+  }
+  if (info.finalTech === 'hidden'){
+    const u = UNITS.find(u => u.type === info.unitType && u.idx === info.unitIdx);
+    const blockedNames = [];
+    const needMap = new Map();
+    // 先に消去で説明できるマスを処理し、使うパターンを集める
+    for (const e of u.cells){
+      if (e === target || val[e]) continue;
+      if (raw[e] & bit(digit)) lines.push(...expand(e, digit, 0, 'other'));
+    }
+    for (const e of u.cells){
+      if (e === target || val[e]) continue;
+      if (raw[e] & bit(digit)) continue;
+      // パターン（ペア等）でも塞がれるマスは、既存の数字での説明は不要（根拠が二重になる）
+      if (patternCovers(e, digit)) continue;
+      blockedNames.push(posName(e));
+      needMap.set(e, PEERS[e].filter(p => val[p] === digit));
+    }
+    const chosenB = [...pickMinimalBlockers(needMap)];
+    for (const b of chosenB) addCell(b, 0);
+    // ユニット内の既に埋まっているマスも、選んだブロッカーでは塞がれていないものは「埋まっていること」が根拠として必要
+    for (const e of u.cells){
+      if (e === target || !val[e]) continue;
+      if (!chosenB.some(b => PEERS[e].includes(b))) fillCells.add(e);
+    }
+    if (blockedNames.length)
+      lines.push(`・${blockedNames.join(' と ')} には ${digit} が入りません。既にある ${digit}（緑の数字）と同じ行・列・ブロックにあるためです。`);
+    lines.push(`→ ${unitNameOf(u)}の中で ${digit} を置けるマスは ${posName(target)} だけになります。だから ${digit} に決まります。`);
+  } else {
+    for (const d of info.rawCand){
+      if (d === digit) continue;
+      lines.push(...expand(target, d, 0, 'direct'));
+    }
+    lines.push(`→ ここまでで、このマスの候補は ${digit} だけになります。だから ${digit} に決まります。`);
+  }
+  // 下の段階: マークしたマスの候補が絞られた理由（前提の消去の根拠マス）を、そのマスの根拠としてつなぐ
+  for (const [c, m] of marks){
+    for (const x of digitsOf(raw[c])){
+      if (m.digits.has(x)) continue;
+      const r2 = reasons[c] && reasons[c][x];
+      if (!r2) continue;
+      if (r2.tech === 'hiddenPair' && r2.cells.includes(c)) continue; // ペア自身による消去は除く
+      addBasis(c, r2.cells);
+    }
+  }
+  const cells = new Set([...cellDepth.entries()].filter(([, d]) => d === 0).map(([c]) => c));
+  const totalBasis = new Set();
+  for (const [, m] of marks) for (const b of m.basis) totalBasis.add(b);
+  // クリック表示に切り替えるのは「新たにピンクで光るマス」が多いときだけ（既に緑で光っているマスは数えない）
+  const clickMode = [...totalBasis].filter(b => !cells.has(b)).length > 8;
+  if (marks.size){
+    if (clickMode) lines.push('ピンクの小さい数字は、根拠マスの候補です。そのマスを選ぶと、根拠になるマスがピンクで光ります。さらに下の段階の根拠は水色で光ります。');
+    else if (totalBasis.size) lines.push('ピンクの小さい数字は、根拠マスの候補です。ピンクの枠は、その候補の根拠になるマスです。そのマスを選ぶと、さらに下の段階の根拠が水色で光ります。');
+    else lines.push('ピンクの小さい数字は、根拠マスの候補です。');
+  }
+  const marksOut = new Map();
+  for (const [c, m] of marks) marksOut.set(c, { digits: [...m.digits].sort(), basis: [...m.basis] });
+  return { text: lines.join('\n'), cells, marks: marksOut, clickMode, claims, fillCells };
+}
+
+/* ---- 問題生成 ---- */
+function okUnique(p){ return countSolutions(p, 2) === 1; }
+function digHoles(solution, level, minGivens){
+  let puzzle = solution.slice();
+  let count = 81;
+  const order = [...Array(81).keys()];
+  for (let i = order.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  let changed = true;
+  while (changed){
+    changed = false;
+    for (const idx of order){
+      if (!puzzle[idx] || count <= minGivens) continue;
+      const bak = puzzle[idx]; puzzle[idx] = 0;
+      let ok = okUnique(puzzle);
+      if (ok && level === 1) ok = logicalSolve(puzzle, 1).solved;
+      if (ok && level === 2) ok = logicalSolve(puzzle, 2).solved;
+      if (ok){ changed = true; count--; } else puzzle[idx] = bak;
+    }
+  }
+  return puzzle;
+}
+function generatePuzzle(level){
+  const floor = { 1: 38, 2: 30, 3: 0 }[level];
+  for (let attempt = 0; attempt < 30; attempt++){
+    const sol = generateSolution();
+    const puzzle = digHoles(sol, level, floor);
+    const givens = puzzle.filter(v => v).length;
+    if (level === 1) return { puzzle, solution: sol, givens };
+    if (level === 2 && !logicalSolve(puzzle, 1).solved) return { puzzle, solution: sol, givens };
+    // むずかしい: 論理（テクニック込み）でも解けない＝仮置きが必要
+    if (level === 3 && !logicalSolve(puzzle, 2).solved && givens <= 32) return { puzzle, solution: sol, givens };
+  }
+  // 条件を満たせなくても一番近いものを返す
+  const sol = generateSolution();
+  const puzzle = digHoles(sol, level, floor);
+  return { puzzle, solution: sol, givens: puzzle.filter(v => v).length };
+}
+
+/* ================= ゲーム状態・UI ================= */
+const LEVEL_DESC = {
+  1: 'かんたん: 候補が1つだけのマスと、行・列・ブロックで置ける場所が1つだけの数字（シングル）だけで最後まで解けます。',
+  2: 'ふつう: シングルに加えて、ペアやポインティングによる候補の絞り込みが必要です。仮置きは不要です。',
+  3: 'むずかしい: 論理だけでは途中で決まらなくなります。数字を仮置きして進め、矛盾したらそこまで戻る進め方が必要です。',
+};
+let givens = new Array(81).fill(0), solution = new Array(81).fill(0);
+let values = new Array(81).fill(0);
+let memos = Array.from({ length: 81 }, () => new Set());
+let selected = -1, memoMode = false, undoStack = [];
+/* ---- 仮置き（分岐）管理: 層ごとに「変更前の状態」を記録し、採用=下の層へ統合、削除=巻き戻し ---- */
+let valLayer = new Array(81).fill(0);   // そのマスの数字を入れた仮置きの段（0=通常）
+let memoLayer = new Array(81).fill(0);  // そのマスのメモを最後に変えた仮置きの段
+let hypoStack = [];                     // 各段: Map(cell -> {v, memo, vl, ml}) 変更前の状態
+const HYPO_COLORS = ['', '#ffa502', '#2ed573', '#eccc68', '#c56cf0', '#ff6b81'];
+const MAX_HYPO = 5;
+function touchCell(i){
+  const depth = hypoStack.length;
+  if (!depth) return;
+  const top = hypoStack[depth - 1];
+  if (!top.has(i)) top.set(i, { v: values[i], memo: new Set(memos[i]), vl: valLayer[i], ml: memoLayer[i] });
+}
+function resetHypo(){ valLayer = new Array(81).fill(0); memoLayer = new Array(81).fill(0); hypoStack = []; }
+let errSet = new Set(), hintSet = new Map(), srcSet = new Set(), fillSet = new Set(), deadSet = new Set();
+let lastReasons = {}, lastRaw = null;
+let marksMap = new Map(), markBasis = new Map(), blockerSet = new Set(), cyanSet = new Set();
+let startedAt = null, timerId = null, finished = false;
+let mode = 'gen', phase = 'play', guessIdx = -1; // mode: gen=生成 / input=入力, phase: input=問題入力中 / play=解答中
+
+const boardEl = document.getElementById('board');
+const msgEl = document.getElementById('msg');
+const cellEls = [];
+for (let i = 0; i < 81; i++){
+  const d = document.createElement('div');
+  d.className = 'cell' + (Math.floor(i / 9) % 3 === 2 && Math.floor(i / 9) !== 8 ? ' br' : '');
+  d.addEventListener('pointerdown', () => { select(i); });
+  boardEl.appendChild(d);
+  cellEls.push(d);
+}
+const padEl = document.getElementById('pad');
+for (let d = 1; d <= 9; d++){
+  const b = document.createElement('button');
+  b.textContent = d;
+  b.addEventListener('click', () => inputDigit(d));
+  padEl.appendChild(b);
+}
+const eraseB = document.createElement('button');
+eraseB.textContent = '消';
+eraseB.addEventListener('click', eraseCell);
+padEl.appendChild(eraseB);
+
+function msg(t){ msgEl.textContent = t; }
+function select(i){
+  selected = i;
+  if (marksMap.size){
+    // 説明表示中: 根拠マス（ピンク表示中）を選んだら、その下の段階の根拠を水色で出す
+    if (marksMap.has(i) && blockerSet.has(i) && !cyanSet.size){
+      cyanSet = new Set(markBasis.get(i) || []);
+      render();
+      return;
+    }
+    // 候補マークのあるマスを選んだら、その根拠をピンクで出す
+    if (marksMap.has(i)){
+      blockerSet = new Set(markBasis.get(i) || []);
+      cyanSet.clear();
+      render();
+      return;
+    }
+    // それ以外のマスを選んだら説明表示を解除する
+    srcSet.clear(); fillSet.clear();
+    marksMap.clear(); markBasis.clear(); blockerSet.clear(); cyanSet.clear();
+    render();
+    return;
+  }
+  srcSet.clear(); fillSet.clear();
+  blockerSet.clear(); cyanSet.clear();
+  render();
+}
+function clearHints(){ errSet.clear(); hintSet.clear(); srcSet.clear(); fillSet.clear(); deadSet.clear(); guessIdx = -1; marksMap.clear(); markBasis.clear(); blockerSet.clear(); cyanSet.clear(); }
+function inputDigit(d){
+  if (selected < 0 || finished) return;
+  if (phase === 'input'){
+    pushUndo();
+    givens[selected] = d;
+    values[selected] = 0;
+    memos[selected].clear();
+    render();
+    return;
+  }
+  if (givens[selected]) return;
+  pushUndo();
+  clearHints();
+  const depth = hypoStack.length;
+  touchCell(selected);
+  if (memoMode){
+    values[selected] = 0;
+    memos[selected].has(d) ? memos[selected].delete(d) : memos[selected].add(d);
+    valLayer[selected] = depth; memoLayer[selected] = depth;
+  } else {
+    values[selected] = d;
+    memos[selected].clear();
+    valLayer[selected] = depth; memoLayer[selected] = depth;
+    // 同じ行・列・ブロックのメモからその数字を消す（補助）
+    for (const p of PEERS[selected]){
+      if (!memos[p].has(d)) continue;
+      touchCell(p);
+      memos[p].delete(d);
+      memoLayer[p] = depth;
+    }
+  }
+  render();
+  checkFinish();
+}
+function eraseCell(){
+  if (selected < 0 || finished) return;
+  if (phase === 'input'){
+    pushUndo();
+    givens[selected] = 0;
+    render();
+    return;
+  }
+  if (givens[selected]) return;
+  pushUndo();
+  clearHints();
+  touchCell(selected);
+  values[selected] = 0;
+  memos[selected].clear();
+  valLayer[selected] = hypoStack.length; memoLayer[selected] = hypoStack.length;
+  render();
+}
+function pushUndo(){
+  undoStack.push({
+    values: values.slice(), memos: memos.map(s => new Set(s)), givens: givens.slice(),
+    valLayer: valLayer.slice(), memoLayer: memoLayer.slice(),
+    hypo: hypoStack.map(m => new Map([...m].map(([k, r]) => [k, { v: r.v, memo: new Set(r.memo), vl: r.vl, ml: r.ml }]))),
+  });
+  if (undoStack.length > 200) undoStack.shift();
+}
+document.getElementById('btnUndo').addEventListener('click', () => {
+  const st = undoStack.pop();
+  if (!st) return;
+  values = st.values; memos = st.memos;
+  if (st.givens) givens = st.givens;
+  if (st.valLayer){ valLayer = st.valLayer; memoLayer = st.memoLayer; hypoStack = st.hypo; }
+  clearHints();
+  finished = false;
+  render();
+});
+/* ---- 仮置きの開始・採用・削除 ---- */
+function updateHypoUI(){
+  const depth = hypoStack.length;
+  const startBtn = document.getElementById('btnHypoStart');
+  const adoptBtn = document.getElementById('btnHypoAdopt');
+  const dropBtn = document.getElementById('btnHypoDrop');
+  const status = document.getElementById('hypoStatus');
+  startBtn.textContent = `🔖 仮置き${depth + 1}を開始`;
+  startBtn.style.display = depth >= MAX_HYPO ? 'none' : '';
+  adoptBtn.style.display = depth ? '' : 'none';
+  dropBtn.style.display = depth ? '' : 'none';
+  if (depth){
+    adoptBtn.textContent = `仮置き${depth}を採用`;
+    dropBtn.textContent = `仮置き${depth}を削除`;
+    status.textContent = `いま仮置き${depth}の途中です（この段の数字は${['', 'オレンジ', '緑', '黄色', '紫', 'ローズ'][depth]}色）`;
+  } else status.textContent = '';
+}
+document.getElementById('btnHypoStart').addEventListener('click', () => {
+  if (phase === 'input'){ msg('問題入力中は仮置きは使えません。「この問題で解く」を押してから使ってください。'); return; }
+  if (!solution.some(v => v)){ msg('まだ問題が始まっていません。'); return; }
+  if (finished) return;
+  if (hypoStack.length >= MAX_HYPO){ msg(`仮置きは ${MAX_HYPO} 段までです。`); return; }
+  hypoStack.push(new Map());
+  clearHints();
+  render();
+  msg(`仮置き${hypoStack.length}を開始しました。この先に入れる数字は色が変わります。\n矛盾したら「仮置き${hypoStack.length}を削除」でこの段だけ戻せます。問題なければ「採用」で確定できます。`);
+});
+document.getElementById('btnHypoAdopt').addEventListener('click', () => {
+  const depth = hypoStack.length;
+  if (!depth) return;
+  const top = hypoStack.pop();
+  if (hypoStack.length){
+    const below = hypoStack[hypoStack.length - 1];
+    for (const [i, prev] of top) if (!below.has(i)) below.set(i, prev);
+  }
+  for (let i = 0; i < 81; i++){
+    if (valLayer[i] === depth) valLayer[i] = depth - 1;
+    if (memoLayer[i] === depth) memoLayer[i] = depth - 1;
+  }
+  undoStack = [];
+  clearHints();
+  render();
+  msg(`仮置き${depth}を採用しました。${depth - 1 ? `数字は仮置き${depth - 1}の色になりました。` : '数字は通常の色になりました。'}`);
+});
+document.getElementById('btnHypoDrop').addEventListener('click', () => {
+  const depth = hypoStack.length;
+  if (!depth) return;
+  const top = hypoStack.pop();
+  for (const [i, prev] of top){
+    values[i] = prev.v; memos[i] = new Set(prev.memo); valLayer[i] = prev.vl; memoLayer[i] = prev.ml;
+  }
+  undoStack = [];
+  clearHints();
+  render();
+  msg(`仮置き${depth}を削除しました。この段で入れた数字はすべて消えました。`);
+});
+const btnMemo = document.getElementById('btnMemo');
+btnMemo.addEventListener('click', () => {
+  memoMode = !memoMode;
+  btnMemo.textContent = memoMode ? '✏️ メモ: ON' : '✏️ メモ: OFF';
+  btnMemo.classList.toggle('on', memoMode);
+});
+document.getElementById('btnErase').addEventListener('click', eraseCell);
+addEventListener('keydown', (e) => {
+  if (selected < 0) return;
+  if (e.key >= '1' && e.key <= '9') inputDigit(parseInt(e.key));
+  else if (e.key === 'Delete' || e.key === 'Backspace') eraseCell();
+  else if (e.key.startsWith('Arrow')){
+    e.preventDefault();
+    let r = Math.floor(selected / 9), c = selected % 9;
+    if (e.key === 'ArrowUp') r = Math.max(0, r - 1);
+    if (e.key === 'ArrowDown') r = Math.min(8, r + 1);
+    if (e.key === 'ArrowLeft') c = Math.max(0, c - 1);
+    if (e.key === 'ArrowRight') c = Math.min(8, c + 1);
+    select(r * 9 + c);
+  }
+});
+function boardValues(){
+  const v = new Array(81);
+  for (let i = 0; i < 81; i++) v[i] = givens[i] || values[i];
+  return v;
+}
+function checkFinish(){
+  const v = boardValues();
+  if (v.some(x => !x)) return;
+  if (v.every((x, i) => x === solution[i])){
+    finished = true;
+    stopTimer();
+    const t = document.getElementById('timer').textContent;
+    msg(`🎉 完成です！ タイム ${t}\nお見事でした。`);
+  } else {
+    msg('全部埋まりましたが、間違いがあります。ヒント1で確認できます。');
+  }
+}
+function render(){
+  const v = boardValues();
+  const selVal = selected >= 0 ? v[selected] : 0;
+  // 入力中は重複した数字を赤く出す
+  const dupSet = new Set();
+  if (phase === 'input'){
+    for (let i = 0; i < 81; i++){
+      if (!givens[i]) continue;
+      for (const p of PEERS[i]) if (givens[p] === givens[i]){ dupSet.add(i); dupSet.add(p); }
+    }
+    document.getElementById('givenInfo').textContent = `入力した数字: ${givens.filter(x => x).length}個`;
+  }
+  for (let i = 0; i < 81; i++){
+    const el = cellEls[i];
+    let cls = 'cell' + (Math.floor(i / 9) % 3 === 2 && Math.floor(i / 9) !== 8 ? ' br' : '');
+    if (givens[i]) cls += ' given'; else if (values[i]) cls += ' user';
+    if (selected >= 0){
+      const sr = Math.floor(selected / 9), sc = selected % 9, r = Math.floor(i / 9), c = i % 9;
+      if (r === sr || c === sc || (Math.floor(r / 3) === Math.floor(sr / 3) && Math.floor(c / 3) === Math.floor(sc / 3))) cls += ' related';
+      if (selVal && v[i] === selVal) cls += ' same';
+      if (i === selected) cls += ' selected';
+    }
+    if (errSet.has(i) || dupSet.has(i)) cls += ' err';
+    if (deadSet.has(i)) cls += ' dead';
+    if (hintSet.has(i)) cls += ' hintcell';
+    if (srcSet.has(i)) cls += ' hintsrc';
+    if (blockerSet.has(i)) cls += ' blocker';
+    if (cyanSet.has(i)) cls += ' blocker2';
+    if (fillSet.has(i) && !srcSet.has(i) && !blockerSet.has(i) && !cyanSet.has(i) && !hintSet.has(i)) cls += ' fillctx';
+    if (i === guessIdx) cls += ' guess';
+    el.className = cls;
+    // 複数の役割が重なるマスは、枠を多重リングで全部表示する（片方が上書きされて消えないように）
+    const rings = [];
+    if (hintSet.has(i)) rings.push('#ffd23f');
+    if (srcSet.has(i)) rings.push('#7ae0a3');
+    if (blockerSet.has(i)) rings.push('#ff6b9d');
+    if (cyanSet.has(i)) rings.push('#22d3ee');
+    el.style.boxShadow = rings.length > 1
+      ? rings.map((col, k) => `inset 0 0 0 ${(3 + k * 3.5).toFixed(1)}px ${col}`).join(', ')
+      : '';
+    el.style.color = values[i] && valLayer[i] ? HYPO_COLORS[valLayer[i]] : '';
+    if (v[i]) el.textContent = v[i];
+    else if (marksMap.has(i)){
+      const ds = marksMap.get(i);
+      let h = '<span class="memo">';
+      for (let d = 1; d <= 9; d++) h += `<span class="${ds.includes(d) ? 'pm' : ''}">${ds.includes(d) ? d : ''}</span>`;
+      el.innerHTML = h + '</span>';
+    }
+    else if (memos[i].size){
+      const mc = memoLayer[i] ? ` style="color:${HYPO_COLORS[memoLayer[i]]}"` : '';
+      el.innerHTML = '<div class="memo">' + Array.from({ length: 9 }, (_, k) => `<span${mc}>${memos[i].has(k + 1) ? k + 1 : ''}</span>`).join('') + '</div>';
+    } else el.textContent = '';
+  }
+  updateHypoUI();
+}
+/* ---- ヒント ---- */
+function hintGuard(){
+  if (phase === 'input'){ msg('問題入力中はヒントは使えません。「この問題で解く」を押してから使ってください。'); return true; }
+  if (!solution.some(v => v)){ msg('まだ問題が始まっていません。'); return true; }
+  return false;
+}
+document.getElementById('btnHint1').addEventListener('click', () => {
+  if (hintGuard()) return;
+  errSet.clear(); srcSet.clear(); fillSet.clear();
+  let n = 0;
+  for (let i = 0; i < 81; i++){
+    if (!givens[i] && values[i] && values[i] !== solution[i]){ errSet.add(i); n++; }
+  }
+  render();
+  msg(n ? `ヒント1: ${n}か所、間違いがあります（赤いマス）。` : 'ヒント1: いま入っている数字に間違いはありません。');
+});
+document.getElementById('btnHint2').addEventListener('click', () => {
+  if (hintGuard()) return;
+  srcSet.clear(); fillSet.clear(); guessIdx = -1;
+  marksMap.clear(); markBasis.clear(); blockerSet.clear(); cyanSet.clear();
+  const valNow = boardValues();
+  // 行き詰まり（解なし）の検出: 盤面の数字だけから直接分かる行き詰まりのときだけ知らせる
+  // （重複がある／候補が1つも残っていないマスがある、のどちらか。ソルバーで最後まで試して初めて分かる矛盾は対象外）
+  const candNow = computeCand(valNow);
+  const zeroNames = [];
+  const dupSet = new Set();
+  for (let i = 0; i < 81; i++) if (!valNow[i] && candNow[i] === 0) zeroNames.push(posName(i));
+  for (const u of UNITS){
+    const seenAt = new Map();
+    for (const i of u.cells){
+      const v = valNow[i];
+      if (!v) continue;
+      if (seenAt.has(v)){ dupSet.add(i); dupSet.add(seenAt.get(v)); }
+      else seenAt.set(v, i);
+    }
+  }
+  const dupNames = [...dupSet].map(posName);
+  if (zeroNames.length || dupNames.length){
+    hintSet = new Map(); lastReasons = {}; lastRaw = null;
+    deadSet.clear();
+    for (let i = 0; i < 81; i++) if (!valNow[i] && candNow[i] === 0) deadSet.add(i);
+    for (const i of dupSet) deadSet.add(i);
+    render();
+    msg(`ヒント2: 盤面が行き詰まっています（解なし）。入っている数字だけから見て、このままでは進めません。\n`
+      + (dupNames.length ? `同じ行・列・ブロックに同じ数字が重なっているマス（濃い赤）: ${dupNames.join('、')}。\n` : '')
+      + (zeroNames.length ? `候補が1つも残っていないマス（濃い赤）: ${zeroNames.join('、')}。このマスの周りの数字のどれかが間違っています。\n` : '')
+      + (hypoStack.length ? `仮置き${hypoStack.length}の途中なので、その仮置きが間違っている可能性が高いです。「仮置き${hypoStack.length}を削除」で戻せます。` : 'どこかで数字を間違えています。「戻す」で戻るか、ヒント1で間違いを確認してください。'));
+    return;
+  }
+  deadSet.clear();
+  const res = findDeterminable(valNow);
+  hintSet = res.map; lastReasons = res.reasons; lastRaw = res.raw;
+  render();
+  msg(hintSet.size
+    ? `ヒント2: 今の数字だけで決まるマスが ${hintSet.size} か所あります（黄色いマス）。\nそのうち1つを選んでヒント3を押すと、理由を説明します。`
+    : 'ヒント2: 今の数字だけで論理で決まるマスはありません。仮置きが必要な局面です（または間違いが混ざっています）。');
+});
+const UNIT_NAME = { row: '行', col: '列', box: 'ブロック' };
+const TECH_NAME = { nakedPair: 'ネイキッドペア（候補が2つだけの2マスが、その2数字を占有）', hiddenPair: 'ヒドゥンペア（2数字の置ける場所が同じ2マスだけ）', pointing: 'ポインティング（ブロック内の候補が1行・1列に並ぶ）' };
+document.getElementById('btnHint3').addEventListener('click', () => {
+  if (hintGuard()) return;
+  if (selected < 0 || !hintSet.has(selected)){
+    msg('ヒント3: 先にヒント2を押し、黄色く光ったマスのどれかを選んでから押してください。');
+    return;
+  }
+  marksMap.clear(); markBasis.clear(); blockerSet.clear(); cyanSet.clear(); fillSet.clear();
+  const info = hintSet.get(selected);
+  // ヒント3を押したら、選択したマス以外の黄色ハイライトは消す（緑と重なって見えなくなるのを防ぐ）
+  hintSet = new Map([[selected, info]]);
+  const { row, col, box, r, c } = unitOf(selected);
+  srcSet.clear();
+  const pos = `${r + 1}行${c + 1}列`;
+  if (info.kind === 'naked'){
+    // 他の数字をふさぐ根拠は、数字ごとに最小限の1マスだけを選ぶ（同じ数字が複数のマスでふさげる場合は1つで十分）
+    const valNow = boardValues();
+    const needMap = new Map();
+    for (let d = 1; d <= 9; d++){
+      if (d === info.digit) continue;
+      const bs = PEERS[selected].filter(p => valNow[p] === d);
+      if (bs.length) needMap.set(d, bs);
+    }
+    // 1つのユニット（行・列・ブロック）だけで全部ふさげる場合は、そのユニット内の根拠に絞る（根拠が1か所にまとまって分かりやすい）
+    let chosen = null;
+    for (const u of [row, col, box]){
+      const uSet = new Set(u);
+      if (![...needMap.values()].every(bs => bs.some(b => uSet.has(b)))) continue;
+      const sub = new Map([...needMap].map(([d, bs]) => [d, bs.filter(b => uSet.has(b))]));
+      const cover = pickMinimalBlockers(sub);
+      if (!chosen || cover.size < chosen.size) chosen = cover;
+    }
+    if (!chosen) chosen = pickMinimalBlockers(needMap);
+    for (const b of chosen) srcSet.add(b);
+    const lines = [];
+    for (let d = 1; d <= 9; d++){
+      if (d === info.digit || !needMap.has(d)) continue;
+      const b = needMap.get(d).find(x => chosen.has(x));
+      lines.push(`・${d} は ${posName(b)} の ${d} でふさがれる`);
+    }
+    render();
+    msg(`ヒント3: ${pos}のマスに入るのは ${info.digit} です。候補は ${info.digit} だけです。\n他の数字が入らない根拠は:\n${lines.join('\n')}\n→ ${info.digit} 以外は全部ふさがれているので、このマスは ${info.digit} に決まります。`);
+  } else if (info.kind === 'hidden'){
+    const unitCells = info.unitType === 'row' ? row : info.unitType === 'col' ? col : box;
+    const d = info.digit;
+    // 他のマスをふさぐ「d のあるマス」のうち、説明に必要な最小限だけを集める
+    const valNow = boardValues();
+    const needMap = new Map();
+    for (const e of unitCells){
+      if (e === selected || valNow[e]) continue;
+      const bs = PEERS[e].filter(p => valNow[p] === d);
+      if (bs.length) needMap.set(e, bs);
+    }
+    const chosenB = [...pickMinimalBlockers(needMap)];
+    for (const b of chosenB) srcSet.add(b);
+    // 既に埋まっているマスは、選んだブロッカーでも塞がれるものは破線にしない（冗長なため）
+    for (const i of unitCells) if (i !== selected && (givens[i] || values[i]) && !chosenB.some(b => PEERS[i].includes(b))) fillSet.add(i);
+    const hasFillCtx = [...fillSet].some(i => !srcSet.has(i));
+    render();
+    msg(`ヒント3: ${pos}のマスに入るのは ${d} です。\nこの${UNIT_NAME[info.unitType]}の中で ${d} を置けるマスは、ここだけです。\n他のマスは、緑で示した ${d} と同じ行・列・ブロックに当たるため ${d} が置けません。だから ${d} の置き場所はこのマスに決まります。` + (hasFillCtx ? `\n（破線のマスは、既に埋まっているマスです）` : ''));
+  } else {
+    // 消去テクニックで決まった場合: 消去の記録を前提まで掘り下げて説明する
+    const ex = lastRaw ? buildExplanation(selected, info, lastReasons, lastRaw, boardValues()) : null;
+    if (ex && ex.cells.size){
+      for (const ci of ex.cells) srcSet.add(ci);
+      if (ex.fillCells) for (const ci of ex.fillCells) fillSet.add(ci);
+      if (ex.marks){
+        for (const [ci, m] of ex.marks){ marksMap.set(ci, m.digits); markBasis.set(ci, m.basis); }
+        // 根拠が少なければ最初からピンクで出す。多ければマスを選んで出す
+        if (!ex.clickMode) for (const [, m] of ex.marks) for (const b of m.basis) blockerSet.add(b);
+      }
+      render();
+      const hasFillCtx = ex.fillCells && [...ex.fillCells].some(ci => !srcSet.has(ci));
+      msg('ヒント3:\n' + ex.text + (hasFillCtx ? '\n（破線のマスは、既に埋まっているマスです）' : ''));
+    } else if (ex){
+      render();
+      msg('ヒント3:\n' + ex.text);
+    } else {
+      render();
+      msg(`ヒント3: ${pos}のマスに入るのは ${info.digit} です（候補の絞り込みで決まります）。`);
+    }
+  }
+});
+/* ---- ヒント4: 仮置き推奨 ---- */
+document.getElementById('btnHint4').addEventListener('click', () => {
+  if (hintGuard()) return;
+  const v = boardValues();
+  const cand = computeCand(v);
+  // 盤面から直接分かる行き詰まり（候補ゼロ／重複）があるときは、仮置き推奨より先にそちらを知らせる
+  const zeroNames = [];
+  for (let i = 0; i < 81; i++) if (!v[i] && cand[i] === 0) zeroNames.push(posName(i));
+  let hasDup = false;
+  for (const u of UNITS){
+    let seen = 0;
+    for (const i of u.cells){ if (v[i]){ if (seen & bit(v[i])) hasDup = true; seen |= bit(v[i]); } }
+  }
+  if (zeroNames.length || hasDup){
+    msg(`ヒント4: 盤面が行き詰まっています（解なし）。仮置き推奨の前に、この矛盾を解いてください。\n`
+      + (zeroNames.length ? `候補が1つも残っていないマス: ${zeroNames.join('、')}。\n` : '')
+      + (hasDup ? '同じ行・列・ブロックに同じ数字が重なっています。\n' : '')
+      + 'ヒント2を押すと、原因のマスが濃い赤で表示されます。'
+      + (hypoStack.length ? `仮置き${hypoStack.length}の途中なら、「仮置き${hypoStack.length}を削除」で戻せます。` : ''));
+    return;
+  }
+  const det = findDeterminable(v).map;
+  if (det.size){
+    msg(`ヒント4: まだ論理で決まるマスが ${det.size} 件あります（ヒント2）。全部埋めてから仮置きするのがおすすめです。`);
+    return;
+  }
+  // 候補が最も少ないマス（タイブレーク: 埋まったマスに多く囲まれている方）
+  let best = -1, bestDigits = null, bestPeers = -1;
+  for (let i = 0; i < 81; i++){
+    if (v[i]) continue;
+    const ds = digitsOf(cand[i]);
+    const fp = PEERS[i].filter(p => v[p]).length;
+    if (!bestDigits || ds.length < bestDigits.length || (ds.length === bestDigits.length && fp > bestPeers)){
+      best = i; bestDigits = ds; bestPeers = fp;
+    }
+  }
+  if (best === -1){ msg('ヒント4: 空きマスがありません。'); return; }
+  guessIdx = best;
+  srcSet.clear(); fillSet.clear();
+  render();
+  const tries = bestDigits.map((d, k) => `${k + 1}番目に ${d}`).join('、');
+  msg(`ヒント4: 論理ではもう進めない局面です。仮置きするなら ${posName(best)} のマスがおすすめです（紫のマス）。\nこのマスは候補が ${bestDigits.join(' と ')} の ${bestDigits.length} つだけなので、試行錯誤の分岐が最小で済みます。\n試す順番: ${tries}。仮置きして進め、矛盾したら「戻す」で戻って次の候補を試してください。`);
+});
+/* ---- モード切替・問題入力 ---- */
+const modeSel = document.getElementById('modeSel');
+function resetBoard(){
+  givens = new Array(81).fill(0); solution = new Array(81).fill(0);
+  values = new Array(81).fill(0);
+  memos = Array.from({ length: 81 }, () => new Set());
+  undoStack = []; selected = -1; finished = false; resetHypo();
+  clearHints(); stopTimer();
+  document.getElementById('timer').textContent = '0:00';
+  document.getElementById('givenInfo').textContent = '';
+}
+modeSel.addEventListener('change', () => {
+  mode = modeSel.value;
+  resetBoard();
+  const isInput = mode === 'input';
+  phase = isInput ? 'input' : 'play';
+  document.getElementById('inputBtns').style.display = isInput ? '' : 'none';
+  document.getElementById('level').style.display = isInput ? 'none' : '';
+  document.getElementById('btnNew').style.display = isInput ? 'none' : '';
+  document.getElementById('levelDesc').textContent = isInput
+    ? '問題入力モード: 本や新聞の問題を写して「この問題で解く」を押してください。解が存在するか、1つに決まるかも自動で確かめます。'
+    : LEVEL_DESC[levelEl.value];
+  msg(isInput ? '問題入力モードです。マスを選んで数字を入れ、問題を写してください。' : '「新しい問題」を押して開始してください。');
+  render();
+});
+document.getElementById('btnClearInput').addEventListener('click', () => {
+  pushUndo();
+  givens = new Array(81).fill(0);
+  render();
+});
+document.getElementById('btnStartInput').addEventListener('click', () => {
+  const dup = [];
+  for (let i = 0; i < 81; i++){
+    if (!givens[i]) continue;
+    for (const p of PEERS[i]) if (p > i && givens[p] === givens[i]) dup.push(`${posName(i)} と ${posName(p)}（${givens[i]}）`);
+  }
+  if (dup.length){
+    msg('同じ行・列・ブロックに同じ数字が重複しています:\n' + dup.slice(0, 5).join('\n') + '\n直してからもう一度押してください。');
+    return;
+  }
+  const cnt = countSolutions(givens, 2);
+  if (cnt === 0){
+    msg('この問題には解がありません。入力ミスがないか確認してください（重複がなくても、組み合わせによっては解けないことがあります）。');
+    return;
+  }
+  solution = solveOne(givens);
+  values = new Array(81).fill(0);
+  memos = Array.from({ length: 81 }, () => new Set());
+  undoStack = []; selected = -1; finished = false; resetHypo();
+  clearHints();
+  phase = 'play';
+  document.getElementById('givenInfo').textContent = `ヒント数（最初から入っている数字）: ${givens.filter(x => x).length}`;
+  startTimer();
+  msg(cnt === 1
+    ? '問題を受け付けました。解は1つに決まっています。がんばってください。'
+    : '問題を受け付けました。ただし、この問題は解が1つに決まりません（複数の解があります）。ヒント1の間違い判定は、見つかった解の1つを基準にします。');
+  render();
+});
+/* ---- 新規ゲーム・タイマー ---- */
+const levelEl = document.getElementById('level');
+function updateLevelDesc(){ document.getElementById('levelDesc').textContent = LEVEL_DESC[levelEl.value]; }
+levelEl.addEventListener('change', updateLevelDesc);
+updateLevelDesc();
+function stopTimer(){ if (timerId){ clearInterval(timerId); timerId = null; } }
+function startTimer(){
+  stopTimer();
+  startedAt = Date.now();
+  const tEl = document.getElementById('timer');
+  tEl.textContent = '0:00';
+  timerId = setInterval(() => {
+    const s = Math.floor((Date.now() - startedAt) / 1000);
+    tEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 500);
+}
+document.getElementById('btnNew').addEventListener('click', () => {
+  const level = parseInt(levelEl.value);
+  const btn = document.getElementById('btnNew');
+  btn.disabled = true;
+  msg('問題を生成しています…（解が1つに決まるか、難易度の条件を確かめています）');
+  setTimeout(() => {
+    const t0 = performance.now();
+    const { puzzle, solution: sol, givens: g } = generatePuzzle(level);
+    givens = puzzle; solution = sol;
+    values = new Array(81).fill(0);
+    memos = Array.from({ length: 81 }, () => new Set());
+    undoStack = []; selected = -1; finished = false; resetHypo();
+    clearHints();
+    document.getElementById('givenInfo').textContent = `ヒント数（最初から入っている数字）: ${g}`;
+    msg(`新しい問題です（${levelEl.options[levelEl.selectedIndex].text}）。がんばってください。\n生成にかかった時間: ${((performance.now() - t0) / 1000).toFixed(1)}秒`);
+    startTimer();
+    render();
+    btn.disabled = false;
+  }, 60);
+});
+render();
+</script>
+</body>
+</html>
