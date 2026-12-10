@@ -72,7 +72,7 @@
   </div>
 
   <p class="hint">
-    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。最初の音符より早めに打った場合は、その音符の左側にマーカーが出ます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。音はバーが音符を通過するときに自動で鳴ります。<br>
+    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。最初の音符より早めに打った場合は、その音符の左側にマーカーが出ます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。背景のリズムは小さな電子音（ピッ）で流れ、自分が打てたときだけ、設定で選んだ楽器の音が鳴ります。楽器は右手・左手で別々に選べます（ピアノ／マリンバ／ベル／シンセ／木琴／ドラム）。<br>
     分割を4にすると音符の位置は8個（等間隔＋その中間）になり、全部クリックでオン／オフできます。オフの部分は休符で埋められ、つながった休符は長い休符にまとめ直されます。連符になる分割では譜面の上に数字が出ます。<br>
     モードは「エンドレス」と「ミス○回で終了」（回数は変更可）から選べます。ミス回数と残りは上のバーに表示されます。
   </p>
@@ -150,11 +150,87 @@ function playPiano(freq, t, vol = 0.5){
     o.start(t); o.stop(t + dur + 0.05);
   }
 }
+// ===== 楽器（元バージョンと同じ6種をWeb Audio合成） =====
+const INSTRUMENTS = [
+  ['piano', 'ピアノ'], ['marimba', 'マリンバ'], ['bell', 'ベル'],
+  ['synth', 'シンセ'], ['xylophone', '木琴'], ['drum', 'ドラム'],
+];
+function tone(freq, t, vol, dur, type = 'sine', mul = 1, amp = 1){
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq * mul;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol * amp, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+let noiseBuf = null;
+function playNote(inst, freq, t, vol = 0.55){
+  if (!actx) return;
+  if (inst === 'marimba'){
+    tone(freq, t, vol, 0.38, 'sine', 1, 1.0);
+    tone(freq, t, vol, 0.14, 'sine', 4, 0.28);
+    tone(freq, t, vol, 0.06, 'sine', 10, 0.06);
+  } else if (inst === 'bell'){
+    tone(freq, t, vol, 1.3, 'sine', 1, 1.0);
+    tone(freq, t, vol, 0.85, 'sine', 2.76, 0.55);
+    tone(freq, t, vol, 0.5, 'sine', 5.4, 0.28);
+    tone(freq, t, vol, 0.3, 'sine', 8.9, 0.12);
+  } else if (inst === 'synth'){
+    const o = actx.createOscillator(), g = actx.createGain(), f = actx.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.value = freq;
+    f.type = 'lowpass'; f.Q.value = 4;
+    f.frequency.setValueAtTime(2600, t);
+    f.frequency.exponentialRampToValueAtTime(420, t + 0.32);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol * 0.55, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.36);
+    o.connect(f); f.connect(g); g.connect(master);
+    o.start(t); o.stop(t + 0.42);
+  } else if (inst === 'xylophone'){
+    tone(freq, t, vol, 0.2, 'sine', 1, 1.0);
+    tone(freq, t, vol, 0.1, 'sine', 3.9, 0.4);
+  } else if (inst === 'drum'){
+    // ノイズのスナップ＋膜の胴鳴り（音程なし）
+    if (!noiseBuf){
+      noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.25, actx.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const src = actx.createBufferSource(); src.buffer = noiseBuf;
+    const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 0.9;
+    const ng = actx.createGain();
+    ng.gain.setValueAtTime(vol * 0.7, t);
+    ng.gain.exponentialRampToValueAtTime(0.0008, t + 0.09);
+    src.connect(bp); bp.connect(ng); ng.connect(master);
+    src.start(t); src.stop(t + 0.1);
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(165, t);
+    o.frequency.exponentialRampToValueAtTime(52, t + 0.16);
+    g.gain.setValueAtTime(vol * 0.9, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.2);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + 0.22);
+  } else { // piano
+    playPiano(freq, t, vol);
+  }
+}
+// 背景のリズム（小さな電子音ピッ）
+function playTick(t, high){
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = 'square'; o.frequency.value = high ? 1760 : 1175;
+  g.gain.setValueAtTime(0.07, t);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + 0.04);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + 0.05);
+}
 
 // ===== パート（右手・左手） =====
 const PARTS = [
-  { id: 'R', name: '右手', key: 'j', keyLabel: 'J', color: '#ff8c66', freq: 392.00, n: 4, clef: 'treble' },
-  { id: 'L', name: '左手', key: 'f', keyLabel: 'F', color: '#7ab8ff', freq: 98.00, n: 3, clef: 'bass' },
+  { id: 'R', name: '右手', key: 'j', keyLabel: 'J', color: '#ff8c66', freq: 392.00, n: 4, clef: 'treble', inst: 'piano' },
+  { id: 'L', name: '左手', key: 'f', keyLabel: 'F', color: '#7ab8ff', freq: 98.00, n: 3, clef: 'bass', inst: 'piano' },
 ];
 const partSettingsEl = document.getElementById('partSettings');
 for (const p of PARTS){
@@ -168,11 +244,15 @@ for (const p of PARTS){
       <button data-act="minus">−</button><span class="num">${p.n}</span><button data-act="plus">＋</button>
     </span>
     <span class="notename"></span>
-    <span class="ctl" style="color:#8494b8">音符の位置は ${2 * p.n} 個（クリックでオン／オフ）</span>`;
+    <span class="ctl">楽器 <select class="instSel" style="background:#232c52; color:#fff; border:1px solid #3a4a7d; border-radius:6px; padding:4px 6px;">${INSTRUMENTS.map(([v, label]) => `<option value="${v}">${label}</option>`).join('')}</select></span>
+    <span class="ctl pos" style="color:#8494b8">音符の位置は ${2 * p.n} 個（クリックでオン／オフ）</span>`;
   partSettingsEl.appendChild(row);
   p.numEl = row.querySelector('.num');
   p.noteNameEl = row.querySelector('.notename');
-  p.posEl = row.querySelector('.ctl');
+  p.posEl = row.querySelector('.pos');
+  const sel = row.querySelector('.instSel');
+  sel.value = p.inst;
+  sel.addEventListener('change', () => { p.inst = sel.value; audio(); playNote(p.inst, p.freq, actx.currentTime + 0.02, 0.45); });
   row.querySelector('[data-act=minus]').onclick = () => { p.n = Math.max(1, p.n - 1); rebuildPart(p); };
   row.querySelector('[data-act=plus]').onclick = () => { p.n = Math.min(12, p.n + 1); rebuildPart(p); };
 }
@@ -324,8 +404,8 @@ function tap(pi){
   if (!best){ pushMarker(pi, ph, 'off'); return; }
   // 1音目（j=0）への早打ちは、右端ではなく1音目の左側にマーカーを出す
   const earlyFirst = (best.j === 0 && ph < best.target) ? -(best.target - ph) : undefined;
-  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); pushMarker(pi, ph, 'perfect', earlyFirst); }
-  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); pushMarker(pi, ph, 'good', earlyFirst); }
+  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); pushMarker(pi, ph, 'perfect', earlyFirst); playNote(p.inst, p.freq, actx.currentTime, 0.55); }
+  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); pushMarker(pi, ph, 'good', earlyFirst); playNote(p.inst, p.freq, actx.currentTime, 0.55); }
   else pushMarker(pi, ph, 'off', earlyFirst);
 }
 // 発音とミス判定のスケジューラ
@@ -352,7 +432,7 @@ setInterval(() => {
         const key = c + ':' + j;
         if (tPhase >= ph && tPhase <= ahead && !p.judged.has(key + ':s')){
           p.judged.set(key + ':s', 1);
-          playPiano(p.freq, startAt + tPhase * cycleSec(), 0.5);
+          playTick(startAt + tPhase * cycleSec(), p.id === 'R');
         }
         if (lastPhase >= 0 && tPhase < ph - 0.07 && tPhase >= lastPhase - 0.07 && !p.judged.has(key)){
           p.judged.set(key, 'miss'); addScore('miss'); judgeShow('MISS', '#e23b3b');
@@ -611,7 +691,7 @@ cv.addEventListener('pointerdown', (e) => {
   p.on[j] = !p.on[j];
   buildEvents(p);
   audio();
-  if (p.on[j]) playPiano(p.freq, actx.currentTime + 0.02, 0.4); // オンにした音の確認
+  if (p.on[j]) playNote(p.inst, p.freq, actx.currentTime + 0.02, 0.4); // オンにした音の確認
 });
 </script>
 </body>
