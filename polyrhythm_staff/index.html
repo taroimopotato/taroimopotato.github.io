@@ -36,7 +36,7 @@
 <body>
 <main>
   <h1>🎼 ポリリズム・五線譜バージョン（ピアノ譜）</h1>
-  <p class="sub">ピアノの大譜表（右手＝ト音記号、左手＝ヘ音記号）で表示します。音符はどちらも「ソ」の線の位置。音符（薄いものも含む）をクリックするとオン／オフでき、譜面は休符や音符の長さを計算し直して書き直されます。</p>
+  <p class="sub">ピアノの大譜表（右手＝ト音記号、左手＝ヘ音記号）で表示します。音符の位置は、右手は「ソ」の線、左手は低音すぎてスマホで聞こえにくいため1オクターブ高い「ソ」（一番上の線のすぐ下のスペース）。音符（薄いものも含む）をクリックするとオン／オフでき、譜面は休符や音符の長さを計算し直して書き直されます。</p>
 
   <div class="card" id="gamebar">
     <div class="row">
@@ -66,13 +66,13 @@
     </div>
     <div class="row">
       <span class="ctl">テンポ <input type="range" id="bpm" min="40" max="160" step="1" value="60"> <output id="bpmOut">♩=60（1小節 4.0秒）</output></span>
-      <span class="ctl">音量 <input type="range" id="vol" min="0" max="100" value="70"></span>
+      <span class="ctl">メイン音量 <input type="range" id="vol" min="0" max="100" value="70"> <output id="volOut">70</output></span>
     </div>
     <div id="partSettings"></div>
   </div>
 
   <p class="hint">
-    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。最初の音符より早めに打った場合は、その音符の左側にマーカーが出ます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。背景のリズムは小さな電子音（ピッ）で流れ、打つたびに設定で選んだ楽器の音が鳴ります（判定の対象でないタイミングや連打でも鳴ります）。楽器は右手・左手で別々に選べます（ピアノ／マリンバ／ベル／シンセ／木琴／ドラム）。<br>
+    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。最初の音符より早めに打った場合は、その音符の左側にマーカーが出ます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。背景のリズムは小さな電子音（ピッ）で流れ、打つたびに設定で選んだ楽器の音が鳴ります（判定の対象でないタイミングや連打でも鳴ります）。楽器は右手・左手で別々に選べます（ピアノ／マリンバ／ベル／シンセ／木琴／ドラム）。音量はメイン・右手・左手の3つを設定できます（数値表示つき。右手・左手は0〜200、真ん中の100が標準）。<br>
     分割を4にすると音符の位置は8個（等間隔＋その中間）になり、全部クリックでオン／オフできます。オフの部分は休符で埋められ、つながった休符は長い休符にまとめ直されます。連符になる分割では譜面の上に数字が出ます。<br>
     モードは「エンドレス」と「ミス○回で終了」（回数は変更可）から選べます。ミス回数と残りは上のバーに表示されます。
   </p>
@@ -123,7 +123,9 @@ let actx = null, master = null;
 function audio(){
   if (!actx){
     actx = new (window.AudioContext || window.webkitAudioContext)();
-    master = actx.createGain(); master.gain.value = 0.7; master.connect(actx.destination);
+    master = actx.createGain(); master.gain.value = 0.7;
+    const compNode = actx.createDynamicsCompressor(); // 音量補正で上げても割れないように
+    master.connect(compNode); compNode.connect(actx.destination);
   }
   if (actx.state === 'suspended') actx.resume();
   return actx;
@@ -168,11 +170,25 @@ function tone(freq, t, vol, dur, type = 'sine', mul = 1, amp = 1){
   o.start(t); o.stop(t + dur + 0.05);
 }
 let noiseBuf = null;
-function playNote(inst, freq, t, vol = 0.55){
+// 聞こえ方の補正: 楽器ごとの音量差と、低い音（250Hz未満）の聞こえにくさをあらかじめ持ち上げる
+const INST_COMP = { piano: 1.0, marimba: 1.15, bell: 0.9, synth: 0.95, xylophone: 1.5, drum: 1.0 };
+const LOW_COMP = { piano: 1.15, marimba: 1.4, bell: 1.1, synth: 1.1, xylophone: 1.7, drum: 1.0 };
+// 本人の実機調整（2026-12-10）を、楽器ごとの「音量100」の基準として組み込んだもの
+const INST_HAND_CALIB = {
+  piano: { R: 0.5, L: 1.0 },
+  bell: { R: 0.5, L: 1.0 },
+  marimba: { R: 1.0, L: 2.0 },
+  synth: { R: 1.0, L: 1.0 },
+  xylophone: { R: 1.0, L: 2.0 },
+  drum: { R: 1.0, L: 1.0 }
+};
+function partGain(p){ return p.volFactor * (((INST_HAND_CALIB[p.inst] || {})[p.id]) || 1); }
+function playNote(inst, freq, t, vol = 0.55, partFactor = 1){
   if (!actx) return;
+  vol = Math.min(1.6, vol * (INST_COMP[inst] || 1) * (freq < 250 ? (LOW_COMP[inst] || 1) : 1) * partFactor);
   if (inst === 'marimba'){
     tone(freq, t, vol, 0.38, 'sine', 1, 1.0);
-    tone(freq, t, vol, 0.14, 'sine', 4, 0.28);
+    tone(freq, t, vol, 0.14, 'sine', 4, freq < 250 ? 0.5 : 0.28);
     tone(freq, t, vol, 0.06, 'sine', 10, 0.06);
   } else if (inst === 'bell'){
     tone(freq, t, vol, 1.3, 'sine', 1, 1.0);
@@ -193,6 +209,10 @@ function playNote(inst, freq, t, vol = 0.55){
   } else if (inst === 'xylophone'){
     tone(freq, t, vol, 0.2, 'sine', 1, 1.0);
     tone(freq, t, vol, 0.1, 'sine', 3.9, 0.4);
+    if (freq < 250){ // 低い木琴は倍音を足さないとスマホでほぼ聞こえない
+      tone(freq, t, vol, 0.13, 'sine', 2, 0.75);
+      tone(freq, t, vol, 0.09, 'sine', 3, 0.45);
+    }
   } else if (inst === 'drum'){
     // ノイズのスナップ＋膜の胴鳴り（音程なし）
     if (!noiseBuf){
@@ -232,8 +252,8 @@ function playTick(t, high){
 
 // ===== パート（右手・左手） =====
 const PARTS = [
-  { id: 'R', name: '右手', key: 'j', keyLabel: 'J', color: '#ff8c66', freq: 392.00, n: 4, clef: 'treble', inst: 'piano' },
-  { id: 'L', name: '左手', key: 'f', keyLabel: 'F', color: '#7ab8ff', freq: 98.00, n: 3, clef: 'bass', inst: 'piano' },
+  { id: 'R', name: '右手', key: 'j', keyLabel: 'J', color: '#ff8c66', freq: 392.00, n: 4, clef: 'treble', inst: 'piano', volFactor: 1 },
+  { id: 'L', name: '左手', key: 'f', keyLabel: 'F', color: '#7ab8ff', freq: 196.00, n: 3, clef: 'bass', inst: 'piano', volFactor: 1 },
 ];
 const partSettingsEl = document.getElementById('partSettings');
 for (const p of PARTS){
@@ -248,6 +268,7 @@ for (const p of PARTS){
     </span>
     <span class="notename"></span>
     <span class="ctl">楽器 <select class="instSel" style="background:#232c52; color:#fff; border:1px solid #3a4a7d; border-radius:6px; padding:4px 6px;">${INSTRUMENTS.map(([v, label]) => `<option value="${v}">${label}</option>`).join('')}</select></span>
+    <span class="ctl">音量 <input type="range" class="volSlider" min="0" max="200" value="100" style="width:90px"> <output class="volOut">100</output></span>
     <span class="ctl pos" style="color:#8494b8">音符の位置は ${2 * p.n} 個（クリックでオン／オフ）</span>`;
   partSettingsEl.appendChild(row);
   p.numEl = row.querySelector('.num');
@@ -255,7 +276,10 @@ for (const p of PARTS){
   p.posEl = row.querySelector('.pos');
   const sel = row.querySelector('.instSel');
   sel.value = p.inst;
-  sel.addEventListener('change', () => { p.inst = sel.value; audio(); playNote(p.inst, p.freq, actx.currentTime + 0.02, 0.45); });
+  sel.addEventListener('change', () => { p.inst = sel.value; audio(); playNote(p.inst, p.freq, actx.currentTime + 0.02, 0.45, partGain(p)); });
+  const vSlider = row.querySelector('.volSlider'), vOut = row.querySelector('.volOut');
+  vSlider.addEventListener('input', () => { p.volFactor = vSlider.value / 100; vOut.textContent = vSlider.value; });
+  vSlider.addEventListener('change', () => { audio(); playNote(p.inst, p.freq, actx.currentTime + 0.02, 0.45, partGain(p)); });
   row.querySelector('[data-act=minus]').onclick = () => { p.n = Math.max(1, p.n - 1); rebuildPart(p); };
   row.querySelector('[data-act=plus]').onclick = () => { p.n = Math.min(12, p.n + 1); rebuildPart(p); };
 }
@@ -354,7 +378,7 @@ bpmEl.addEventListener('input', () => {
   bpmLabel();
 });
 bpmLabel();
-document.getElementById('vol').addEventListener('input', (e) => { if (master) master.gain.value = e.target.value / 100; });
+document.getElementById('vol').addEventListener('input', (e) => { if (master) master.gain.value = e.target.value / 100; document.getElementById('volOut').textContent = e.target.value; });
 
 function phaseNow(){
   if (!playing || !actx) return -10; // 停止中の番兵値
@@ -391,7 +415,7 @@ function tap(pi){
   const p = PARTS[pi];
   flashPad(pi);
   if (!playing) return;
-  if (actx) playNote(p.inst, p.freq, actx.currentTime, 0.55); // 打つたびに必ず音を出す（連打・判定外でも鳴る）
+  if (actx) playNote(p.inst, p.freq, actx.currentTime, 0.55, partGain(p)); // 打つたびに必ず音を出す（連打・判定外でも鳴る）
   const ph = phaseNow();
   if (ph < -0.07){ pushMarker(pi, ph, 'off', ph); return; } // 1音目より早い分は、1音目の左側（負の位置）にマーカーを出す
   const cyc = Math.floor(ph);
@@ -477,7 +501,7 @@ const SP = 9;                       // 線間隔
 const TREBLE_TOP = 64, BASS_TOP = 196;
 const STAFF_L = 96, STAFF_R_PAD = 18;
 function staffGeom(){ const w = cv.clientWidth; return { l: STAFF_L, r: w - STAFF_R_PAD, w: w - STAFF_L - STAFF_R_PAD }; }
-function gLineY(p, top){ return p.clef === 'treble' ? top + SP * 3 : top + SP * 4; } // どちらもソの線
+function gLineY(p, top){ return p.clef === 'treble' ? top + SP * 3 : top + SP * 0.5; } // 右手はソの線、左手は1オクターブ高いソのスペース（一番上の線のすぐ下）
 function drawNoteHead(x, y, base, col, alpha, ghost){
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -695,7 +719,7 @@ cv.addEventListener('pointerdown', (e) => {
   p.on[j] = !p.on[j];
   buildEvents(p);
   audio();
-  if (p.on[j]) playNote(p.inst, p.freq, actx.currentTime + 0.02, 0.4); // オンにした音の確認
+  if (p.on[j]) playNote(p.inst, p.freq, actx.currentTime + 0.02, 0.4, partGain(p)); // オンにした音の確認
 });
 </script>
 </body>
