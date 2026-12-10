@@ -72,7 +72,7 @@
   </div>
 
   <p class="hint">
-    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。音はバーが音符を通過するときに自動で鳴ります。<br>
+    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。音はバーが音符を通過するときに自動で鳴ります。<br>
     分割を4にすると音符の位置は8個（等間隔＋その中間）になり、全部クリックでオン／オフできます。オフの部分は休符で埋められ、つながった休符は長い休符にまとめ直されます。連符になる分割では譜面の上に数字が出ます。<br>
     モードは「エンドレス」と「ミス○回で終了」（回数は変更可）から選べます。ミス回数と残りは上のバーに表示されます。
   </p>
@@ -240,6 +240,7 @@ const cycleSec = () => 240 / bpm;
 const scoreEl = document.getElementById('score'), comboEl = document.getElementById('combo'), judgeEl = document.getElementById('judge');
 const btnPlay = document.getElementById('btnPlay');
 let countScheduled = new Set();
+let hitMarkers = []; // 入力マーカー {pi, frac, t, kind}
 btnPlay.onclick = () => {
   audio();
   if (!playing){
@@ -250,6 +251,7 @@ btnPlay.onclick = () => {
     scoreEl.textContent = 'SCORE 0'; comboEl.textContent = ''; judgeEl.textContent = '';
     updateMissInfo();
     countScheduled = new Set();
+    hitMarkers = [];
     lastPhase = -1;
     startAt = actx.currentTime + 0.1 + cycleSec(); // 1小節ぶんのカウントインの後に開始
     for (const p of PARTS) p.judged.clear();
@@ -297,12 +299,16 @@ function onPositions(p){
   for (let j = 0; j < p.grid; j++) if (p.on[j]) out.push(j);
   return out;
 }
+function pushMarker(pi, ph, kind){
+  if (!actx || ph < -1) return;
+  hitMarkers.push({ pi, frac: ph - Math.floor(ph), t: actx.currentTime, kind });
+}
 function tap(pi){
   const p = PARTS[pi];
   flashPad(pi);
   if (!playing) return;
   const ph = phaseNow();
-  if (ph < -0.07) return; // カウントイン中でも、1音目を早めに打った分は有効にする
+  if (ph < -0.07){ pushMarker(pi, ph, 'off'); return; } // カウントイン中でも、1音目を早めに打った分は有効にする
   const cyc = Math.floor(ph);
   let best = null;
   for (const c of [cyc - 1, cyc, cyc + 1]){
@@ -314,9 +320,10 @@ function tap(pi){
       if (!best || dt < best.dt) best = { dt, key };
     }
   }
-  if (!best) return;
-  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); }
-  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); }
+  if (!best){ pushMarker(pi, ph, 'off'); return; }
+  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); pushMarker(pi, ph, 'perfect'); }
+  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); pushMarker(pi, ph, 'good'); }
+  else pushMarker(pi, ph, 'off');
 }
 // 発音とミス判定のスケジューラ
 let lastPhase = -1;
@@ -544,12 +551,30 @@ function draw(){
   ctx.beginPath(); ctx.moveTo(r, TREBLE_TOP); ctx.lineTo(r, BASS_TOP + SP * 4); ctx.stroke();
   ctx.lineWidth = 3.4;
   ctx.beginPath(); ctx.moveTo(r - 4.5, TREBLE_TOP); ctx.lineTo(r - 4.5, BASS_TOP + SP * 4); ctx.stroke();
-  // 再生バー
-  if (ph >= 0){
+  // 再生バー（カウントイン中も、本番と同じ速さで左から右へ流す）
+  if (ph >= -1){
     const frac = ph - Math.floor(ph);
     const x = l + frac * (r - l);
     ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x, 34); ctx.lineTo(x, BASS_TOP + SP * 4 + 12); ctx.stroke();
+  }
+  // 入力マーカー（打った位置に残り、半小節ほどでフワッと消える）
+  if (actx && hitMarkers.length){
+    const nowT = actx.currentTime, dur = cycleSec() / 2;
+    hitMarkers = hitMarkers.filter(m => nowT - m.t >= 0 && nowT - m.t <= dur);
+    for (const m of hitMarkers){
+      const alpha = 1 - (nowT - m.t) / dur;
+      const x = l + m.frac * (r - l);
+      const top = m.pi === 0 ? TREBLE_TOP : BASS_TOP;
+      const col = m.kind === 'perfect' ? '#ffd23f' : m.kind === 'good' ? '#7ae0a3' : '#9aa7c2';
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x, top - 7); ctx.lineTo(x, top + SP * 4 + 7); ctx.stroke();
+      const gy = gLineY(PARTS[m.pi], top);
+      ctx.beginPath(); ctx.moveTo(x, gy - 7); ctx.lineTo(x + 5, gy); ctx.lineTo(x, gy + 7); ctx.lineTo(x - 5, gy); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
   }
   // ゲームオーバー表示
   if (gameOverState && !playing){
