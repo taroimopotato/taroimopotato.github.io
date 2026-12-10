@@ -46,6 +46,9 @@
   #pad button { font-size: 18px; padding: 9px 0; }
   .hints { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .hints button { text-align: center; padding: 9px 6px; }
+  .hints button.used { background: #1e4633; border-color: #3f9e6b; }
+  .hints button.used b { color: #7ae0a3; }
+  .hints button.used::after { content: ' ✓'; color: #7ae0a3; font-weight: 700; }
   .hints button b { color: #ffd23f; }
   #msg { white-space: pre-wrap; line-height: 1.75; font-size: 14.5px; color: #e8ecf8; background: #12172a; border: 1px solid #2b3a5f; border-radius: 10px; padding: 10px 12px; min-height: 52px; }
   .hint { color: #8494b8; font-size: 12.5px; line-height: 1.7; margin-top: 10px; }
@@ -94,10 +97,10 @@
       <span id="hypoStatus" style="color:#9aa7c2; font-size:13px;"></span>
     </div>
     <div class="row hints">
-      <button id="btnHint1"><b>ヒント1</b>　間違いチェック</button>
-      <button id="btnHint2"><b>ヒント2</b>　わかるセル</button>
-      <button id="btnHint3"><b>ヒント3</b>　なぜわかる？</button>
-      <button id="btnHint4"><b>ヒント4</b>　仮置き推奨</button>
+      <button id="btnHint1"><b>ヒント1</b>　わかるセル</button>
+      <button id="btnHint2"><b>ヒント2</b>　なぜわかる？</button>
+      <button id="btnHint3"><b>ヒント3</b>　仮置き推奨</button>
+      <button id="btnHint4"><b>ヒント4</b>　間違いチェック</button>
     </div>
     <div class="row"><div id="msg" style="flex:1;">「新しい問題」を押して開始してください。</div></div>
   </div>
@@ -106,7 +109,7 @@
 
   <p class="hint">
     操作: マスをタップ／クリックして選び、下の数字ボタン（またはキー 1〜9）で入力。矢印キーで移動、Deleteで消去。メモモードでは候補数字を小さく書き込めます。<br>
-    ヒント2の「わかる」は、候補の絞り込み（シングル、ペア、ポインティング等）まで使って論理で決まるマスのことです。仮置きしないと分からないマスは光りません。論理で進めなくなったらヒント4が仮置き向きのマスと候補を教えてくれます。<br>
+    ヒント1の「わかる」は、候補の絞り込み（シングル、ペア、ポインティング等）まで使って論理で決まるマスのことです。仮置きしないと分からないマスは光りません。論理で進めなくなったらヒント3が仮置き向きのマスと候補を教えてくれます。<br>
     問題入力モードでは、入力した問題の解の有無と一意性を「この問題で解く」を押した時点で確かめます。
   </p>
 </main>
@@ -332,7 +335,7 @@ function logicalSolve(input, level){
     for (let i = 0; i < 81; i++) if (!val[i] && cand[i] === 0) return { solved: false, grid: val };
   }
 }
-/* ---- ヒント2: 今の盤面で論理で決まるマス ---- */
+/* ---- ヒント1: 今の盤面で論理で決まるマス ---- */
 function findDeterminable(val){
   const raw = computeCand(val);
   const cand = raw.slice();
@@ -378,7 +381,7 @@ function pickMinimalBlockers(needMap){
   }
   return chosen;
 }
-/* ---- ヒント3用: 消去の記録をたどる説明生成 ---- */
+/* ---- ヒント2用: 消去の記録をたどる説明生成 ---- */
 function posName(idx){ return `${Math.floor(idx / 9) + 1}行${idx % 9 + 1}列`; }
 function unitNameOf(u){ return u.type === 'row' ? `${u.idx + 1}行` : u.type === 'col' ? `${u.idx + 1}列` : 'ブロック'; }
 function unitLabelOfCells(cells){
@@ -877,7 +880,7 @@ function checkFinish(){
     const t = document.getElementById('timer').textContent;
     msg(`🎉 完成です！ タイム ${t}\nお見事でした。`);
   } else {
-    msg('全部埋まりましたが、間違いがあります。ヒント1で確認できます。');
+    msg('全部埋まりましたが、間違いがあります。ヒント4で確認できます。');
   }
 }
 function render(){
@@ -938,12 +941,12 @@ function render(){
 }
 /* ---- ヒントボタンの有効・無効（盤面の状態に連動） ---- */
 function refreshHintButtons(){
-  const b1 = document.getElementById('btnHint1'), b2 = document.getElementById('btnHint2'),
-        b3 = document.getElementById('btnHint3'), b4 = document.getElementById('btnHint4');
-  if (!b1) return;
+  const bDet = document.getElementById('btnHint1'), bWhy = document.getElementById('btnHint2'),
+        bGuess = document.getElementById('btnHint3'), bErr = document.getElementById('btnHint4');
+  if (!bDet) return;
   const active = phase !== 'input' && solution.some(v => v);
-  b1.disabled = !active;
-  if (!active || finished){ b2.disabled = b3.disabled = b4.disabled = true; return; }
+  bErr.disabled = !active;
+  if (!active || finished){ bDet.disabled = bWhy.disabled = bGuess.disabled = true; return; }
   const v = boardValues();
   const cand = computeCand(v);
   let dead = false;
@@ -959,28 +962,33 @@ function refreshHintButtons(){
     }
   }
   const det = findDeterminable(v).map.size;
-  b2.disabled = !(det > 0 || dead);  // 決まるマスがある間（と行き詰まり表示の間）は有効
-  b3.disabled = !(det > 0);          // 対象セルが無くなったら無効
-  b4.disabled = det > 0;             // 決まるマスがある間は無効、無くなったら有効
+  bDet.disabled = !(det > 0 || dead);  // 決まるマスがある間（と行き詰まり表示の間）は有効
+  bWhy.disabled = !(det > 0);          // 対象セルが無くなったら無効
+  bGuess.disabled = det > 0;           // 決まるマスがある間は無効、無くなったら有効
 }
+/* ---- ヒントの使用済みマーク（この問題で1回でも使ったら✓が付く。新しい問題でリセット） ---- */
+function markHintUsed(id){ document.getElementById(id)?.classList.add('used'); }
+function clearHintUsed(){ for (const id of ['btnHint1', 'btnHint2', 'btnHint3', 'btnHint4']) document.getElementById(id)?.classList.remove('used'); }
 /* ---- ヒント ---- */
 function hintGuard(){
   if (phase === 'input'){ msg('問題入力中はヒントは使えません。「この問題で解く」を押してから使ってください。'); return true; }
   if (!solution.some(v => v)){ msg('まだ問題が始まっていません。'); return true; }
   return false;
 }
-document.getElementById('btnHint1').addEventListener('click', () => {
+document.getElementById('btnHint4').addEventListener('click', () => {
   if (hintGuard()) return;
+  markHintUsed('btnHint4');
   errSet.clear(); srcSet.clear(); fillSet.clear();
   let n = 0;
   for (let i = 0; i < 81; i++){
     if (!givens[i] && values[i] && values[i] !== solution[i]){ errSet.add(i); n++; }
   }
   render();
-  msg(n ? `ヒント1: ${n}か所、間違いがあります（赤いマス）。` : 'ヒント1: いま入っている数字に間違いはありません。');
+  msg(n ? `ヒント4: ${n}か所、間違いがあります（赤いマス）。` : 'ヒント4: いま入っている数字に間違いはありません。');
 });
-document.getElementById('btnHint2').addEventListener('click', () => {
+document.getElementById('btnHint1').addEventListener('click', () => {
   if (hintGuard()) return;
+  markHintUsed('btnHint1');
   srcSet.clear(); fillSet.clear(); guessIdx = -1;
   marksMap.clear(); markBasis.clear(); blockerSet.clear(); cyanSet.clear();
   const valNow = boardValues();
@@ -1006,10 +1014,10 @@ document.getElementById('btnHint2').addEventListener('click', () => {
     for (let i = 0; i < 81; i++) if (!valNow[i] && candNow[i] === 0) deadSet.add(i);
     for (const i of dupSet) deadSet.add(i);
     render();
-    msg(`ヒント2: 盤面が行き詰まっています（解なし）。入っている数字だけから見て、このままでは進めません。\n`
+    msg(`ヒント1: 盤面が行き詰まっています（解なし）。入っている数字だけから見て、このままでは進めません。\n`
       + (dupNames.length ? `同じ行・列・ブロックに同じ数字が重なっているマス（濃い赤）: ${dupNames.join('、')}。\n` : '')
       + (zeroNames.length ? `候補が1つも残っていないマス（濃い赤）: ${zeroNames.join('、')}。このマスの周りの数字のどれかが間違っています。\n` : '')
-      + (hypoStack.length ? `仮置き${hypoStack.length}の途中なので、その仮置きが間違っている可能性が高いです。「仮置き${hypoStack.length}を削除」で戻せます。` : 'どこかで数字を間違えています。「戻す」で戻るか、ヒント1で間違いを確認してください。'));
+      + (hypoStack.length ? `仮置き${hypoStack.length}の途中なので、その仮置きが間違っている可能性が高いです。「仮置き${hypoStack.length}を削除」で戻せます。` : 'どこかで数字を間違えています。「戻す」で戻るか、ヒント4で間違いを確認してください。'));
     return;
   }
   deadSet.clear();
@@ -1017,20 +1025,21 @@ document.getElementById('btnHint2').addEventListener('click', () => {
   hintSet = res.map; lastReasons = res.reasons; lastRaw = res.raw;
   render();
   msg(hintSet.size
-    ? `ヒント2: 今の数字だけで決まるマスが ${hintSet.size} か所あります（黄色いマス）。\nそのうち1つを選んでヒント3を押すと、理由を説明します。`
-    : 'ヒント2: 今の数字だけで論理で決まるマスはありません。仮置きが必要な局面です（または間違いが混ざっています）。');
+    ? `ヒント1: 今の数字だけで決まるマスが ${hintSet.size} か所あります（黄色いマス）。\nそのうち1つを選んでヒント2を押すと、理由を説明します。`
+    : 'ヒント1: 今の数字だけで論理で決まるマスはありません。仮置きが必要な局面です（または間違いが混ざっています）。');
 });
 const UNIT_NAME = { row: '行', col: '列', box: 'ブロック' };
 const TECH_NAME = { nakedPair: 'ネイキッドペア（候補が2つだけの2マスが、その2数字を占有）', hiddenPair: 'ヒドゥンペア（2数字の置ける場所が同じ2マスだけ）', pointing: 'ポインティング（ブロック内の候補が1行・1列に並ぶ）' };
-document.getElementById('btnHint3').addEventListener('click', () => {
+document.getElementById('btnHint2').addEventListener('click', () => {
   if (hintGuard()) return;
+  markHintUsed('btnHint2');
   if (selected < 0 || !hintSet.has(selected)){
-    msg('ヒント3: 先にヒント2を押し、黄色く光ったマスのどれかを選んでから押してください。');
+    msg('ヒント2: 先にヒント1を押し、黄色く光ったマスのどれかを選んでから押してください。');
     return;
   }
   marksMap.clear(); markBasis.clear(); blockerSet.clear(); cyanSet.clear(); fillSet.clear();
   const info = hintSet.get(selected);
-  // ヒント3を押したら、選択したマス以外の黄色ハイライトは消す（緑と重なって見えなくなるのを防ぐ）
+  // ヒント2を押したら、選択したマス以外の黄色ハイライトは消す（緑と重なって見えなくなるのを防ぐ）
   hintSet = new Map([[selected, info]]);
   const { row, col, box, r, c } = unitOf(selected);
   srcSet.clear();
@@ -1062,7 +1071,7 @@ document.getElementById('btnHint3').addEventListener('click', () => {
       lines.push(`・${d} は ${posName(b)} の ${d} でふさがれる`);
     }
     render();
-    msg(`ヒント3: ${pos}のマスに入るのは ${info.digit} です。候補は ${info.digit} だけです。\n他の数字が入らない根拠は:\n${lines.join('\n')}\n→ ${info.digit} 以外は全部ふさがれているので、このマスは ${info.digit} に決まります。`);
+    msg(`ヒント2: ${pos}のマスに入るのは ${info.digit} です。候補は ${info.digit} だけです。\n他の数字が入らない根拠は:\n${lines.join('\n')}\n→ ${info.digit} 以外は全部ふさがれているので、このマスは ${info.digit} に決まります。`);
   } else if (info.kind === 'hidden'){
     const unitCells = info.unitType === 'row' ? row : info.unitType === 'col' ? col : box;
     const d = info.digit;
@@ -1080,7 +1089,7 @@ document.getElementById('btnHint3').addEventListener('click', () => {
     for (const i of unitCells) if (i !== selected && (givens[i] || values[i]) && !chosenB.some(b => PEERS[i].includes(b))) fillSet.add(i);
     const hasFillCtx = [...fillSet].some(i => !srcSet.has(i));
     render();
-    msg(`ヒント3: ${pos}のマスに入るのは ${d} です。\nこの${UNIT_NAME[info.unitType]}の中で ${d} を置けるマスは、ここだけです。\n他のマスは、緑で示した ${d} と同じ行・列・ブロックに当たるため ${d} が置けません。だから ${d} の置き場所はこのマスに決まります。` + (hasFillCtx ? `\n（破線のマスは、既に埋まっているマスです）` : ''));
+    msg(`ヒント2: ${pos}のマスに入るのは ${d} です。\nこの${UNIT_NAME[info.unitType]}の中で ${d} を置けるマスは、ここだけです。\n他のマスは、緑で示した ${d} と同じ行・列・ブロックに当たるため ${d} が置けません。だから ${d} の置き場所はこのマスに決まります。` + (hasFillCtx ? `\n（破線のマスは、既に埋まっているマスです）` : ''));
   } else {
     // 消去テクニックで決まった場合: 消去の記録を前提まで掘り下げて説明する
     const ex = lastRaw ? buildExplanation(selected, info, lastReasons, lastRaw, boardValues()) : null;
@@ -1094,19 +1103,20 @@ document.getElementById('btnHint3').addEventListener('click', () => {
       }
       render();
       const hasFillCtx = ex.fillCells && [...ex.fillCells].some(ci => !srcSet.has(ci));
-      msg('ヒント3:\n' + ex.text + (hasFillCtx ? '\n（破線のマスは、既に埋まっているマスです）' : ''));
+      msg('ヒント2:\n' + ex.text + (hasFillCtx ? '\n（破線のマスは、既に埋まっているマスです）' : ''));
     } else if (ex){
       render();
-      msg('ヒント3:\n' + ex.text);
+      msg('ヒント2:\n' + ex.text);
     } else {
       render();
-      msg(`ヒント3: ${pos}のマスに入るのは ${info.digit} です（候補の絞り込みで決まります）。`);
+      msg(`ヒント2: ${pos}のマスに入るのは ${info.digit} です（候補の絞り込みで決まります）。`);
     }
   }
 });
-/* ---- ヒント4: 仮置き推奨 ---- */
-document.getElementById('btnHint4').addEventListener('click', () => {
+/* ---- ヒント3: 仮置き推奨 ---- */
+document.getElementById('btnHint3').addEventListener('click', () => {
   if (hintGuard()) return;
+  markHintUsed('btnHint3');
   const v = boardValues();
   const cand = computeCand(v);
   // 盤面から直接分かる行き詰まり（候補ゼロ／重複）があるときは、仮置き推奨より先にそちらを知らせる
@@ -1118,16 +1128,16 @@ document.getElementById('btnHint4').addEventListener('click', () => {
     for (const i of u.cells){ if (v[i]){ if (seen & bit(v[i])) hasDup = true; seen |= bit(v[i]); } }
   }
   if (zeroNames.length || hasDup){
-    msg(`ヒント4: 盤面が行き詰まっています（解なし）。仮置き推奨の前に、この矛盾を解いてください。\n`
+    msg(`ヒント3: 盤面が行き詰まっています（解なし）。仮置き推奨の前に、この矛盾を解いてください。\n`
       + (zeroNames.length ? `候補が1つも残っていないマス: ${zeroNames.join('、')}。\n` : '')
       + (hasDup ? '同じ行・列・ブロックに同じ数字が重なっています。\n' : '')
-      + 'ヒント2を押すと、原因のマスが濃い赤で表示されます。'
+      + 'ヒント1を押すと、原因のマスが濃い赤で表示されます。'
       + (hypoStack.length ? `仮置き${hypoStack.length}の途中なら、「仮置き${hypoStack.length}を削除」で戻せます。` : ''));
     return;
   }
   const det = findDeterminable(v).map;
   if (det.size){
-    msg(`ヒント4: まだ論理で決まるマスが ${det.size} 件あります（ヒント2）。全部埋めてから仮置きするのがおすすめです。`);
+    msg(`ヒント3: まだ論理で決まるマスが ${det.size} 件あります（ヒント1）。全部埋めてから仮置きするのがおすすめです。`);
     return;
   }
   // 候補が最も少ないマス（タイブレーク: 埋まったマスに多く囲まれている方）
@@ -1140,12 +1150,12 @@ document.getElementById('btnHint4').addEventListener('click', () => {
       best = i; bestDigits = ds; bestPeers = fp;
     }
   }
-  if (best === -1){ msg('ヒント4: 空きマスがありません。'); return; }
+  if (best === -1){ msg('ヒント3: 空きマスがありません。'); return; }
   guessIdx = best;
   srcSet.clear(); fillSet.clear();
   render();
   const tries = bestDigits.map((d, k) => `${k + 1}番目に ${d}`).join('、');
-  msg(`ヒント4: 論理ではもう進めない局面です。仮置きするなら ${posName(best)} のマスがおすすめです（紫のマス）。\nこのマスは候補が ${bestDigits.join(' と ')} の ${bestDigits.length} つだけなので、試行錯誤の分岐が最小で済みます。\n試す順番: ${tries}。仮置きして進め、矛盾したら「戻す」で戻って次の候補を試してください。`);
+  msg(`ヒント3: 論理ではもう進めない局面です。仮置きするなら ${posName(best)} のマスがおすすめです（紫のマス）。\nこのマスは候補が ${bestDigits.join(' と ')} の ${bestDigits.length} つだけなので、試行錯誤の分岐が最小で済みます。\n試す順番: ${tries}。仮置きして進め、矛盾したら「戻す」で戻って次の候補を試してください。`);
 });
 /* ---- モード切替・問題入力 ---- */
 const modeSel = document.getElementById('modeSel');
@@ -1154,7 +1164,7 @@ function resetBoard(){
   values = new Array(81).fill(0);
   memos = Array.from({ length: 81 }, () => new Set());
   undoStack = []; selected = -1; finished = false; resetHypo();
-  clearHints(); stopTimer();
+  clearHints(); clearHintUsed(); stopTimer();
   document.getElementById('timer').textContent = '0:00';
   document.getElementById('givenInfo').textContent = '';
 }
@@ -1193,13 +1203,13 @@ document.getElementById('btnStartInput').addEventListener('click', () => {
   values = new Array(81).fill(0);
   memos = Array.from({ length: 81 }, () => new Set());
   undoStack = []; selected = -1; finished = false; resetHypo();
-  clearHints();
+  clearHints(); clearHintUsed();
   phase = 'play';
   document.getElementById('givenInfo').textContent = `ヒント数（最初から入っている数字）: ${givens.filter(x => x).length}`;
   startTimer();
   msg(cnt === 1
     ? '問題を受け付けました。解は1つに決まっています。がんばってください。'
-    : '問題を受け付けました。ただし、この問題は解が1つに決まりません（複数の解があります）。ヒント1の間違い判定は、見つかった解の1つを基準にします。');
+    : '問題を受け付けました。ただし、この問題は解が1つに決まりません（複数の解があります）。ヒント4の間違い判定は、見つかった解の1つを基準にします。');
   render();
 });
 /* ---- 新規ゲーム・タイマー ---- */
@@ -1227,7 +1237,7 @@ document.getElementById('btnNew').addEventListener('click', () => {
     values = new Array(81).fill(0);
     memos = Array.from({ length: 81 }, () => new Set());
     undoStack = []; selected = -1; finished = false; resetHypo();
-    clearHints();
+    clearHints(); clearHintUsed();
     document.getElementById('givenInfo').textContent = '';
     msg(`新しい問題です（${levelEl.options[levelEl.selectedIndex].text}）。がんばってください。\n生成にかかった時間: ${((performance.now() - t0) / 1000).toFixed(1)}秒`);
     startTimer();
