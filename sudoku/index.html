@@ -42,8 +42,10 @@
   .memo { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; height: 100%; padding: 2px; }
   .memo span { display: flex; align-items: center; justify-content: center; font-size: clamp(8px, 2.2vw, 11px); color: #9aa7c2; }
   /* 数字パッド */
-  #pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; width: min(92vw, 468px, 48vh); margin: 8px auto 0; }
-  #pad button { font-size: 18px; padding: 9px 0; }
+  #pad { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; width: min(92vw, 468px, 48vh); margin: 8px auto 0; }
+  #pad button { font-size: 16px; padding: 8px 0; }
+  #completeBanner { text-align: center; font-size: 30px; font-weight: 800; color: #ffd23f; background: #2a2410; border: 2px solid #ffd23f; border-radius: 12px; padding: 10px 12px; margin: 4px auto 8px; width: min(92vw, 468px, 48vh); letter-spacing: .05em; }
+  #completeBanner span { display: block; font-size: 15px; font-weight: 400; color: #e8ecf8; margin-top: 2px; }
   .hints { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .hints button { text-align: center; padding: 9px 6px; }
   .hints button.used { background: #1e4633; border-color: #3f9e6b; }
@@ -79,6 +81,8 @@
       <span style="color:#9aa7c2; font-size:13px;">マスを選んで数字を入れ、問題を写してください。重複は赤く表示されます。</span>
     </div>
   </div>
+
+  <div id="completeBanner" style="display:none;">🎉 Complete!<span id="completeTime"></span></div>
 
   <div id="board"></div>
 
@@ -681,11 +685,13 @@ for (let i = 0; i < 81; i++){
   cellEls.push(d);
 }
 const padEl = document.getElementById('pad');
+const padBtns = {};
 for (let d = 1; d <= 9; d++){
   const b = document.createElement('button');
   b.textContent = d;
   b.addEventListener('click', () => inputDigit(d));
   padEl.appendChild(b);
+  padBtns[d] = b;
 }
 const eraseB = document.createElement('button');
 eraseB.textContent = '消';
@@ -722,6 +728,9 @@ function select(i){
 function clearHints(){ errSet.clear(); hintSet.clear(); srcSet.clear(); fillSet.clear(); deadSet.clear(); guessIdx = -1; marksMap.clear(); markBasis.clear(); blockerSet.clear(); cyanSet.clear(); }
 function inputDigit(d){
   if (selected < 0 || finished) return;
+  // その数字が既に9個入っていたら、それ以上は入れない（パッドのグレーアウトと一致させる。メモの取り消しだけは許可）
+  const bv0 = boardValues();
+  if (bv0.filter(x => x === d).length >= 9 && bv0[selected] !== d && !(memoMode && phase !== 'input' && memos[selected].has(d))) return;
   if (phase === 'input'){
     pushUndo();
     givens[selected] = d;
@@ -780,6 +789,7 @@ function pushUndo(){
   if (undoStack.length > 200) undoStack.shift();
 }
 document.getElementById('btnUndo').addEventListener('click', () => {
+  if (finished) return; // 完成後はロック（新しい問題でのみ再開）
   const st = undoStack.pop();
   if (!st) return;
   values = st.values; memos = st.memos;
@@ -817,6 +827,7 @@ document.getElementById('btnHypoStart').addEventListener('click', () => {
   msg(`仮置き${hypoStack.length}を開始しました。この先に入れる数字は色が変わります。\n矛盾したら「仮置き${hypoStack.length}を削除」でこの段だけ戻せます。問題なければ「採用」で確定できます。`);
 });
 document.getElementById('btnHypoAdopt').addEventListener('click', () => {
+  if (finished) return;
   const depth = hypoStack.length;
   if (!depth) return;
   const top = hypoStack.pop();
@@ -834,6 +845,7 @@ document.getElementById('btnHypoAdopt').addEventListener('click', () => {
   msg(`仮置き${depth}を採用しました。${depth - 1 ? `数字は仮置き${depth - 1}の色になりました。` : '数字は通常の色になりました。'}`);
 });
 document.getElementById('btnHypoDrop').addEventListener('click', () => {
+  if (finished) return;
   const depth = hypoStack.length;
   if (!depth) return;
   const top = hypoStack.pop();
@@ -871,6 +883,11 @@ function boardValues(){
   for (let i = 0; i < 81; i++) v[i] = givens[i] || values[i];
   return v;
 }
+function showComplete(t){
+  document.getElementById('completeTime').textContent = `タイム ${t}`;
+  document.getElementById('completeBanner').style.display = '';
+}
+function hideComplete(){ document.getElementById('completeBanner').style.display = 'none'; }
 function checkFinish(){
   const v = boardValues();
   if (v.some(x => !x)) return;
@@ -878,7 +895,8 @@ function checkFinish(){
     finished = true;
     stopTimer();
     const t = document.getElementById('timer').textContent;
-    msg(`🎉 完成です！ タイム ${t}\nお見事でした。`);
+    showComplete(t);
+    msg(`🎉 完成です！ タイム ${t}\nお見事でした。盤面はロックされました。「新しい問題」で次の問題をどうぞ。`);
   } else {
     msg('全部埋まりましたが、間違いがあります。ヒント4で確認できます。');
   }
@@ -938,6 +956,10 @@ function render(){
   }
   updateHypoUI();
   refreshHintButtons();
+  // 9個入った数字のパッドボタンはグレーアウト（間違って入っていても9個使ったら無効）
+  const counts = new Array(10).fill(0);
+  for (const x of v) if (x) counts[x]++;
+  for (let d = 1; d <= 9; d++) if (padBtns[d]) padBtns[d].disabled = counts[d] >= 9;
 }
 /* ---- ヒントボタンの有効・無効（盤面の状態に連動） ---- */
 function refreshHintButtons(){
@@ -1164,7 +1186,7 @@ function resetBoard(){
   values = new Array(81).fill(0);
   memos = Array.from({ length: 81 }, () => new Set());
   undoStack = []; selected = -1; finished = false; resetHypo();
-  clearHints(); clearHintUsed(); stopTimer();
+  clearHints(); clearHintUsed(); hideComplete(); stopTimer();
   document.getElementById('timer').textContent = '0:00';
   document.getElementById('givenInfo').textContent = '';
 }
@@ -1203,7 +1225,7 @@ document.getElementById('btnStartInput').addEventListener('click', () => {
   values = new Array(81).fill(0);
   memos = Array.from({ length: 81 }, () => new Set());
   undoStack = []; selected = -1; finished = false; resetHypo();
-  clearHints(); clearHintUsed();
+  clearHints(); clearHintUsed(); hideComplete();
   phase = 'play';
   document.getElementById('givenInfo').textContent = `ヒント数（最初から入っている数字）: ${givens.filter(x => x).length}`;
   startTimer();
@@ -1237,7 +1259,7 @@ document.getElementById('btnNew').addEventListener('click', () => {
     values = new Array(81).fill(0);
     memos = Array.from({ length: 81 }, () => new Set());
     undoStack = []; selected = -1; finished = false; resetHypo();
-    clearHints(); clearHintUsed();
+    clearHints(); clearHintUsed(); hideComplete();
     document.getElementById('givenInfo').textContent = '';
     msg(`新しい問題です（${levelEl.options[levelEl.selectedIndex].text}）。がんばってください。\n生成にかかった時間: ${((performance.now() - t0) / 1000).toFixed(1)}秒`);
     startTimer();
