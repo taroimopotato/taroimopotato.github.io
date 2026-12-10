@@ -72,7 +72,7 @@
   </div>
 
   <p class="hint">
-    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。音はバーが音符を通過するときに自動で鳴ります。<br>
+    遊び方: スタートすると1小節ぶんのカウントイン（クリック4拍＋数字表示）があってから始まります。カウントイン中も再生バーが本番と同じ速さで左から右へ流れます。最初の1音目は、カウントインの終わり際で少し早めに打っても判定されます。打つと、その手の五線譜の打った位置に判定色のマーカー（Perfect=黄／Good=緑／判定外=グレー）が残り、半小節ほどで消えます。最初の音符より早めに打った場合は、その音符の左側にマーカーが出ます。再生バーが音符に重なる瞬間に、その手のキー（F／J）か下の大きなパッドをタップ。判定は Perfect ±3% / Good ±7%（1小節に対する割合）。音はバーが音符を通過するときに自動で鳴ります。<br>
     分割を4にすると音符の位置は8個（等間隔＋その中間）になり、全部クリックでオン／オフできます。オフの部分は休符で埋められ、つながった休符は長い休符にまとめ直されます。連符になる分割では譜面の上に数字が出ます。<br>
     モードは「エンドレス」と「ミス○回で終了」（回数は変更可）から選べます。ミス回数と残りは上のバーに表示されます。
   </p>
@@ -299,16 +299,17 @@ function onPositions(p){
   for (let j = 0; j < p.grid; j++) if (p.on[j]) out.push(j);
   return out;
 }
-function pushMarker(pi, ph, kind){
+function pushMarker(pi, ph, kind, fracOverride){
   if (!actx || ph < -1) return;
-  hitMarkers.push({ pi, frac: ph - Math.floor(ph), t: actx.currentTime, kind });
+  const frac = (typeof fracOverride === 'number') ? fracOverride : ph - Math.floor(ph);
+  hitMarkers.push({ pi, frac, t: actx.currentTime, kind });
 }
 function tap(pi){
   const p = PARTS[pi];
   flashPad(pi);
   if (!playing) return;
   const ph = phaseNow();
-  if (ph < -0.07){ pushMarker(pi, ph, 'off'); return; } // カウントイン中でも、1音目を早めに打った分は有効にする
+  if (ph < -0.07){ pushMarker(pi, ph, 'off', ph); return; } // 1音目より早い分は、1音目の左側（負の位置）にマーカーを出す
   const cyc = Math.floor(ph);
   let best = null;
   for (const c of [cyc - 1, cyc, cyc + 1]){
@@ -317,13 +318,15 @@ function tap(pi){
       const key = c + ':' + j;
       if (p.judged.has(key)) continue;
       const dt = Math.abs((c + j / p.grid) - ph);
-      if (!best || dt < best.dt) best = { dt, key };
+      if (!best || dt < best.dt) best = { dt, key, j, target: c + j / p.grid };
     }
   }
   if (!best){ pushMarker(pi, ph, 'off'); return; }
-  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); pushMarker(pi, ph, 'perfect'); }
-  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); pushMarker(pi, ph, 'good'); }
-  else pushMarker(pi, ph, 'off');
+  // 1音目（j=0）への早打ちは、右端ではなく1音目の左側にマーカーを出す
+  const earlyFirst = (best.j === 0 && ph < best.target) ? -(best.target - ph) : undefined;
+  if (best.dt <= 0.03){ p.judged.set(best.key, 'perfect'); addScore('perfect'); judgeShow('PERFECT', '#ffd23f'); pushMarker(pi, ph, 'perfect', earlyFirst); }
+  else if (best.dt <= 0.07){ p.judged.set(best.key, 'good'); addScore('good'); judgeShow('GOOD', '#7ae0a3'); pushMarker(pi, ph, 'good', earlyFirst); }
+  else pushMarker(pi, ph, 'off', earlyFirst);
 }
 // 発音とミス判定のスケジューラ
 let lastPhase = -1;
@@ -564,7 +567,7 @@ function draw(){
     hitMarkers = hitMarkers.filter(m => nowT - m.t >= 0 && nowT - m.t <= dur);
     for (const m of hitMarkers){
       const alpha = 1 - (nowT - m.t) / dur;
-      const x = l + m.frac * (r - l);
+      const x = m.frac < 0 ? Math.max(8, l + m.frac * (r - l)) : l + m.frac * (r - l); // 負の位置（1音目の左）は左端で止める
       const top = m.pi === 0 ? TREBLE_TOP : BASS_TOP;
       const col = m.kind === 'perfect' ? '#ffd23f' : m.kind === 'good' ? '#7ae0a3' : '#9aa7c2';
       ctx.save();
