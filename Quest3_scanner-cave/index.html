@@ -45,9 +45,10 @@
     <ul>
       <li><span class="keys">トリガー長押し</span>：スキャン（両手可）／ <span class="keys">グリップ</span>：精密ビーム</li>
       <li><span class="keys">A/X・B/Y</span>：ビーム幅の切替（広・中・狭）</li>
-      <li><span class="keys">左スティック</span>：移動 ／ <span class="keys">右スティック左右</span>：向く（倒した量で速さが変わる）</li>
+      <li><span class="keys">左スティック</span>：移動 ／ <span class="keys">右スティック左右</span>：向く（既定は30°刻みのスナップターン）</li>
       <li><span class="keys">右スティック上下</span>：飛行モードで上昇・下降</li>
-      <li><span class="keys">スティック押し込み</span>：飛行 ⇔ 歩行 の切替（歩行は床に沿って進む）</li>
+      <li><span class="keys">左スティック押し込み</span>：飛行 ⇔ 歩行 の切替（歩行は床に沿って進む）</li>
+      <li><span class="keys">右スティック押し込み</span>：ターン方式の切替（スナップ ⇔ スムーズ）。移動・回転中は酔い対策で視界の周囲が少し絞られる</li>
       <li>点の色は「今の自分からの距離」で変わる。近い＝赤、遠い＝青〜紫。</li>
     </ul>
     <div id="loadmsg">洞窟データを読み込み中…</div>
@@ -427,6 +428,47 @@ const fire = { flames: [], embers: null, emberVel: null, light: null, glow: null
   scene.add(g);
 }
 
+// ---------- コンフォートビネット（移動・回転中だけ視界の周囲を絞る） ----------
+let vigMat = null, vigLevel = 0;
+{
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const cx = cv.getContext('2d');
+  const grad = cx.createRadialGradient(128, 128, 70, 128, 128, 150);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(0.75, 'rgba(0,0,0,0.55)');
+  grad.addColorStop(1, 'rgba(0,0,0,1)');
+  cx.fillStyle = grad; cx.fillRect(0, 0, 256, 256);
+  vigMat = new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(cv), transparent: true, opacity: 0,
+    depthTest: false, depthWrite: false });
+  const vig = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), vigMat);
+  vig.position.z = -0.55;
+  vig.renderOrder = 9999;
+  camera.add(vig);
+}
+
+// 出口の看板（スポーン後方の封鎖地点）と、外に出てしまった時の復帰管理
+const sdH = (() => { const v = new THREE.Vector3(startDir.x, 0, startDir.z).normalize(); return v; })();
+let lastExitMsg = 0, outsideTimer = 0;
+const lastInsideRig = rig.position.clone();
+{
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256;
+  const x = cv.getContext('2d');
+  x.fillStyle = 'rgba(24,12,4,0.94)'; x.fillRect(0, 0, 1024, 256);
+  x.strokeStyle = '#ff9a3c'; x.lineWidth = 10; x.strokeRect(8, 8, 1008, 240);
+  x.fillStyle = '#ffd98a'; x.textAlign = 'center';
+  x.font = 'bold 92px sans-serif';
+  x.fillText('こっちは出口だ。。。', 512, 118);
+  x.font = '44px sans-serif'; x.fillStyle = '#ffb066';
+  x.fillText('この先はスキャン範囲の外です', 512, 196);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.42),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), side: THREE.DoubleSide }));
+  const cp = HDR.caps[0].pos;
+  sign.position.set(cp[0], cp[1], cp[2]);
+  sign.lookAt(SPAWN.x, cp[1], SPAWN.z);
+  scene.add(sign);
+}
+
 // ---------- 点群（色は描画時に自位置からの距離で決定） ----------
 const MAX_POINTS = 400000, SCAN_RANGE = 40;
 const pGeo = new THREE.BufferGeometry();
@@ -659,13 +701,17 @@ function drawWrist(){
   const x = wristCtx;
   x.fillStyle = 'rgba(4,10,16,0.92)'; x.fillRect(0, 0, 512, 224);
   x.strokeStyle = '#57c8ff'; x.lineWidth = 5; x.strokeRect(3, 3, 506, 218);
-  x.fillStyle = '#fff'; x.font = 'bold 44px sans-serif'; x.textAlign = 'left';
-  x.fillText(`水晶 ${crystals.filter(v => v.found).length} / 3`, 24, 56);
-  x.font = '33px sans-serif'; x.fillStyle = '#bfe9ff';
-  x.fillText(`点群 ${pointFilled ? MAX_POINTS : pointCount} 点`, 24, 106);
-  x.fillText(`ビーム: ${BEAMS[beamIdx].name} ／ ${mode === 'fly' ? '飛行' : '歩行'}${portalOpen ? ' ／ ポータル開放' : ''}`, 24, 152);
+  x.fillStyle = '#fff'; x.font = 'bold 42px sans-serif'; x.textAlign = 'left';
+  x.fillText(`水晶 ${crystals.filter(v => v.found).length} / 3`, 24, 50);
+  x.font = '30px sans-serif'; x.fillStyle = '#bfe9ff';
+  x.fillText(`点群 ${pointFilled ? MAX_POINTS : pointCount} 点`, 24, 94);
+  x.fillText(`ビーム: ${BEAMS[beamIdx].name} ／ ${mode === 'fly' ? '飛行' : '歩行'}${portalOpen ? ' ／ ポータル開放' : ''}`, 24, 136);
   x.fillStyle = '#ffd98a';
-  x.fillText(startTime !== null ? `経過 ${fmtTime(performance.now() - startTime)}` : '経過 --:--', 24, 198);
+  x.fillText(startTime !== null ? `経過 ${fmtTime(performance.now() - startTime)}` : '経過 --:--', 24, 176);
+  if (elMsg.textContent){
+    x.font = '25px sans-serif'; x.fillStyle = '#ffe9b0';
+    x.fillText(elMsg.textContent, 24, 210, 464);
+  }
   wristTex.needsUpdate = true; wristDirty = false;
 }
 
@@ -771,10 +817,14 @@ function resolveCollision(){
   if (mode === 'walk') samples.push(new THREE.Vector3(_hw.x, _hw.y - 1.45, _hw.z));
   for (let iter = 0; iter < 2; iter++){
     let pushed = false;
-    for (const p of samples){
+    for (let si2 = 0; si2 < samples.length; si2++){
+      const p = samples[si2];
       const n = nearestSurface(grid, p.x, p.y, p.z, R + 0.35);
       if (n && n.d < R){
-        const vx = p.x - n.x, vy = p.y - n.y, vz = p.z - n.z;
+        let vx = p.x - n.x, vy = p.y - n.y, vz = p.z - n.z;
+        // 歩行時は頭より下のサンプルは水平方向だけに押し出す（床追従との
+        // 喧嘩でブルブルするのを防ぐ。上下は updateWalk が担当）
+        if (mode === 'walk' && si2 > 0) vy = 0;
         const vl = Math.hypot(vx, vy, vz);
         if (vl > 1e-6){
           const push = R - n.d;
@@ -826,13 +876,19 @@ function updateWalk(dt){
   headWorldPos(_hw);
   const t = raycastGrid(grid, _hw.x, _hw.y + 0.4, _hw.z, 0, -1, 0, 30);
   if (t < 0) return; // 床なし（範囲外）: そのまま
-  const floorY = _hw.y + 0.4 - t;
+  let floorY = _hw.y + 0.4 - t;
+  // 進行方向の少し先の床も見て、段差は手前から持ち上がり始める
+  const hvx = velSmooth.x, hvz = velSmooth.z;
+  if (Math.hypot(hvx, hvz) > 0.3){
+    const ta = raycastGrid(grid, _hw.x + hvx * 0.35, _hw.y + 0.4, _hw.z + hvz * 0.35, 0, -1, 0, 30);
+    if (ta > 0) floorY = Math.max(floorY, _hw.y + 0.4 - ta);
+  }
   const localH = camera.position.y > 0.3 ? camera.position.y : 1.6;
   const targetHeadY = floorY + localH;
   const diff = targetHeadY - _hw.y;
   if (diff > 0){
-    // 上り段差・坂: 0.75m までは滑らかに乗り越える
-    if (diff < 0.75){ rig.position.y += diff * Math.min(1, dt * 10); velY = 0; }
+    // 上り段差・坂: 0.9m までは速やかに乗り越える
+    if (diff < 0.9){ rig.position.y += diff * Math.min(1, dt * 14); velY = 0; }
   } else {
     // 下り: 落差が小さければ追従、大きければ落下
     if (diff > -0.75){ rig.position.y += diff * Math.min(1, dt * 10); velY = 0; }
@@ -852,14 +908,24 @@ function toggleMode(){
 }
 
 // ---------- 入力ポーリング（VR） ----------
-const TURN_MAX = 1.75; // rad/s（約100°/秒）
-let turnTarget = 0, turnVel = 0;
+const TURN_MAX = 1.15; // rad/s（約66°/秒、酔い対策で控えめ）
+let turnTarget = 0, turnVel = 0, turnImpulse = 0;
+let turnStyle = 'snap'; // 'snap'（30°刻み・酔いにくい） / 'smooth'（比例角速度）
+let snapPrev = 0;
+const velTarget = new THREE.Vector3(), velSmooth = new THREE.Vector3();
 function applyTurn(dt){
   turnVel += (turnTarget - turnVel) * Math.min(1, dt * 10);
   if (Math.abs(turnVel) > 0.002) snapTurn(turnVel * dt);
 }
+function toggleTurnStyle(){
+  turnStyle = turnStyle === 'snap' ? 'smooth' : 'snap';
+  turnTarget = 0; turnVel = 0;
+  setMsg(turnStyle === 'snap' ? 'ターン: スナップ（30°刻み）。酔いにくい方式。' : 'ターン: スムーズ（倒した量で速さが変わる）。');
+  updateHud();
+}
 function pollGamepads(dt){
   let anyScan = false;
+  velTarget.set(0, 0, 0);
   for (let i = 0; i < 2; i++){
     const src = sources[i];
     triggerHeld[i] = false; squeezeHeld[i] = false;
@@ -872,9 +938,11 @@ function pollGamepads(dt){
       if (now && !beamButtonPrev[key]){ beamIdx = (beamIdx + 1) % BEAMS.length; updateHud(); }
       beamButtonPrev[key] = now;
     }
-    // スティック押し込み（buttons[3]）でモード切替
+    // スティック押し込み（buttons[3]）: 左=飛行/歩行、右=ターン方式
     const mNow = !!(b[3] && b[3].pressed);
-    if (mNow && !modeButtonPrev[i]) toggleMode();
+    if (mNow && !modeButtonPrev[i]){
+      if (src.handedness === 'right') toggleTurnStyle(); else toggleMode();
+    }
     modeButtonPrev[i] = mNow;
     const cone = scanners[i].getObjectByName('beamCone');
     cone.visible = triggerHeld[i];
@@ -885,21 +953,28 @@ function pollGamepads(dt){
       if (mode === 'fly'){
         const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camQ);
         const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camQ);
-        const sp = 2.3 * dt;
-        rig.position.addScaledVector(f, -stickY * sp).addScaledVector(r, stickX * sp);
+        velTarget.addScaledVector(f, -stickY * 2.3).addScaledVector(r, stickX * 2.3);
       } else {
         const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camQ); f.y = 0; f.normalize();
         const r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0));
-        const sp = 2.0 * dt;
-        rig.position.x += (f.x * -stickY + r.x * stickX) * sp;
-        rig.position.z += (f.z * -stickY + r.z * stickX) * sp;
+        velTarget.x += (f.x * -stickY + r.x * stickX) * 2.0;
+        velTarget.z += (f.z * -stickY + r.z * stickX) * 2.0;
       }
     }
     if (src.handedness === 'right'){
-      // スムーズターン: 倒した量に比例した角速度（最大 約100°/秒）
-      turnTarget = Math.abs(stickX) > 0.12 ? -stickX * TURN_MAX : 0;
+      if (turnStyle === 'smooth'){
+        turnTarget = Math.abs(stickX) > 0.12 ? -stickX * TURN_MAX : 0;
+      } else {
+        turnTarget = 0;
+        const now = performance.now();
+        if (Math.abs(stickX) > 0.7 && now - snapPrev > 280){
+          snapTurn(stickX > 0 ? -Math.PI / 6 : Math.PI / 6);
+          turnImpulse = 1;
+          snapPrev = now;
+        }
+      }
       if (mode === 'fly' && Math.abs(stickY) > 0.15){
-        rig.position.y += -stickY * 1.8 * dt;
+        velTarget.y += -stickY * 1.8;
       }
     }
   }
@@ -932,6 +1007,7 @@ function updateDesktop(dt){
   camera.rotation.set(0, 0, 0);
   camera.rotateY(dragYaw); camera.rotateX(dragPitch);
   const q = camera.getWorldQuaternion(new THREE.Quaternion());
+  velTarget.set(0, 0, 0);
   if (mode === 'fly'){
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
     const r = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
@@ -942,7 +1018,7 @@ function updateDesktop(dt){
     if (keysDown['KeyA']) mv.sub(r);
     if (keysDown['KeyE']) mv.y += 1;
     if (keysDown['KeyQ']) mv.y -= 1;
-    if (mv.lengthSq() > 0) rig.position.addScaledVector(mv.normalize(), 3.2 * dt);
+    if (mv.lengthSq() > 0) velTarget.copy(mv.normalize().multiplyScalar(3.0));
   } else {
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q); f.y = 0; f.normalize();
     const r = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), f).normalize();
@@ -952,7 +1028,7 @@ function updateDesktop(dt){
     if (keysDown['KeyA']){ mx += r.x; mz += r.z; }
     if (keysDown['KeyD']){ mx -= r.x; mz -= r.z; }
     const len = Math.hypot(mx, mz);
-    if (len > 0){ rig.position.x += mx / len * 2.2 * dt; rig.position.z += mz / len * 2.2 * dt; }
+    if (len > 0){ velTarget.x = mx / len * 2.2; velTarget.z = mz / len * 2.2; }
   }
   if (mouseScanning && performance.now() - lastScanAt > 33){
     lastScanAt = performance.now();
@@ -1033,6 +1109,8 @@ renderer.setAnimationLoop(() => {
   if (renderer.xr.isPresenting){
     const scanning = pollGamepads(dt);
     applyTurn(dt);
+    velSmooth.lerp(velTarget, Math.min(1, dt * 6));
+    rig.position.addScaledVector(velSmooth, dt);
     if (mode === 'walk') updateWalk(dt);
     resolveCollision();
     if (scanning && performance.now() - lastScanAt > 33){
@@ -1046,10 +1124,57 @@ renderer.setAnimationLoop(() => {
     checkGoal();
   } else {
     updateDesktop(dt);
-    turnTarget = keysDown['ArrowRight'] ? -TURN_MAX : keysDown['ArrowLeft'] ? TURN_MAX : 0;
+    if (turnStyle === 'smooth'){
+      turnTarget = keysDown['ArrowRight'] ? -TURN_MAX : keysDown['ArrowLeft'] ? TURN_MAX : 0;
+    } else {
+      const now = performance.now();
+      if ((keysDown['ArrowRight'] || keysDown['ArrowLeft']) && now - snapPrev > 280){
+        snapTurn(keysDown['ArrowRight'] ? -Math.PI / 6 : Math.PI / 6);
+        turnImpulse = 1; snapPrev = now;
+      }
+    }
     applyTurn(dt);
+    velSmooth.lerp(velTarget, Math.min(1, dt * 6));
+    rig.position.addScaledVector(velSmooth, dt);
     if (mode === 'walk') updateWalk(dt);
     resolveCollision();
+  }
+  // ビネット: 移動と回転の強さに応じて周囲を絞る（止まれば戻る）
+  turnImpulse *= Math.exp(-dt * 5);
+  {
+    const spd = velSmooth.length();
+    const target = Math.min(0.82,
+      (spd / 2.3) * 0.42 + Math.min(Math.abs(turnVel) / TURN_MAX, 1) * 0.5 + turnImpulse * 0.45);
+    vigLevel += (target - vigLevel) * Math.min(1, dt * 7);
+    if (vigMat) vigMat.opacity = vigLevel;
+  }
+  // 出口ガード＋外に出てしまった場合の復帰
+  headWorldPos(_hw);
+  {
+    const backDot = (_hw.x - SPAWN.x) * sdH.x + (_hw.z - SPAWN.z) * sdH.z;
+    if (backDot < -0.55){
+      const push = -0.35 - backDot;
+      rig.position.x += sdH.x * push; rig.position.z += sdH.z * push;
+      velSmooth.multiplyScalar(0.2);
+      if (performance.now() - lastExitMsg > 2500){
+        setMsg('こっちは出口だ。。。');
+        lastExitMsg = performance.now();
+      }
+      headWorldPos(_hw);
+    }
+    const nOut = nearestSurface(grid, _hw.x, _hw.y, _hw.z, 4.5);
+    if (nOut && nOut.d < 1.6){
+      lastInsideRig.copy(rig.position);
+      outsideTimer = 0;
+    } else if (!nOut || nOut.d > 4.0){
+      outsideTimer += dt;
+      if (outsideTimer > 0.5){
+        rig.position.copy(lastInsideRig);
+        velSmooth.set(0, 0, 0);
+        setMsg('洞窟の外に出てしまったので、中に戻したよ');
+        outsideTimer = 0;
+      }
+    } else outsideTimer = 0;
   }
   hudTimer += dt;
   if (hudTimer > 0.4){ hudTimer = 0; updateHud(); }
