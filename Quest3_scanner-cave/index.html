@@ -44,7 +44,7 @@
     洞窟のあちこちに隠れた <b>水晶 3つ</b> を見つけよう。全部見つけると最奥部のポータルが開く。</p>
     <ul>
       <li><span class="keys">トリガー長押し</span>：スキャン（両手可）／ <span class="keys">グリップ</span>：精密ビーム</li>
-      <li><span class="keys">A/X・B/Y</span>：ビーム幅の切替（広・中・狭）</li>
+      <li><span class="keys">A/X</span>：ビーム幅の切替（広・中・狭）／ <span class="keys">B/Y</span>：ヒント（ゴールへの道すじを約10m分、数秒だけ表示）</li>
       <li><span class="keys">左スティック</span>：移動 ／ <span class="keys">右スティック左右</span>：向く（既定は30°刻みのスナップターン）</li>
       <li><span class="keys">右スティック上下</span>：飛行モードで上昇・下降</li>
       <li><span class="keys">左スティック押し込み</span>：飛行 ⇔ 歩行 の切替（歩行は床に沿って進む）</li>
@@ -469,6 +469,67 @@ const lastInsideRig = rig.position.clone();
   scene.add(sign);
 }
 
+// ---------- ヒント（ゴールへの道すじを約10m分だけ表示） ----------
+let hintCount = 0, hintUntil = 0;
+const hintOrbs = [];
+{
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const x = cv.getContext('2d');
+  const grad = x.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,240,200,1)');
+  grad.addColorStop(0.35, 'rgba(255,200,90,0.85)');
+  grad.addColorStop(1, 'rgba(255,170,40,0)');
+  x.fillStyle = grad; x.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(cv);
+  for (let i = 0; i < 28; i++){
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, transparent: true, opacity: 0, depthTest: false, depthWrite: false,
+      blending: THREE.AdditiveBlending }));
+    sp.scale.set(0.24, 0.24, 1);
+    sp.renderOrder = 9998;
+    sp.visible = false;
+    scene.add(sp);
+    hintOrbs.push(sp);
+  }
+}
+const goalIdx = (() => {
+  const g = new THREE.Vector3(...HDR.goal.pos);
+  let bi = 0, bd = 1e18;
+  ROUTE_V.forEach((p, i) => { const d = p.distanceToSquared(g); if (d < bd){ bd = d; bi = i; } });
+  return bi;
+})();
+function showHint(){
+  const head = camera.getWorldPosition(new THREE.Vector3());
+  let bi = 0, bd = 1e18;
+  ROUTE_V.forEach((p, i) => { const d = p.distanceToSquared(head); if (d < bd){ bd = d; bi = i; } });
+  hintCount++;
+  // 現在地に最も近いルート点から、ゴール方向へ約10m分の道すじ
+  let placed = 0, acc = 0;
+  const pts = [ROUTE_V[bi].clone()];
+  for (let i = bi; i < goalIdx && acc < 10; i++){
+    acc += ROUTE_V[i].distanceTo(ROUTE_V[i + 1]);
+    pts.push(ROUTE_V[i + 1].clone());
+  }
+  // ポリライン上に約0.45m間隔で光の玉を置く
+  let seg = 0, segPos = 0;
+  for (let oi = 0; oi < hintOrbs.length; oi++){
+    const want = oi * 0.45;
+    while (seg < pts.length - 1 && segPos + pts[seg].distanceTo(pts[seg + 1]) < want){
+      segPos += pts[seg].distanceTo(pts[seg + 1]);
+      seg++;
+    }
+    if (seg >= pts.length - 1){ hintOrbs[oi].visible = false; continue; }
+    const a = pts[seg], b = pts[seg + 1];
+    const segLen = a.distanceTo(b) || 1;
+    const f = Math.min(1, (want - segPos) / segLen);
+    hintOrbs[oi].position.lerpVectors(a, b, f);
+    hintOrbs[oi].visible = true;
+    placed++;
+  }
+  hintUntil = performance.now() + 6000;
+  setMsg(bi >= goalIdx - 2 ? 'ゴールはすぐそこ！' : 'ヒント: 光の道すじがゴール方向だよ');
+}
+
 // ---------- 点群（色は描画時に自位置からの距離で決定） ----------
 const MAX_POINTS = 400000, SCAN_RANGE = 40;
 const pGeo = new THREE.BufferGeometry();
@@ -813,21 +874,23 @@ function bodyRadius(){ return mode === 'fly' ? FLY_R : WALK_R; }
 function resolveCollision(){
   headWorldPos(_hw);
   const R = bodyRadius();
-  const samples = [_hw, new THREE.Vector3(_hw.x, _hw.y - 0.75, _hw.z)];
-  if (mode === 'walk') samples.push(new THREE.Vector3(_hw.x, _hw.y - 1.45, _hw.z));
+  // サンプルごとに半径を持つ。足元は床の狭い溝でも通れるよう細くする
+  // （実測: 床際の溝は最狭部で余裕0.21mしかない）
+  const samples = [[_hw, R], [new THREE.Vector3(_hw.x, _hw.y - 0.75, _hw.z), R * 0.85]];
+  if (mode === 'walk') samples.push([new THREE.Vector3(_hw.x, _hw.y - 1.45, _hw.z), 0.17]);
   for (let iter = 0; iter < 2; iter++){
     let pushed = false;
     for (let si2 = 0; si2 < samples.length; si2++){
-      const p = samples[si2];
-      const n = nearestSurface(grid, p.x, p.y, p.z, R + 0.35);
-      if (n && n.d < R){
+      const p = samples[si2][0], Rs = samples[si2][1];
+      const n = nearestSurface(grid, p.x, p.y, p.z, Rs + 0.35);
+      if (n && n.d < Rs){
         let vx = p.x - n.x, vy = p.y - n.y, vz = p.z - n.z;
         // 歩行時は頭より下のサンプルは水平方向だけに押し出す（床追従との
         // 喧嘩でブルブルするのを防ぐ。上下は updateWalk が担当）
         if (mode === 'walk' && si2 > 0) vy = 0;
         const vl = Math.hypot(vx, vy, vz);
         if (vl > 1e-6){
-          const push = R - n.d;
+          const push = Rs - n.d;
           rig.position.x += vx / vl * push; rig.position.y += vy / vl * push; rig.position.z += vz / vl * push;
           pushed = true;
         }
@@ -850,8 +913,8 @@ function resolveCollision(){
     }
     if (!pushed) break;
     headWorldPos(_hw);
-    samples[0].copy(_hw); samples[1].set(_hw.x, _hw.y - 0.75, _hw.z);
-    if (samples[2]) samples[2].set(_hw.x, _hw.y - 1.45, _hw.z);
+    samples[0][0].copy(_hw); samples[1][0].set(_hw.x, _hw.y - 0.75, _hw.z);
+    if (samples[2]) samples[2][0].set(_hw.x, _hw.y - 1.45, _hw.z);
   }
   // 押し出してもまだめり込む場合は最後の正常位置へ戻す
   headWorldPos(_hw);
@@ -935,7 +998,10 @@ function pollGamepads(dt){
     squeezeHeld[i] = !!(b[1] && b[1].pressed);
     for (const bi of [4, 5]){
       const key = i * 2 + (bi - 4), now = !!(b[bi] && b[bi].pressed);
-      if (now && !beamButtonPrev[key]){ beamIdx = (beamIdx + 1) % BEAMS.length; updateHud(); }
+      if (now && !beamButtonPrev[key]){
+        if (bi === 4){ beamIdx = (beamIdx + 1) % BEAMS.length; updateHud(); }
+        else showHint(); // B/Y はヒント
+      }
       beamButtonPrev[key] = now;
     }
     // スティック押し込み（buttons[3]）: 左=飛行/歩行、右=ターン方式
@@ -988,6 +1054,7 @@ const keysDown = {};
 addEventListener('keydown', e => {
   keysDown[e.code] = true;
   if (e.code === 'KeyF' && !e.repeat) toggleMode();
+  if (e.code === 'KeyH' && !e.repeat) showHint();
 });
 addEventListener('keyup', e => { keysDown[e.code] = false; });
 renderer.domElement.addEventListener('pointerdown', e => {
@@ -1058,8 +1125,9 @@ enterBtn.textContent = '🥽 VR に入る';
   }catch(_){ enterBtn.textContent = 'VR 対応を確認できませんでした'; }
 })();
 
-// ---------- ゴール判定 ----------
+// ---------- ゴール判定とエンディング ----------
 const _goalCheck = new THREE.Vector3();
+let ending = null;
 function checkGoal(){
   if (!portalOpen || cleared) return;
   headWorldPos(_goalCheck);
@@ -1067,13 +1135,79 @@ function checkGoal(){
     cleared = true; clearAt = performance.now();
     playClear();
     const t = startTime !== null ? fmtTime(clearAt - startTime) : '--:--';
-    setMsg(`🎉 クリア！ タイム ${t}。おつかれさま！ 点群を消してもう一周してもOK。`);
+    setMsg(`🎉 クリア！ タイム ${t}（ヒント ${hintCount}回）。おつかれさま！`);
     for (let k = 0; k < 14; k++){
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, k * (Math.PI * 2 / 14), 0));
       const fake = { getWorldPosition: (v) => v.copy(PORTAL_POS) };
       doScan(fake, q, false);
     }
     updateHud();
+    startEnding();
+  }
+}
+// クリア後: 作った点群の全容が見える位置へ一気に移動して、ゆっくり周回する
+function startEnding(){
+  const n = pointFilled ? MAX_POINTS : pointCount;
+  const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < n; i++){
+    for (let a = 0; a < 3; a++){
+      const v = pPos[i * 3 + a];
+      if (v < mn[a]) mn[a] = v;
+      if (v > mx[a]) mx[a] = v;
+    }
+  }
+  const center = new THREE.Vector3((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2);
+  const radius = Math.max(6, Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2);
+  // 入口側の上空から眺める位置へ
+  const dir = new THREE.Vector3(SPAWN.x - center.x, 0, SPAWN.z - center.z);
+  if (dir.lengthSq() < 1) dir.set(0, 0, 1);
+  dir.normalize();
+  const dist = Math.min(95, Math.max(20, radius * 2.3));
+  const vantage = center.clone().addScaledVector(dir, dist);
+  vantage.y = center.y + radius * 0.55;
+  const toPos = vantage.clone(); toPos.y -= 1.55;
+  const toYaw = Math.atan2(-(center.x - vantage.x), -(center.z - vantage.z));
+  ending = {
+    phase: 'move', t0: performance.now(), dur: 4200,
+    fromPos: rig.position.clone(), toPos,
+    fromYaw: rig.rotation.y, toYaw,
+    center, orbitR: Math.hypot(vantage.x - center.x, vantage.z - center.z),
+    orbitY: toPos.y, orbitAngle: Math.atan2(vantage.x - center.x, vantage.z - center.z),
+  };
+  velSmooth.set(0, 0, 0); velTarget.set(0, 0, 0); turnTarget = 0; turnVel = 0;
+}
+function lerpAngle(a, b, f){
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * f;
+}
+function updateEnding(dt){
+  const e = ending;
+  dragYaw += (0 - dragYaw) * Math.min(1, dt * 2);
+  dragPitch += (-0.10 - dragPitch) * Math.min(1, dt * 2);
+  if (!renderer.xr.isPresenting){
+    camera.position.set(0, 1.55, 0);
+    camera.rotation.set(0, 0, 0);
+    camera.rotateY(dragYaw); camera.rotateX(dragPitch);
+  }
+  if (e.phase === 'move'){
+    const f = Math.min(1, (performance.now() - e.t0) / e.dur);
+    const ease = f < 0.5 ? 4 * f * f * f : 1 - Math.pow(-2 * f + 2, 3) / 2;
+    rig.position.lerpVectors(e.fromPos, e.toPos, ease);
+    rig.position.y += Math.sin(Math.PI * ease) * 3;
+    rig.rotation.y = lerpAngle(e.fromYaw, e.toYaw, ease);
+    pointUniforms.uSize.value = 0.03 + (0.17 - 0.03) * ease;
+    if (f >= 1){
+      e.phase = 'orbit';
+      setMsg('これが君の作った点群の全容だよ。左手首の「VR 終了」でおしまい。');
+    }
+  } else {
+    e.orbitAngle += dt * 0.035;
+    rig.position.x = e.center.x + Math.sin(e.orbitAngle) * e.orbitR;
+    rig.position.z = e.center.z + Math.cos(e.orbitAngle) * e.orbitR;
+    rig.position.y = e.orbitY;
+    rig.rotation.y = Math.atan2(-(e.center.x - rig.position.x), -(e.center.z - rig.position.z));
   }
 }
 
@@ -1106,7 +1240,20 @@ renderer.setAnimationLoop(() => {
   }
   for (const c of crystals) if (c.found){ c.core.rotation.y += dt * 1.2; }
   portalRing.rotation.z += dt * 0.3;
-  if (renderer.xr.isPresenting){
+  // ヒントの光の玉: 脈動しながら消えていく
+  if (hintUntil > 0){
+    const remain = hintUntil - performance.now();
+    if (remain <= 0){ hintUntil = 0; for (const o of hintOrbs) o.visible = false; }
+    else {
+      const fade = Math.min(1, remain / 1500);
+      hintOrbs.forEach((o, i) => {
+        if (o.visible) o.material.opacity = fade * (0.55 + 0.45 * Math.sin(t * 6 - i * 0.7));
+      });
+    }
+  }
+  if (ending){
+    updateEnding(dt);
+  } else if (renderer.xr.isPresenting){
     const scanning = pollGamepads(dt);
     applyTurn(dt);
     velSmooth.lerp(velTarget, Math.min(1, dt * 6));
@@ -1138,19 +1285,21 @@ renderer.setAnimationLoop(() => {
     rig.position.addScaledVector(velSmooth, dt);
     if (mode === 'walk') updateWalk(dt);
     resolveCollision();
+    checkGoal();
   }
   // ビネット: 移動と回転の強さに応じて周囲を絞る（止まれば戻る）
   turnImpulse *= Math.exp(-dt * 5);
   {
     const spd = velSmooth.length();
-    const target = Math.min(0.82,
+    let target = Math.min(0.82,
       (spd / 2.3) * 0.42 + Math.min(Math.abs(turnVel) / TURN_MAX, 1) * 0.5 + turnImpulse * 0.45);
+    if (ending && ending.phase === 'move') target = 0.8; // エンディングの高速移動でも酔いにくく
     vigLevel += (target - vigLevel) * Math.min(1, dt * 7);
     if (vigMat) vigMat.opacity = vigLevel;
   }
-  // 出口ガード＋外に出てしまった場合の復帰
+  // 出口ガード＋外に出てしまった場合の復帰（エンディング中は意図的に外へ出るので無効）
   headWorldPos(_hw);
-  {
+  if (!ending) {
     const backDot = (_hw.x - SPAWN.x) * sdH.x + (_hw.z - SPAWN.z) * sdH.z;
     if (backDot < -0.55){
       const push = -0.35 - backDot;
