@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ライト当てクイズ</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Hiragino Maru Gothic ProN", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    background: radial-gradient(120% 75% at 50% 0%, #1d2b45 0%, #101827 58%, #0a0f1a 100%);
+    color: #f2f6ff;
+    min-height: 100dvh;
+    display: flex;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .app {
+    width: min(100%, 480px);
+    height: 100dvh;
+    padding: max(12px, env(safe-area-inset-top)) 16px max(10px, env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(10px, 2.4dvh, 20px);
+    position: relative;
+  }
+
+  .topbar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .title { font-size: 19px; font-weight: 800; letter-spacing: .04em; }
+  .title .bulb { text-shadow: 0 0 12px #ffd32a; }
+  #soundBtn {
+    font: inherit; font-size: 19px;
+    background: rgba(255,255,255,.07);
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 999px;
+    width: 42px; height: 42px;
+    cursor: pointer; color: #f2f6ff;
+  }
+
+  /* レベル選択 */
+  .levels {
+    display: flex;
+    background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.13);
+    border-radius: 999px;
+    padding: 4px;
+    gap: 4px;
+  }
+  .levels button {
+    font: inherit; font-size: 15px; font-weight: 700;
+    border: none; border-radius: 999px;
+    padding: 8px 18px;
+    background: transparent; color: #a9b8cf;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .levels button.active { background: #ffd32a; color: #4a3800; }
+
+  .progress { font-size: 17px; letter-spacing: .18em; color: #ffd32a; min-height: 1.3em; }
+  .progress .dim { color: rgba(255,255,255,.22); }
+
+  .question {
+    font-size: clamp(30px, 8.6vw, 40px);
+    font-weight: 800;
+    text-align: center;
+    line-height: 1.25;
+    min-height: 1.3em;
+  }
+  .question .target {
+    color: #ffd32a;
+    font-size: 1.35em;
+    text-shadow: 0 0 16px rgba(255, 211, 42, .55);
+    padding: 0 .06em;
+  }
+
+  /* ライト */
+  .lights {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    gap: clamp(6px, 2.2vw, 14px);
+  }
+  .lightWrap {
+    flex: 1;
+    max-width: 76px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+  }
+  .lightWrap.hidden { display: none; }
+  .lightWrap.c1  { --c: #ff5d73; }
+  .lightWrap.c2  { --c: #ff9f43; }
+  .lightWrap.c4  { --c: #ffd32a; }
+  .lightWrap.c8  { --c: #2ed573; }
+  .lightWrap.c16 { --c: #38c8ff; }
+  .lightWrap.c32 { --c: #b678ff; }
+  .light {
+    appearance: none;
+    padding: 0;
+    width: min(100%, 66px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 3px solid var(--c);
+    background: radial-gradient(circle at 42% 38%, rgba(255,255,255,.10) 0%, #141e2e 62%, #0d1420 100%);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background .09s linear, box-shadow .09s linear, transform .09s linear;
+    position: relative;
+  }
+  .light::after { content: ""; position: absolute; inset: -7px; border-radius: 50%; }
+  .light:active:not(:disabled) { transform: scale(.93); }
+  .light.on {
+    background: radial-gradient(circle at 42% 36%, #ffffff 0%, var(--c) 55%, var(--c) 100%);
+    box-shadow:
+      0 0 10px var(--c),
+      0 0 26px var(--c),
+      0 0 48px var(--c);
+  }
+  .light:disabled { cursor: default; opacity: 1; }
+  .light.hinting { animation: hint-pulse .5s ease-in-out 3 alternate; }
+  @keyframes hint-pulse {
+    from { transform: scale(1); }
+    to   { transform: scale(1.16); box-shadow: 0 0 0 6px rgba(255,255,255,.35), 0 0 30px var(--c); }
+  }
+  .weight { font-size: 20px; font-weight: 800; color: var(--c); }
+
+  /* 回答エリア（合計表示／選択肢） */
+  .answerArea {
+    width: 100%;
+    min-height: 78px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sum {
+    font-size: 24px; font-weight: 800;
+    background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 16px;
+    padding: 13px 30px;
+  }
+  .sum .num { color: #7ee0ff; font-size: 1.25em; padding: 0 .08em; }
+  .sum.over .num { color: #ff7b8a; }
+  .sum.hidden, .choices.hidden { display: none; }
+  .choices { display: flex; gap: 12px; width: 100%; justify-content: center; }
+  .choices button {
+    font: inherit;
+    flex: 1; max-width: 130px;
+    font-size: 30px; font-weight: 800;
+    padding: 14px 0;
+    border-radius: 16px;
+    border: 2px solid rgba(126, 224, 255, .45);
+    background: rgba(56, 200, 255, .10);
+    color: #eaf7ff;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .choices button:active:not(:disabled) { background: rgba(56, 200, 255, .28); }
+  .choices button.wrong { animation: shake .32s ease-in-out; border-color: #ff7b8a; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-6px); }
+    75% { transform: translateX(6px); }
+  }
+
+  .message {
+    font-size: 21px; font-weight: 800;
+    min-height: 1.45em;
+    text-align: center;
+    color: #ffe27a;
+  }
+  .message small { display: block; font-size: 15px; color: #a9b8cf; font-weight: 600; margin-top: 2px; }
+
+  .subBtns { display: flex; gap: 12px; }
+  .subBtns button {
+    font: inherit; font-size: 16px; font-weight: 700;
+    padding: 11px 24px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.22);
+    background: rgba(255,255,255,.07);
+    color: #f2f6ff;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .subBtns button:active { background: rgba(255,255,255,.16); }
+
+  .build { font-size: 11px; color: #54657c; }
+
+  /* クリア画面 */
+  .clearOverlay {
+    position: absolute; inset: 0;
+    background: rgba(8, 12, 22, .88);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    text-align: center;
+    padding: 24px;
+    z-index: 5;
+  }
+  .clearOverlay.show { display: flex; }
+  .clearOverlay .big { font-size: 40px; font-weight: 800; color: #ffd32a; text-shadow: 0 0 24px rgba(255,211,42,.6); }
+  .clearOverlay .stars { font-size: 30px; letter-spacing: .14em; color: #ffd32a; }
+  .clearOverlay .stars .dim { color: rgba(255,255,255,.22); }
+  .clearOverlay button {
+    font: inherit; font-size: 19px; font-weight: 800;
+    padding: 14px 34px;
+    border-radius: 999px; border: none;
+    background: #ffd32a; color: #4a3800;
+    cursor: pointer; touch-action: manipulation;
+    min-width: 230px;
+  }
+  .clearOverlay button.secondary {
+    background: rgba(255,255,255,.10); color: #f2f6ff;
+    border: 1px solid rgba(255,255,255,.25);
+  }
+
+  /* 紙吹雪 */
+  #confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 4; }
+  #confetti span {
+    position: absolute;
+    top: -16px;
+    width: 9px; height: 14px;
+    border-radius: 2px;
+    animation: fall 1.5s ease-in forwards;
+  }
+  @keyframes fall {
+    to { transform: translate(var(--drift), 105dvh) rotate(680deg); opacity: .15; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .light.hinting, .choices button.wrong { animation: none; }
+    #confetti { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="confetti"></div>
+
+  <div class="topbar">
+    <div class="title"><span class="bulb">💡</span> ライト当てクイズ</div>
+    <button type="button" id="soundBtn" aria-label="音のオン・オフ">🔊</button>
+  </div>
+
+  <div class="levels" id="levels">
+    <button type="button" data-level="1" class="active">レベル1</button>
+    <button type="button" data-level="2">レベル2</button>
+    <button type="button" data-level="3">レベル3</button>
+  </div>
+
+  <div class="progress" id="progress"></div>
+  <div class="question" id="question"></div>
+
+  <div class="lights" id="lights">
+    <div class="lightWrap"><button type="button" class="light" aria-label="ライト"></button><div class="weight"></div></div>
+    <div class="lightWrap"><button type="button" class="light" aria-label="ライト"></button><div class="weight"></div></div>
+    <div class="lightWrap"><button type="button" class="light" aria-label="ライト"></button><div class="weight"></div></div>
+    <div class="lightWrap"><button type="button" class="light" aria-label="ライト"></button><div class="weight"></div></div>
+    <div class="lightWrap"><button type="button" class="light" aria-label="ライト"></button><div class="weight"></div></div>
+    <div class="lightWrap"><button type="button" class="light" aria-label="ライト"></button><div class="weight"></div></div>
+  </div>
+
+  <div class="answerArea">
+    <div class="sum" id="sumBox">いま <span class="num" id="sumNum">0</span></div>
+    <div class="choices hidden" id="choices">
+      <button type="button"></button>
+      <button type="button"></button>
+      <button type="button"></button>
+    </div>
+  </div>
+
+  <div class="message" id="message"></div>
+
+  <div class="subBtns">
+    <button type="button" id="hintBtn">💡 ヒント</button>
+    <button type="button" id="restartBtn">はじめから</button>
+  </div>
+
+  <div class="build">build 2026-12-11</div>
+
+  <div class="clearOverlay" id="clearOverlay">
+    <div class="big">🎉 すごい！ クリア！</div>
+    <div class="stars" id="clearStars"></div>
+    <button type="button" id="nextLevelBtn">つぎのレベルへ</button>
+    <button type="button" id="againBtn" class="secondary">もういちど</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const wraps = Array.from(document.querySelectorAll(".lightWrap"));
+const lights = Array.from(document.querySelectorAll(".light"));
+const weightLabels = Array.from(document.querySelectorAll(".weight"));
+const choiceBtns = Array.from(document.querySelectorAll("#choices button"));
+const levelBtns = Array.from(document.querySelectorAll("#levels button"));
+
+const LEVELS = {
+  1: [8, 4, 2, 1],
+  2: [16, 8, 4, 2, 1],
+  3: [32, 16, 8, 4, 2, 1]
+};
+const TOTAL = 10;
+
+let level = 1;
+let weights = LEVELS[1];
+let on = [];              // 各ライトのオン・オフ
+let mode = "make";        // "make" = 目標を作る / "read" = ライトを読む
+let target = 0;
+let qIndex = 0;           // 何問目か（0始まり）
+let stars = 0;
+let locked = false;       // 正解後の待ち時間中
+let lastTarget = -1;
+let soundOn = true;
+
+const maxVal = () => weights.reduce((a, b) => a + b, 0);
+const sum = () => weights.reduce((a, w, i) => a + (on[i] ? w : 0), 0);
+const rand = n => Math.floor(Math.random() * n);
+
+function render() {
+  wraps.forEach((wrap, i) => {
+    const used = i < weights.length;
+    wrap.classList.toggle("hidden", !used);
+    if (!used) return;
+    for (const c of ["c1","c2","c4","c8","c16","c32"]) wrap.classList.remove(c);
+    wrap.classList.add("c" + weights[i]);
+    weightLabels[i].textContent = weights[i];
+    lights[i].classList.toggle("on", !!on[i]);
+    lights[i].disabled = locked || mode === "read";
+    lights[i].setAttribute("aria-label", weights[i] + "のライト");
+    lights[i].setAttribute("aria-pressed", on[i] ? "true" : "false");
+  });
+  $("sumBox").classList.toggle("hidden", mode !== "make");
+  $("choices").classList.toggle("hidden", mode !== "read");
+  if (mode === "make") {
+    $("sumNum").textContent = sum();
+    $("sumBox").classList.toggle("over", sum() > target);
+  }
+  let prog = "";
+  for (let i = 0; i < TOTAL; i++) {
+    prog += i < stars ? "★" : '<span class="dim">☆</span>';
+  }
+  $("progress").innerHTML = prog;
+}
+
+function newQuestion() {
+  locked = false;
+  // 作る問題と読む問題を交互に出す
+  mode = (qIndex % 2 === 0) ? "make" : "read";
+  do { target = 1 + rand(maxVal()); } while (target === lastTarget);
+  lastTarget = target;
+  on = weights.map(w => mode === "read" && (target & w) !== 0);
+  $("message").innerHTML = "";
+  if (mode === "make") {
+    $("question").innerHTML = '<span class="target">' + target + "</span> を作ろう！";
+  } else {
+    $("question").textContent = "これは いくつ？";
+    const opts = new Set([target]);
+    while (opts.size < 3) {
+      const d = [1, 2, 4, 8, 16][rand(5)] * (Math.random() < 0.5 ? -1 : 1);
+      const v = target + d;
+      if (v > 0 && v <= maxVal()) opts.add(v);
+    }
+    const arr = Array.from(opts).sort(() => Math.random() - 0.5);
+    choiceBtns.forEach((b, i) => {
+      b.textContent = arr[i];
+      b.disabled = false;
+      b.classList.remove("wrong");
+    });
+  }
+  render();
+}
+
+function correct() {
+  locked = true;
+  stars++;
+  const breakdown = weights.filter((w, i) => on[i]).join("＋");
+  $("message").innerHTML = "せいかい！ 🎉<small>" + breakdown + " ＝ " + target + "</small>";
+  fanfare();
+  confetti(stars >= TOTAL ? 70 : 26);
+  if (navigator.vibrate) navigator.vibrate(60);
+  render();
+  setTimeout(() => {
+    qIndex++;
+    if (qIndex >= TOTAL) showClear();
+    else newQuestion();
+  }, 1500);
+}
+
+function showClear() {
+  let s = "";
+  for (let i = 0; i < TOTAL; i++) s += i < stars ? "★" : '<span class="dim">☆</span>';
+  $("clearStars").innerHTML = s;
+  $("nextLevelBtn").style.display = level < 3 ? "" : "none";
+  $("clearOverlay").classList.add("show");
+  fanfare(true);
+}
+
+function startSet(lv) {
+  level = lv;
+  weights = LEVELS[lv];
+  qIndex = 0;
+  stars = 0;
+  lastTarget = -1;
+  levelBtns.forEach(b => b.classList.toggle("active", Number(b.dataset.level) === lv));
+  $("clearOverlay").classList.remove("show");
+  newQuestion();
+}
+
+lights.forEach((btn, i) => {
+  btn.addEventListener("click", () => {
+    if (locked || mode !== "make" || i >= weights.length) return;
+    on[i] = !on[i];
+    pop(weights[i], on[i]);
+    render();
+    if (sum() === target) correct();
+    else if (sum() > target) $("message").textContent = "大きすぎるよ。どれか消してみて";
+    else $("message").innerHTML = "";
+  });
+});
+
+choiceBtns.forEach(btn => {
+  btn.addEventListener("click", () => {
+    if (locked) return;
+    if (Number(btn.textContent) === target) {
+      correct();
+    } else {
+      btn.classList.remove("wrong");
+      void btn.offsetWidth;      // アニメーションを最初から
+      btn.classList.add("wrong");
+      $("message").textContent = "ちがうよ、もういちど！";
+      buzz();
+    }
+  });
+});
+
+$("hintBtn").addEventListener("click", () => {
+  if (locked) return;
+  if (mode === "make") {
+    // 目標に一番近い、まだ点いていない大きいライトを光らせる
+    const remain = target - sum();
+    let idx = -1;
+    if (remain > 0) {
+      for (let i = 0; i < weights.length; i++) {
+        if (!on[i] && weights[i] <= remain) { idx = i; break; }
+      }
+    } else {
+      // 大きすぎる場合は、消すと近づくライト
+      for (let i = weights.length - 1; i >= 0; i--) {
+        if (on[i]) { idx = i; break; }
+      }
+    }
+    if (idx >= 0) {
+      lights[idx].classList.remove("hinting");
+      void lights[idx].offsetWidth;
+      lights[idx].classList.add("hinting");
+      $("message").textContent = remain > 0
+        ? weights[idx] + " のライトを点けてみて"
+        : weights[idx] + " のライトを消してみて";
+    }
+  } else {
+    const parts = weights.filter((w, i) => on[i]);
+    $("message").innerHTML = "点いてるライトを足してみて<small>" + parts.join("＋") + " ＝ ？</small>";
+  }
+});
+
+levelBtns.forEach(b => b.addEventListener("click", () => startSet(Number(b.dataset.level))));
+$("restartBtn").addEventListener("click", () => startSet(level));
+$("againBtn").addEventListener("click", () => startSet(level));
+$("nextLevelBtn").addEventListener("click", () => startSet(Math.min(3, level + 1)));
+$("soundBtn").addEventListener("click", () => {
+  soundOn = !soundOn;
+  $("soundBtn").textContent = soundOn ? "🔊" : "🔇";
+});
+
+// ===== 音 =====
+let audioCtx = null;
+function tone(freq, t0, dur, vol) {
+  if (!soundOn) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = "sine";
+    o.frequency.value = freq;
+    const t = audioCtx.currentTime + t0;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t); o.stop(t + dur + 0.05);
+  } catch (e) { /* 音が出なくても遊べる */ }
+}
+function pop(weight, turningOn) {
+  // 大きいライトほど低い音、小さいライトほど高い音
+  const base = 880 / Math.sqrt(weight);
+  tone(turningOn ? base * 1.5 : base, 0, 0.16, 0.16);
+}
+function fanfare(big) {
+  const notes = big ? [523, 659, 784, 1047, 784, 1047] : [659, 784, 1047];
+  notes.forEach((f, i) => tone(f, i * 0.11, 0.32, 0.18));
+}
+function buzz() { tone(196, 0, 0.22, 0.12); }
+
+// ===== 紙吹雪 =====
+function confetti(n) {
+  const box = $("confetti");
+  const colors = ["#ff5d73", "#ff9f43", "#ffd32a", "#2ed573", "#38c8ff", "#b678ff"];
+  for (let i = 0; i < n; i++) {
+    const s = document.createElement("span");
+    s.style.left = Math.random() * 100 + "%";
+    s.style.background = colors[rand(colors.length)];
+    s.style.animationDelay = (Math.random() * 0.35) + "s";
+    s.style.setProperty("--drift", (Math.random() * 160 - 80) + "px");
+    box.appendChild(s);
+  }
+  setTimeout(() => { box.innerHTML = ""; }, 2200);
+}
+
+startSet(1);
+</script>
+</body>
+</html>
