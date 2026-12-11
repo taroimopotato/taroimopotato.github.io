@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2進数タイマー</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    background: #101418;
+    color: #eef2f5;
+    min-height: 100dvh;
+    display: flex;
+    justify-content: center;
+  }
+  .app {
+    width: min(100%, 480px);
+    height: 100dvh;
+    padding: max(10px, env(safe-area-inset-top)) 16px max(10px, env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: clamp(6px, 1.4dvh, 14px);
+  }
+
+  /* モード切替（ラジオボタン、1行） */
+  .mode {
+    display: flex;
+    justify-content: center;
+    gap: 28px;
+    padding: 4px 0 2px;
+    font-size: clamp(16px, 4.6vw, 19px);
+  }
+  .mode label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    padding: 4px 2px;
+    color: #aeb9c2;
+  }
+  .mode input[type="radio"] {
+    appearance: none;
+    width: 20px; height: 20px;
+    margin: 0;
+    border: 2px solid #6b7885;
+    border-radius: 50%;
+    display: grid;
+    place-content: center;
+    cursor: pointer;
+    flex: none;
+  }
+  .mode input[type="radio"]::before {
+    content: "";
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: #4cc2ff;
+    transform: scale(0);
+    transition: transform .12s ease;
+  }
+  .mode input[type="radio"]:checked { border-color: #4cc2ff; }
+  .mode input[type="radio"]:checked::before { transform: scale(1); }
+  .mode label:has(input:checked) { color: #eef2f5; font-weight: 600; }
+
+  /* 時刻表示 h m s（入力可） */
+  .time {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 2px;
+    background: #1a2129;
+    border: 1px solid #2b3540;
+    border-radius: 16px;
+    padding: clamp(6px, 1.6dvh, 14px) 8px;
+  }
+  .time .field {
+    display: inline-flex;
+    align-items: baseline;
+  }
+  .time input {
+    width: 2.05em;
+    font: inherit;
+    font-size: clamp(40px, 13vw, 58px);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    color: #eef2f5;
+    background: transparent;
+    border: none;
+    border-bottom: 3px solid transparent;
+    border-radius: 8px 8px 0 0;
+    padding: 0 2px;
+    outline: none;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  .time input::-webkit-outer-spin-button,
+  .time input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .time input.selected {
+    background: #243140;
+    border-bottom-color: #4cc2ff;
+  }
+  .time input:disabled { color: #eef2f5; opacity: 1; }
+  .time .unit {
+    font-size: clamp(20px, 6vw, 27px);
+    color: #8fa0ae;
+    margin-right: 6px;
+  }
+  .time .unit:last-child { margin-right: 0; }
+  .app.finished .time { animation: flash .55s ease-in-out 6 alternate; }
+  @keyframes flash {
+    from { background: #1a2129; }
+    to   { background: #5a3b12; border-color: #ffb340; }
+  }
+
+  /* 秒 / 2進数 / 16進数 */
+  .rows {
+    background: #161d25;
+    border: 1px solid #27313c;
+    border-radius: 16px;
+    padding: clamp(6px, 1.4dvh, 12px) 16px;
+    display: flex;
+    flex-direction: column;
+    gap: clamp(3px, .9dvh, 8px);
+  }
+  .row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-height: 1.45em;
+  }
+  .row .label {
+    flex: none;
+    width: 4.6em;
+    font-size: clamp(13px, 3.8vw, 15px);
+    color: #8fa0ae;
+    text-align: right;
+  }
+  .row .value {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(19px, 5.6vw, 24px);
+    letter-spacing: .04em;
+    word-break: break-all;
+    line-height: 1.25;
+  }
+  .row.binary .value { color: #7ee0a3; }
+  .row.hex .value { color: #ffc46b; }
+  .row .suffix { font-size: .72em; color: #8fa0ae; margin-left: .35em; }
+
+  .hint {
+    text-align: center;
+    font-size: 12.5px;
+    color: #71808d;
+    margin: -2px 0;
+  }
+  .app.running .hint { visibility: hidden; }
+
+  /* 電卓風数字ボタン */
+  .pad {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: clamp(6px, 1.2dvh, 10px);
+    min-height: 0;
+  }
+  .pad button, .controls button {
+    font: inherit;
+    border: 1px solid #2b3540;
+    border-radius: 14px;
+    background: #1e2731;
+    color: #eef2f5;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  .pad button {
+    font-size: clamp(24px, 7vw, 32px);
+    font-weight: 600;
+    min-height: 44px;
+  }
+  .pad button:active:not(:disabled) { background: #2c3a48; }
+  .pad button:disabled { opacity: .35; cursor: default; }
+  .pad button.sub { font-size: clamp(19px, 5.6vw, 24px); color: #aeb9c2; }
+
+  /* スタート / リセット */
+  .controls {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: clamp(6px, 1.2dvh, 10px);
+  }
+  .controls button {
+    font-size: clamp(18px, 5.2vw, 21px);
+    font-weight: 700;
+    padding: clamp(11px, 2dvh, 16px) 8px;
+  }
+  #startBtn { background: #0e5f8a; border-color: #1283bd; }
+  #startBtn:active { background: #0a4c6e; }
+  #startBtn.pause { background: #8a5a0e; border-color: #bd7d12; }
+  #resetBtn:active { background: #2c3a48; }
+
+  .build {
+    text-align: center;
+    font-size: 11px;
+    color: #4d5a66;
+  }
+
+  /* 背の低い画面でも1画面に収める */
+  @media (max-height: 620px) {
+    .time input { font-size: 36px; }
+    .row .value { font-size: 17px; }
+    .hint { display: none; }
+    .pad button { min-height: 38px; font-size: 22px; }
+    .controls button { padding: 9px 8px; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <div class="mode" role="radiogroup" aria-label="モード切替">
+    <label><input type="radio" name="mode" value="timer" checked>タイマー</label>
+    <label><input type="radio" name="mode" value="stopwatch">ストップウォッチ</label>
+  </div>
+
+  <div class="time" id="timeBox">
+    <span class="field"><input id="inH" type="text" inputmode="numeric" autocomplete="off" aria-label="時間"><span class="unit">h</span></span>
+    <span class="field"><input id="inM" type="text" inputmode="numeric" autocomplete="off" aria-label="分"><span class="unit">m</span></span>
+    <span class="field"><input id="inS" type="text" inputmode="numeric" autocomplete="off" aria-label="秒"><span class="unit">s</span></span>
+  </div>
+
+  <div class="rows">
+    <div class="row"><span class="label">秒数</span><span class="value" id="secVal">0<span class="suffix">秒</span></span></div>
+    <div class="row binary"><span class="label">2進数</span><span class="value" id="binVal">0</span></div>
+    <div class="row hex"><span class="label">16進数</span><span class="value" id="hexVal">0x0</span></div>
+  </div>
+
+  <div class="hint">h・m・s をタップして、数字ボタンで入力</div>
+
+  <div class="pad" id="pad">
+    <button type="button" data-digit="7">7</button>
+    <button type="button" data-digit="8">8</button>
+    <button type="button" data-digit="9">9</button>
+    <button type="button" data-digit="4">4</button>
+    <button type="button" data-digit="5">5</button>
+    <button type="button" data-digit="6">6</button>
+    <button type="button" data-digit="1">1</button>
+    <button type="button" data-digit="2">2</button>
+    <button type="button" data-digit="3">3</button>
+    <button type="button" class="sub" id="clearBtn">C</button>
+    <button type="button" data-digit="0">0</button>
+    <button type="button" class="sub" id="backBtn" aria-label="1文字消す">⌫</button>
+  </div>
+
+  <div class="controls">
+    <button type="button" id="startBtn">スタート</button>
+    <button type="button" id="resetBtn">リセット</button>
+  </div>
+
+  <div class="build">build 2026-12-11</div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const app = $("app"), startBtn = $("startBtn"), resetBtn = $("resetBtn");
+const inputs = { h: $("inH"), m: $("inM"), s: $("inS") };
+const maxLen = { h: 3, m: 2, s: 2 };
+
+// 状態はモードごとに保持する
+const state = {
+  mode: "timer",
+  timer:     { setSec: 300, remainMs: 300000, running: false, endAt: 0, finished: false },
+  stopwatch: { elapsedMs: 0, running: false, startAt: 0 }
+};
+let selected = "m";       // 数字ボタンの入力先
+let entryBuf = "";        // 選択直後の最初の数字で置き換えるためのバッファ
+let timerId = null;
+let wakeLock = null;
+
+const cur = () => state[state.mode];
+const isRunning = () => cur().running;
+
+function displaySec() {
+  if (state.mode === "timer") {
+    const ms = state.timer.running
+      ? Math.max(0, state.timer.endAt - performance.now())
+      : state.timer.remainMs;
+    return ms <= 0 ? 0 : Math.ceil(ms / 1000);
+  }
+  const ms = state.stopwatch.running
+    ? state.stopwatch.elapsedMs + (performance.now() - state.stopwatch.startAt)
+    : state.stopwatch.elapsedMs;
+  return Math.floor(ms / 1000);
+}
+
+function group4(bin) {
+  // 右から4桁ずつ区切る（16進数と対応が取りやすい）
+  let out = "";
+  for (let i = bin.length; i > 0; i -= 4) {
+    out = bin.slice(Math.max(0, i - 4), i) + (out ? " " + out : "");
+  }
+  return out;
+}
+
+function render() {
+  const sec = displaySec();
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  // 直接入力中の欄は上書きしない（90分などの途中入力を壊さない）
+  for (const [k, v] of [["h", h], ["m", m], ["s", s]]) {
+    if (document.activeElement !== inputs[k]) inputs[k].value = String(v);
+    inputs[k].classList.toggle("selected", k === selected && !isRunning());
+    inputs[k].disabled = isRunning();
+  }
+  $("secVal").innerHTML = sec.toLocaleString("ja-JP") + '<span class="suffix">秒</span>';
+  $("binVal").textContent = group4(sec.toString(2));
+  $("hexVal").textContent = "0x" + sec.toString(16).toUpperCase();
+
+  app.classList.toggle("running", isRunning());
+  app.classList.toggle("finished", state.mode === "timer" && state.timer.finished);
+  document.querySelectorAll("#pad button").forEach(b => b.disabled = isRunning());
+  startBtn.textContent = isRunning() ? "一時停止"
+    : (state.mode === "timer" && state.timer.finished) ? "もう一度"
+    : (displaySec() > 0 && startedOnce()) ? "再開" : "スタート";
+  startBtn.classList.toggle("pause", isRunning());
+}
+function startedOnce() {
+  return state.mode === "timer"
+    ? state.timer.remainMs < state.timer.setSec * 1000
+    : state.stopwatch.elapsedMs > 0;
+}
+
+// 入力された h/m/s を現在の値として取り込む
+function applyInputs() {
+  const num = k => {
+    const v = parseInt(String(inputs[k].value).replace(/\D/g, ""), 10);
+    return Number.isFinite(v) ? v : 0;
+  };
+  const total = num("h") * 3600 + num("m") * 60 + num("s");
+  if (state.mode === "timer") {
+    state.timer.setSec = total;
+    state.timer.remainMs = total * 1000;
+    state.timer.finished = false;
+  } else {
+    state.stopwatch.elapsedMs = total * 1000;
+  }
+}
+
+function selectField(k) {
+  selected = k;
+  entryBuf = "";
+  render();
+}
+for (const k of ["h", "m", "s"]) {
+  inputs[k].addEventListener("focus", () => { selectField(k); inputs[k].select(); });
+  inputs[k].addEventListener("click", () => selectField(k));
+  inputs[k].addEventListener("input", () => {
+    inputs[k].value = inputs[k].value.replace(/\D/g, "").slice(0, maxLen[k]);
+    entryBuf = inputs[k].value;
+    if (!isRunning()) { applyInputs(); render(); }
+  });
+  inputs[k].addEventListener("blur", () => { if (!isRunning()) { applyInputs(); render(); } });
+}
+
+// 電卓風数字ボタン
+document.querySelectorAll("#pad [data-digit]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    if (isRunning()) return;
+    if (entryBuf.length >= maxLen[selected]) return;
+    entryBuf = (entryBuf === "0" ? "" : entryBuf) + btn.dataset.digit;
+    inputs[selected].value = entryBuf;
+    applyInputs();
+    render();
+  });
+});
+$("backBtn").addEventListener("click", () => {
+  if (isRunning()) return;
+  entryBuf = entryBuf.slice(0, -1);
+  inputs[selected].value = entryBuf === "" ? "0" : entryBuf;
+  applyInputs();
+  render();
+});
+$("clearBtn").addEventListener("click", () => {
+  if (isRunning()) return;
+  entryBuf = "";
+  inputs.h.value = inputs.m.value = inputs.s.value = "0";
+  applyInputs();
+  render();
+});
+
+// モード切替：走っていたら止めて、それぞれの値は保持
+document.querySelectorAll('input[name="mode"]').forEach(r => {
+  r.addEventListener("change", () => {
+    stopTicker();
+    freeze();
+    state.mode = r.value;
+    entryBuf = "";
+    render();
+  });
+});
+
+// 現在値を確定させて停止状態にする
+function freeze() {
+  const now = performance.now();
+  if (state.timer.running) {
+    state.timer.remainMs = Math.max(0, state.timer.endAt - now);
+    state.timer.running = false;
+  }
+  if (state.stopwatch.running) {
+    state.stopwatch.elapsedMs += now - state.stopwatch.startAt;
+    state.stopwatch.running = false;
+  }
+  releaseWakeLock();
+}
+
+function tick() {
+  if (state.mode === "timer" && state.timer.running &&
+      performance.now() >= state.timer.endAt) {
+    state.timer.remainMs = 0;
+    state.timer.running = false;
+    state.timer.finished = true;
+    stopTicker();
+    releaseWakeLock();
+    beep();
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
+  }
+  render();
+}
+function startTicker() {
+  stopTicker();
+  timerId = setInterval(tick, 100);
+}
+function stopTicker() {
+  if (timerId !== null) { clearInterval(timerId); timerId = null; }
+}
+
+startBtn.addEventListener("click", () => {
+  const now = performance.now();
+  if (isRunning()) {           // 一時停止
+    freeze();
+    stopTicker();
+    render();
+    return;
+  }
+  if (state.mode === "timer") {
+    if (state.timer.finished) {           // もう一度：設定値に戻して開始
+      state.timer.remainMs = state.timer.setSec * 1000;
+      state.timer.finished = false;
+    }
+    if (state.timer.remainMs <= 0) return; // 0秒では開始しない
+    state.timer.endAt = now + state.timer.remainMs;
+    state.timer.running = true;
+  } else {
+    state.stopwatch.startAt = now;
+    state.stopwatch.running = true;
+  }
+  entryBuf = "";
+  if (document.activeElement) document.activeElement.blur();
+  unlockAudio();
+  requestWakeLock();
+  startTicker();
+  render();
+});
+
+resetBtn.addEventListener("click", () => {
+  stopTicker();
+  freeze();
+  if (state.mode === "timer") {
+    state.timer.remainMs = state.timer.setSec * 1000;
+    state.timer.finished = false;
+  } else {
+    state.stopwatch.elapsedMs = 0;
+  }
+  entryBuf = "";
+  render();
+});
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+
+// 終了音。スタートのタップ（ユーザー操作）の中で解禁しておく
+let audioCtx = null;
+function unlockAudio() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch (e) { /* 音なしでも表示とバイブで知らせる */ }
+}
+function beep() {
+  try {
+    unlockAudio();
+    if (!audioCtx) return;
+    [0, 0.35, 0.7].forEach(off => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "sine";
+      o.frequency.value = 880;
+      const t = audioCtx.currentTime + off;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t); o.stop(t + 0.3);
+    });
+  } catch (e) { /* 音が出なくても表示とバイブで知らせる */ }
+}
+
+// 計測中は画面を消さない（対応ブラウザのみ）
+async function requestWakeLock() {
+  try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) { wakeLock = null; }
+}
+function releaseWakeLock() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+
+render();
+</script>
+</body>
+</html>
