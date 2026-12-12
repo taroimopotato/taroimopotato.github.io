@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ひかりの色まぜ</title>
+<style>
+  :root{--ink:#263238;--panel:#fffdf4;--accent:#6a1b9a;--line:#d7cfae;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;
+    background:linear-gradient(180deg,#311b92 0%,#4527a0 55%,#1a237e 100%);color:var(--ink);min-height:100dvh;}
+  header{padding:10px 16px 2px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;color:#fff;}
+  h1{font-size:26px;margin:0;letter-spacing:.04em;}
+  .build{font-size:11px;color:#b3c5fc;}
+  .sub{font-size:13.5px;color:#dbe4ff;margin:2px 16px 8px;}
+  main{display:grid;grid-template-columns:auto 330px;gap:14px;padding:0 14px 18px;align-items:start;justify-content:center;}
+  .stage{display:flex;flex-direction:column;gap:8px;align-items:center;}
+  canvas{width:min(88dvh,94vw);aspect-ratio:5/4;display:block;border-radius:14px;
+    box-shadow:0 6px 24px rgba(0,0,0,.5);background:#191932;touch-action:none;cursor:pointer;}
+  .draghint{text-align:center;font-size:12.5px;color:#c5d3ff;margin:0;}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px 12px;
+    box-shadow:0 4px 16px rgba(0,0,0,.35);}
+  .panel h2{font-size:15px;margin:0 0 8px;}
+  .modes,.levels{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;}
+  .modebtn,.lvbtn{font:inherit;font-size:13px;font-weight:700;padding:8px 10px;border-radius:10px;cursor:pointer;
+    border:2px solid #b39ddb;background:#ede7f6;color:#4527a0;}
+  .modebtn.on,.lvbtn.on{background:#6a1b9a;color:#fff;border-color:#6a1b9a;}
+  #mission{font-size:15px;line-height:1.6;background:#e3f2fd;border:1px solid #90caf9;
+    border-radius:12px;padding:10px 12px;margin:0 0 10px;}
+  .swatches{display:flex;gap:12px;align-items:center;margin:8px 0 4px;}
+  .sw{text-align:center;font-size:12.5px;font-weight:700;}
+  .swbox{width:64px;height:64px;border-radius:14px;border:3px solid #37474f;margin:0 auto 3px;
+    box-shadow:inset 0 0 0 2px rgba(255,255,255,.5);}
+  .arrow{font-size:24px;color:#78909c;}
+  #match{font-size:14px;font-weight:700;margin:6px 0 2px;font-variant-numeric:tabular-nums;}
+  .barwrap{background:#eceff1;border-radius:7px;height:14px;overflow:hidden;margin:2px 0 8px;}
+  .bar{height:100%;border-radius:7px;background:linear-gradient(90deg,#ef5350,#ffee58,#66bb6a);transition:width .15s;}
+  .row{margin:12px 0;}
+  .row label{display:flex;justify-content:space-between;font-size:15px;font-weight:700;margin-bottom:2px;}
+  .row label b{font-variant-numeric:tabular-nums;}
+  input[type=range]{width:100%;height:34px;margin:0;}
+  #rSlider{accent-color:#e53935;} #gSlider{accent-color:#43a047;} #bSlider{accent-color:#1e88e5;}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;}
+  .smallbtn{font:inherit;font-size:14px;font-weight:700;padding:9px 12px;border-radius:10px;cursor:pointer;
+    border:2px solid #00838f;background:#e0f2f1;color:#006064;user-select:none;}
+  .smallbtn:active{transform:translateY(1px);}
+  .smallbtn:disabled{opacity:.4;cursor:default;}
+  .bigbtn{font:inherit;font-size:18px;font-weight:700;padding:13px 16px;border-radius:14px;cursor:pointer;
+    border:none;color:#fff;background:linear-gradient(180deg,#ab47bc,#6a1b9a);
+    box-shadow:0 4px 0 #4a148c;width:100%;user-select:none;}
+  .bigbtn:active{transform:translateY(3px);box-shadow:0 1px 0 #4a148c;}
+  .bigbtn:disabled{background:#b0bec5;box-shadow:0 4px 0 #607d8b;cursor:default;}
+  #nextBtn{border-color:#e65100;background:#fff3e0;color:#bf360c;}
+  .lightbtn{font:inherit;font-size:15px;font-weight:700;padding:11px 14px;border-radius:12px;cursor:pointer;
+    border:3px solid #37474f;color:#fff;user-select:none;}
+  .lightbtn.off{opacity:.3;filter:grayscale(.7);}
+  .checks{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:10px;}
+  .checks label{display:flex;gap:5px;align-items:center;cursor:pointer;}
+  .checks input{width:18px;height:18px;accent-color:#00838f;}
+  #result{margin-top:12px;padding:11px 12px;border-radius:12px;font-size:14.5px;line-height:1.55;
+    background:#fff3e0;border:1px solid #ffcc80;min-height:52px;}
+  #score{font-size:13px;color:#546e7a;margin-top:8px;}
+  .note{font-size:12.5px;color:#546e7a;line-height:1.6;margin-top:10px;}
+  @media (max-width:920px){
+    main{grid-template-columns:1fr;padding:0 10px 16px;}
+    canvas{width:min(94vw,68dvh);}
+    h1{font-size:22px;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🌈 ひかりの色まぜ</h1>
+  <span class="build">ビルド：2026-12-13 影修正版</span>
+</header>
+<p class="sub">赤・緑・青のライトを混ぜて、目標の色を作ろう。光は混ぜるほど明るくなるよ。</p>
+
+<main>
+  <div class="stage">
+    <canvas id="cv" width="1000" height="800"></canvas>
+    <p class="draghint" id="draghint">ライトをタップすると、明るさが25ずつ変わるよ</p>
+  </div>
+
+  <div class="panel">
+    <div class="modes">
+      <button class="modebtn on" id="modeMix">🌈 色まぜゲーム</button>
+      <button class="modebtn" id="modeShadow">🐰 色の影じっけん</button>
+    </div>
+
+    <div id="mixCtl">
+      <h2>⭐ ステージ</h2>
+      <div class="levels" id="levels"></div>
+      <p id="mission"></p>
+      <div class="swatches">
+        <div class="sw"><div class="swbox" id="targetSw"></div><span id="targetName">目標</span></div>
+        <div class="arrow">➡</div>
+        <div class="sw"><div class="swbox" id="nowSw"></div>いまの色</div>
+      </div>
+      <div id="match"></div>
+      <div class="barwrap"><div class="bar" id="matchBar"></div></div>
+      <div class="row">
+        <label style="color:#c62828">🔴 赤のライト <b><span id="rVal"></span></b></label>
+        <input type="range" id="rSlider" min="0" max="100" step="5" value="100">
+      </div>
+      <div class="row">
+        <label style="color:#2e7d32">🟢 緑のライト <b><span id="gVal"></span></b></label>
+        <input type="range" id="gSlider" min="0" max="100" step="5" value="0">
+      </div>
+      <div class="row">
+        <label style="color:#1565c0">🔵 青のライト <b><span id="bVal"></span></b></label>
+        <input type="range" id="bSlider" min="0" max="100" step="5" value="0">
+      </div>
+      <button class="bigbtn" id="judgeBtn">できた！</button>
+      <div class="btnrow">
+        <button class="smallbtn" id="hintBtn">💡 ヒント</button>
+        <button class="smallbtn" id="randomBtn">🎲 ランダムな色</button>
+        <button class="smallbtn" id="freeBtn">🎨 自由にまぜる</button>
+        <button class="smallbtn" id="nextBtn" disabled>つぎへ ▶</button>
+      </div>
+    </div>
+
+    <div id="shadowCtl" style="display:none">
+      <p id="mission2" style="font-size:15px;line-height:1.6;background:#e3f2fd;border:1px solid #90caf9;border-radius:12px;padding:10px 12px;margin:0 0 10px">
+        うさぎの影に注目！ライトを消したり、うさぎをドラッグで動かしてみよう。
+      </p>
+      <div class="btnrow">
+        <button class="lightbtn" id="lightR" style="background:#e53935">🔴 赤</button>
+        <button class="lightbtn" id="lightG" style="background:#43a047">🟢 緑</button>
+        <button class="lightbtn" id="lightB" style="background:#1e88e5">🔵 青</button>
+      </div>
+      <p class="note">画面の色は、点いているライトの色の合計。影は「そのライトの光が届かない場所」で、その色だけが欠けて見えるよ。全部点けると画面は白、影は水色・ピンク・黄色になる。</p>
+    </div>
+
+    <div class="checks">
+      <label><input type="checkbox" id="soundChk" checked> 音</label>
+    </div>
+    <div id="result"></div>
+    <div id="score"></div>
+    <p class="note">おうちの人へ：光の三原色（赤・緑・青）の加法混色です。絵の具（減法混色）と逆に、混ぜるほど明るくなり、全部混ぜると白になります。テレビやスマホの画面もこの仕組みです。</p>
+  </div>
+</main>
+
+<script>
+"use strict";
+/*PURE-COLOR*/
+// RGB 0-100 の色の近さ（100=ぴったり）
+function colorMatch(a, b){
+  const d = Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+  return Math.max(0, 100 - d / (Math.sqrt(3) * 100) * 100);
+}
+function starsFor(match){ return match >= 98 ? 3 : match >= 94 ? 2 : match >= 90 ? 1 : 0; }
+// 一番ずれている色へのアドバイス
+function advice(now, target){
+  const names = { r: "赤", g: "緑", b: "青" };
+  let worst = null, worstDiff = 0;
+  for (const k of ["r", "g", "b"]){
+    const diff = target[k] - now[k];
+    if (Math.abs(diff) > Math.abs(worstDiff)){ worstDiff = diff; worst = k; }
+  }
+  if (!worst || Math.abs(worstDiff) < 10) return "あと少し！3つのライトを少しずつ動かしてみよう。";
+  return names[worst] + "のライトが" + (worstDiff > 0 ? "足りない" : "強すぎる") + "みたいだよ。";
+}
+const PALETTE = [
+  ["くろ", 0, 0, 0], ["あか", 100, 0, 0], ["みどり", 0, 100, 0], ["あお", 0, 0, 100],
+  ["きいろ", 100, 100, 0], ["みずいろ", 0, 100, 100], ["ピンクむらさき", 100, 0, 100],
+  ["しろ", 100, 100, 100], ["オレンジ", 100, 50, 0], ["むらさき", 50, 0, 100],
+  ["さくら色", 100, 60, 80], ["そら色", 40, 70, 100], ["きみどり", 60, 100, 0],
+  ["はいいろ", 50, 50, 50], ["ちゃいろ", 45, 25, 10]
+];
+// 色の影：画面の色は点いているライトの合計。影はそのライトの色だけが欠ける
+const AMBIENT = 25;
+function shadowScreenColor(on){
+  return { r: on.r ? 255 : AMBIENT, g: on.g ? 255 : AMBIENT, b: on.b ? 255 : AMBIENT };
+}
+// multiply 合成用マスク：遮られた色の成分だけ落とす（重なった影も正しくなる）
+function shadowMaskColor(k){
+  return { r: k === "r" ? AMBIENT : 255, g: k === "g" ? AMBIENT : 255, b: k === "b" ? AMBIENT : 255 };
+}
+// 影の位置：ライト→ウサギの向きに、距離に比例してずれる
+function shadowOffset(rabbit, light){
+  const f = 0.35;
+  return { dx: (rabbit.x - light.x) * f, dy: (rabbit.y - light.y) * f };
+}
+function nearestColorName(c){
+  let best = PALETTE[0], bestD = 1e9;
+  for (const p of PALETTE){
+    const d = Math.hypot(c.r - p[1], c.g - p[2], c.b - p[3]);
+    if (d < bestD){ bestD = d; best = p; }
+  }
+  return best[0];
+}
+/*/PURE-COLOR*/
+
+const BOARD_W = 10, BOARD_H = 8;
+const STAGES = [
+  { name: "1. きいろ", target: { r: 100, g: 100, b: 0 }, targetName: "きいろ",
+    init: { r: 100, g: 0, b: 0 }, hint: "赤のライトに、緑のライトを足してみよう。" },
+  { name: "2. みずいろ", target: { r: 0, g: 100, b: 100 }, targetName: "みずいろ",
+    init: { r: 0, g: 100, b: 0 }, hint: "緑に青を足すと、プールの水みたいな色になるよ。" },
+  { name: "3. ピンクむらさき", target: { r: 100, g: 0, b: 100 }, targetName: "ピンクむらさき",
+    init: { r: 100, g: 0, b: 0 }, hint: "赤と青。緑はお休みだよ。" },
+  { name: "4. しろ", target: { r: 100, g: 100, b: 100 }, targetName: "しろ",
+    init: { r: 100, g: 100, b: 0 }, hint: "きいろに、残りの1色を足すと…？" },
+  { name: "5. オレンジ", target: { r: 100, g: 50, b: 0 }, targetName: "オレンジ",
+    init: { r: 100, g: 0, b: 0 }, hint: "赤に緑を少しだけ。半分くらいだよ。" },
+  { name: "6. むらさき", target: { r: 50, g: 0, b: 100 }, targetName: "むらさき",
+    init: { r: 0, g: 0, b: 100 }, hint: "青に赤を半分くらい足してみよう。" },
+  { name: "7. さくら色", target: { r: 100, g: 60, b: 80 }, targetName: "さくら色",
+    init: { r: 100, g: 0, b: 0 }, hint: "3色とも使うよ。赤が一番強くて、青、緑の順かな。" }
+];
+
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const $ = id => document.getElementById(id);
+const sliders = { r: $("rSlider"), g: $("gSlider"), b: $("bSlider") };
+let mode = "mix"; // mix | shadow
+let stageIdx = 0, target = null, targetName = "", freePlay = false;
+let stars = STAGES.map(() => 0);
+let confetti = [], audioCtx = null;
+// 影モード
+let lightsOn = { r: true, g: true, b: true };
+let rabbit = { x: 5, y: 4.1 };
+
+function nowColor(){
+  return { r: parseInt(sliders.r.value), g: parseInt(sliders.g.value), b: parseInt(sliders.b.value) };
+}
+function cssColor(c){ return `rgb(${Math.round(c.r * 2.55)},${Math.round(c.g * 2.55)},${Math.round(c.b * 2.55)})`; }
+function setSliders(c){
+  sliders.r.value = c.r; sliders.g.value = c.g; sliders.b.value = c.b;
+  refresh();
+}
+function loadStage(i){
+  stageIdx = i; freePlay = false;
+  target = STAGES[i].target; targetName = STAGES[i].targetName;
+  $("mission").textContent = "「" + targetName + "」を作ろう！ライトを動かして、できたら「できた！」を押してね。";
+  $("judgeBtn").disabled = false;
+  $("nextBtn").disabled = !(stars[i] > 0 && i < STAGES.length - 1);
+  $("result").textContent = "3つのライトを混ぜてみよう。";
+  buildStageButtons();
+  setSliders(STAGES[i].init);
+}
+function buildStageButtons(){
+  const box = $("levels"); box.innerHTML = "";
+  STAGES.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.className = "lvbtn" + (i === stageIdx && !freePlay ? " on" : "");
+    b.textContent = s.name + (stars[i] ? " " + "★".repeat(stars[i]) : "");
+    b.addEventListener("click", () => loadStage(i));
+    box.appendChild(b);
+  });
+}
+function refresh(){
+  const c = nowColor();
+  $("rVal").textContent = c.r; $("gVal").textContent = c.g; $("bVal").textContent = c.b;
+  $("nowSw").style.background = cssColor(c);
+  if (freePlay){
+    $("targetSw").style.background = cssColor(c);
+    $("targetName").textContent = "自由";
+    $("match").textContent = "いまの色は「" + nearestColorName(c) + "」に近いよ";
+    $("matchBar").style.width = "100%";
+  } else if (target){
+    $("targetSw").style.background = cssColor(target);
+    $("targetName").textContent = "目標：" + targetName;
+    const m = colorMatch(c, target);
+    $("match").textContent = "近さ " + Math.round(m) + " / 100" + (m >= 90 ? "（もう合格ライン！）" : "");
+    $("matchBar").style.width = m + "%";
+  }
+  const got = stars.reduce((a, b) => a + b, 0);
+  $("score").textContent = "集めた星 ★ " + got + " / " + (STAGES.length * 3);
+}
+for (const k in sliders) sliders[k].addEventListener("input", () => { refresh(); });
+$("judgeBtn").addEventListener("click", () => {
+  if (freePlay || !target) return;
+  const c = nowColor(), m = colorMatch(c, target), st = starsFor(m);
+  if (st > 0){
+    if (st > stars[stageIdx]) stars[stageIdx] = st;
+    $("result").textContent = "やったね！🎉「" + targetName + "」ができた！近さ " + Math.round(m) +
+      " で " + "★".repeat(st) + " だよ。";
+    $("nextBtn").disabled = !(stageIdx < STAGES.length - 1);
+    buildStageButtons(); celebrate(); playClear();
+  } else {
+    $("result").textContent = "うーん、近さ " + Math.round(m) + "。90以上で合格だよ。" + advice(c, target);
+    playBoing();
+  }
+  refresh();
+});
+$("hintBtn").addEventListener("click", () => {
+  if (!freePlay) $("result").textContent = "💡 " + STAGES[stageIdx].hint;
+});
+$("nextBtn").addEventListener("click", () => { if (stageIdx < STAGES.length - 1) loadStage(stageIdx + 1); });
+$("randomBtn").addEventListener("click", () => {
+  freePlay = false;
+  const pick = () => Math.round(Math.random() * 10) * 10;
+  target = { r: pick(), g: pick(), b: pick() };
+  if (target.r + target.g + target.b < 60) target.r = 80;
+  targetName = nearestColorName(target) + "っぽい色";
+  $("mission").textContent = "ランダムな色に挑戦！「" + targetName + "」を作ろう。";
+  $("judgeBtn").disabled = false;
+  $("nextBtn").disabled = true;
+  $("result").textContent = "目標の色をよく見て、3つのライトを調整しよう。";
+  buildStageButtons(); refresh();
+});
+$("freeBtn").addEventListener("click", () => {
+  freePlay = true; target = null;
+  $("mission").textContent = "自由にまぜてみよう！どんな色ができるかな？";
+  $("judgeBtn").disabled = true;
+  $("nextBtn").disabled = true;
+  $("result").textContent = "ライトを動かすと、近い色の名前を教えてあげるよ。";
+  buildStageButtons(); refresh();
+});
+
+// モード切替
+function setMode(m){
+  mode = m;
+  $("modeMix").classList.toggle("on", m === "mix");
+  $("modeShadow").classList.toggle("on", m === "shadow");
+  $("mixCtl").style.display = m === "mix" ? "" : "none";
+  $("shadowCtl").style.display = m === "shadow" ? "" : "none";
+  $("draghint").textContent = m === "mix"
+    ? "ライトをタップすると、明るさが25ずつ変わるよ"
+    : "うさぎをドラッグで動かせるよ";
+  $("result").textContent = m === "shadow"
+    ? "影が色づいてるね！ライトを1つ消すと、影はどうなるかな？"
+    : "3つのライトを混ぜてみよう。";
+}
+$("modeMix").addEventListener("click", () => setMode("mix"));
+$("modeShadow").addEventListener("click", () => setMode("shadow"));
+for (const [id, k] of [["lightR", "r"], ["lightG", "g"], ["lightB", "b"]]){
+  $(id).addEventListener("click", () => {
+    lightsOn[k] = !lightsOn[k];
+    $(id).classList.toggle("off", !lightsOn[k]);
+    playTick();
+    const onNames = [["r", "赤"], ["g", "緑"], ["b", "青"]].filter(([kk]) => lightsOn[kk]).map(([, n]) => n);
+    $("result").textContent = onNames.length === 0
+      ? "全部消えたら真っ暗。影も見えないね。"
+      : onNames.length === 1
+        ? onNames[0] + "だけだと画面は" + onNames[0] + "くなって、影は黒くなるよ（届く光が何もないから）。"
+        : onNames.join("と") + "の光が画面に届いてるよ。影は、遮られた色だけが欠けて見えるね。";
+  });
+}
+
+// ---------- 音 ----------
+function ac(){
+  if (!$("soundChk").checked) return null;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+function tone(f0, f1, dur, vol, delay){
+  const a = ac(); if (!a) return;
+  const t = a.currentTime + (delay || 0);
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+  g.gain.setValueAtTime(vol || 0.1, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function playTick(){ tone(900, 700, 0.05, 0.05); }
+function playBoing(){ tone(300, 140, 0.28, 0.1); }
+function playClear(){ [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.32, 0.13, i * 0.13)); }
+function celebrate(){
+  const cols = ["#ff5252", "#ff9800", "#ffee58", "#69f0ae", "#40c4ff", "#b388ff"];
+  for (let i = 0; i < 80; i++)
+    confetti.push({ x: 5 + (Math.random() - 0.5) * 1.2, y: 4.4,
+      vx: (Math.random() - 0.5) * 3.4, vy: 1.8 + Math.random() * 2.6,
+      r: 0.05 + Math.random() * 0.07, c: cols[i % cols.length], life: 1.8 + Math.random() });
+}
+
+// ---------- 描画 ----------
+let W = 1000, H = 800;
+function fitCanvas(){
+  const r = cv.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  W = r.width; H = r.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", fitCanvas);
+const X = x => x / BOARD_W * W;
+const Y = y => H - y / BOARD_H * H;
+const U = () => W / BOARD_W;
+const LAMPS = [
+  { k: "r", x: 1.7, y: 7.05, color: "255,60,60", label: "赤" },
+  { k: "g", x: 5.0, y: 7.45, color: "60,255,90", label: "緑" },
+  { k: "b", x: 8.3, y: 7.05, color: "70,130,255", label: "青" }
+];
+
+function draw(now){
+  if (mode === "mix") drawMix(now); else drawShadow(now);
+  const u = U();
+  for (const c of confetti){
+    ctx.fillStyle = c.c;
+    ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * u, 0, 7); ctx.fill();
+  }
+}
+function drawMix(now){
+  const u = U(), c = nowColor();
+  // 部屋
+  ctx.fillStyle = "#191932"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#23234a"; ctx.fillRect(0, Y(1.1), W, H - Y(1.1));
+  // カーテン
+  for (const side of [0, 1]){
+    ctx.fillStyle = "#7b1fa2";
+    const x0 = side ? 9.15 : 0;
+    ctx.beginPath();
+    ctx.moveTo(X(x0), 0);
+    for (let i = 0; i <= 8; i++)
+      ctx.lineTo(X(x0 + (side ? -1 : 1) * (0.55 + 0.18 * Math.sin(i * 1.7))), Y(8 - i));
+    ctx.lineTo(X(x0 + (side ? 0.85 : 0)), H);
+    ctx.closePath(); ctx.fill();
+  }
+  // スクリーン
+  ctx.fillStyle = "#2c2c44";
+  roundRect(X(2.1), Y(6.35), 5.8 * u, 5.1 * u, 0.25 * u); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  roundRect(X(2.1), Y(6.35), 5.8 * u, 5.1 * u, 0.25 * u); ctx.stroke();
+
+  // 光の円錐（加法混色）
+  ctx.globalCompositeOperation = "lighter";
+  for (const lamp of LAMPS){
+    const v = c[lamp.k] / 100;
+    if (v <= 0) continue;
+    const grad = ctx.createLinearGradient(X(lamp.x), Y(lamp.y), X(5), Y(3.9));
+    grad.addColorStop(0, `rgba(${lamp.color},${0.5 * v})`);
+    grad.addColorStop(1, `rgba(${lamp.color},${0.16 * v})`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(X(lamp.x), Y(lamp.y));
+    ctx.lineTo(X(5 - 2.05), Y(3.9 - 1.55));
+    ctx.lineTo(X(5 + 2.05), Y(3.9 - 1.55));
+    ctx.closePath(); ctx.fill();
+    // スクリーン上の光の円
+    const rg = ctx.createRadialGradient(X(5), Y(3.9), 0.1 * u, X(5), Y(3.9), 2.0 * u);
+    rg.addColorStop(0, `rgba(${lamp.color},${0.85 * v})`);
+    rg.addColorStop(0.75, `rgba(${lamp.color},${0.45 * v})`);
+    rg.addColorStop(1, `rgba(${lamp.color},0)`);
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(X(5), Y(3.9), 2.0 * u, 0, 7); ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+
+  // 混ざった色の中心円と名前
+  const anyOn = c.r + c.g + c.b > 0;
+  ctx.fillStyle = cssColor(c);
+  ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.lineWidth = Math.max(2, 0.045 * u);
+  ctx.beginPath(); ctx.arc(X(5), Y(3.9), 1.05 * u, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = (c.r + c.g + c.b) > 170 ? "#263238" : "#ffffff";
+  ctx.font = `bold ${0.42 * u}px sans-serif`; ctx.textAlign = "center";
+  ctx.fillText(anyOn ? nearestColorName(c) : "まっくら", X(5), Y(3.78));
+  ctx.font = `${0.3 * u}px sans-serif`;
+  ctx.fillText(`赤${c.r} 緑${c.g} 青${c.b}`, X(5), Y(3.32));
+  ctx.textAlign = "left";
+
+  // ランプ本体
+  for (const lamp of LAMPS){
+    const v = c[lamp.k] / 100;
+    ctx.save(); ctx.translate(X(lamp.x), Y(lamp.y));
+    ctx.rotate(Math.atan2(-(3.9 - lamp.y), 5 - lamp.x) + Math.PI / 2 - Math.PI / 2);
+    ctx.fillStyle = "#37474f";
+    ctx.beginPath();
+    ctx.moveTo(-0.34 * u, -0.42 * u); ctx.lineTo(0.34 * u, -0.42 * u);
+    ctx.lineTo(0.2 * u, 0.12 * u); ctx.lineTo(-0.2 * u, 0.12 * u);
+    ctx.closePath(); ctx.fill();
+    const bulb = ctx.createRadialGradient(0, 0.22 * u, 0.02 * u, 0, 0.22 * u, 0.34 * u);
+    bulb.addColorStop(0, `rgba(${lamp.color},${0.25 + 0.75 * v})`);
+    bulb.addColorStop(1, `rgba(${lamp.color},${0.08 + 0.25 * v})`);
+    ctx.fillStyle = bulb;
+    ctx.beginPath(); ctx.arc(0, 0.22 * u, 0.3 * u, 0, 7); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "#fff"; ctx.font = `bold ${0.34 * u}px sans-serif`; ctx.textAlign = "center";
+    ctx.fillText(lamp.label + " " + c[lamp.k], X(lamp.x), Y(lamp.y + 0.62));
+    ctx.textAlign = "left";
+  }
+}
+function roundRect(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function drawShadow(now){
+  const u = U();
+  ctx.fillStyle = "#191932"; ctx.fillRect(0, 0, W, H);
+  // スクリーン（色は点いているライトの合計。青だけなら青い画面になる）
+  const screen = shadowScreenColor(lightsOn);
+  ctx.fillStyle = `rgb(${screen.r},${screen.g},${screen.b})`;
+  roundRect(X(0.9), Y(7.3), 8.2 * u, 5.9 * u, 0.2 * u); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  roundRect(X(0.9), Y(7.3), 8.2 * u, 5.9 * u, 0.2 * u); ctx.stroke();
+
+  // 影（そのライトの色だけが欠ける。位置はライトとウサギの位置関係で決まる）
+  const shadowLights = [
+    { k: "r", x: 1.9, y: 0.75 },
+    { k: "g", x: 5.0, y: 0.75 },
+    { k: "b", x: 8.1, y: 0.75 }
+  ];
+  ctx.save();
+  roundRect(X(0.9), Y(7.3), 8.2 * u, 5.9 * u, 0.2 * u); ctx.clip();
+  ctx.globalCompositeOperation = "multiply";
+  for (const s of shadowLights){
+    if (!lightsOn[s.k]) continue;
+    const mask = shadowMaskColor(s.k);
+    ctx.fillStyle = `rgb(${mask.r},${mask.g},${mask.b})`;
+    const off = shadowOffset(rabbit, s);
+    drawRabbitShape(rabbit.x + off.dx, rabbit.y + off.dy, 1.22, true);
+  }
+  ctx.restore();
+  ctx.globalCompositeOperation = "source-over";
+
+  // うさぎ本体
+  drawRabbitShape(rabbit.x, rabbit.y, 1, false);
+  // ライト（下）
+  const lampPos = [
+    { k: "r", x: 1.9, color: "255,60,60", label: "赤" },
+    { k: "g", x: 5.0, color: "60,255,90", label: "緑" },
+    { k: "b", x: 8.1, color: "70,130,255", label: "青" }
+  ];
+  for (const lamp of lampPos){
+    const on = lightsOn[lamp.k];
+    if (on){
+      const g = ctx.createRadialGradient(X(lamp.x), Y(0.75), 0.05 * u, X(lamp.x), Y(0.75), 1.15 * u);
+      g.addColorStop(0, `rgba(${lamp.color},.85)`);
+      g.addColorStop(1, `rgba(${lamp.color},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(X(lamp.x), Y(0.75), 1.15 * u, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = "#37474f";
+    ctx.beginPath();
+    ctx.moveTo(X(lamp.x - 0.34), Y(0.95)); ctx.lineTo(X(lamp.x + 0.34), Y(0.95));
+    ctx.lineTo(X(lamp.x + 0.2), Y(0.35)); ctx.lineTo(X(lamp.x - 0.2), Y(0.35));
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = on ? `rgb(${lamp.color})` : "#546e7a";
+    ctx.beginPath(); ctx.arc(X(lamp.x), Y(0.95), 0.2 * u, 0, 7); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = `bold ${0.32 * u}px sans-serif`; ctx.textAlign = "center";
+    ctx.fillText(lamp.label, X(lamp.x), Y(0.22));
+    ctx.textAlign = "left";
+  }
+}
+function drawRabbitShape(cx, cy, scale, isShadow){
+  const u = U() * scale;
+  ctx.save(); ctx.translate(X(cx), Y(cy));
+  if (!isShadow){
+    ctx.fillStyle = "#eceff1"; ctx.strokeStyle = "#90a4ae"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  }
+  // 耳
+  for (const s of [-1, 1]){
+    ctx.beginPath();
+    ctx.ellipse(s * 0.3 * u, -1.05 * u, 0.17 * u, 0.58 * u, s * 0.16, 0, 7);
+    ctx.fill(); if (!isShadow) ctx.stroke();
+    if (!isShadow){
+      ctx.fillStyle = "#f8bbd0";
+      ctx.beginPath(); ctx.ellipse(s * 0.3 * u, -1.05 * u, 0.08 * u, 0.4 * u, s * 0.16, 0, 7); ctx.fill();
+      ctx.fillStyle = "#eceff1";
+    }
+  }
+  // 体と頭
+  ctx.beginPath(); ctx.ellipse(0, 0.55 * u, 0.62 * u, 0.55 * u, 0, 0, 7);
+  ctx.fill(); if (!isShadow) ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, -0.25 * u, 0.52 * u, 0, 7);
+  ctx.fill(); if (!isShadow) ctx.stroke();
+  if (!isShadow){
+    ctx.fillStyle = "#263238";
+    for (const s of [-1, 1]){
+      ctx.beginPath(); ctx.arc(s * 0.19 * u, -0.33 * u, 0.055 * u, 0, 7); ctx.fill();
+    }
+    ctx.fillStyle = "#f48fb1";
+    ctx.beginPath(); ctx.ellipse(0, -0.16 * u, 0.09 * u, 0.06 * u, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#263238"; ctx.lineWidth = 0.035 * u;
+    ctx.beginPath(); ctx.arc(0, -0.08 * u, 0.13 * u, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    ctx.fillStyle = "rgba(244,143,177,.55)";
+    for (const s of [-1, 1]){
+      ctx.beginPath(); ctx.arc(s * 0.36 * u, -0.14 * u, 0.11 * u, 0, 7); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// ---------- タップ／ドラッグ ----------
+let dragRabbit = false;
+function pointerPos(e){
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * BOARD_W,
+           y: BOARD_H - (e.clientY - r.top) / r.height * BOARD_H };
+}
+cv.addEventListener("pointerdown", e => {
+  const p = pointerPos(e);
+  if (mode === "mix"){
+    for (const lamp of LAMPS){
+      if (Math.hypot(p.x - lamp.x, p.y - lamp.y) < 0.85){
+        const cur = parseInt(sliders[lamp.k].value);
+        sliders[lamp.k].value = cur >= 100 ? 0 : Math.min(100, cur + 25);
+        playTick(); refresh();
+        e.preventDefault();
+        return;
+      }
+    }
+  } else {
+    if (Math.hypot(p.x - rabbit.x, p.y - rabbit.y) < 1.25){
+      dragRabbit = true;
+      cv.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    }
+  }
+});
+cv.addEventListener("pointermove", e => {
+  if (!dragRabbit) return;
+  const p = pointerPos(e);
+  rabbit.x = Math.max(2.4, Math.min(7.6, p.x));
+  rabbit.y = Math.max(2.9, Math.min(5.3, p.y));
+});
+for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, () => dragRabbit = false);
+
+// ---------- ループ ----------
+let lastTs = null;
+function loop(ts){
+  requestAnimationFrame(loop);
+  if (lastTs === null) lastTs = ts;
+  const dt = Math.min(0.05, (ts - lastTs) / 1000); lastTs = ts;
+  for (const c of confetti){
+    c.life -= dt; c.vy -= 4.5 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+  }
+  confetti = confetti.filter(c => c.life > 0 && c.y > -0.4);
+  draw(ts);
+}
+fitCanvas();
+loadStage(0);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
