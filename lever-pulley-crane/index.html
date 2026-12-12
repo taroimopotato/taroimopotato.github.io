@@ -139,6 +139,10 @@ function leverCalc(W, a, F, b, pivotH, boardRightLen){
 // 滑車：ロープ r 本で支えると引く力は W/r、引く長さは上がる高さの r 倍
 function pulleyForce(W, r){ return W / r; }
 function pullLength(height, r){ return height * r; }
+// トラックの荷台に乗った判定（荷台の高さ0.95m付近で、腕がトラックの上にある）
+function truckClear(liftedOnce, trolleyX, loadH){
+  return liftedOnce && trolleyX >= 7.1 && loadH >= 0.8 && loadH <= 1.08;
+}
 /*/PURE-PHYSICS*/
 
 const BOARD_W = 10, BOARD_H = 8;
@@ -363,12 +367,15 @@ function update(dt, now){
       const floor = (lv.truck && trolleyX >= 7.35) ? 0.95 : 0;
       if (loadH > floor) loadH = Math.max(floor, loadH - 0.85 * dt);
     }
-    if (loadH >= lv.goalH) liftedOnce = true;
+    if (loadH >= (lv.truck ? 1.25 : lv.goalH)) liftedOnce = true;
+    // 荷台の上では、少し低くても荷台の高さに落ち着く
+    if (lv.truck && trolleyX >= 7.1 && loadH > 0.55 && loadH < 0.95 && !pulling)
+      loadH = Math.min(0.95, loadH + 0.8 * dt);
     // 荷物の揺れ
     swayV += (-9 * sway - 0.7 * swayV) * dt;
     sway += swayV * dt;
     if (!lv.truck && loadH >= lv.goalH) clearStage();
-    if (lv.truck && liftedOnce && trolleyX >= 7.35 && loadH <= 1.0 && loadH >= 0.9) clearStage();
+    if (lv.truck && truckClear(liftedOnce, trolleyX, loadH)) clearStage();
   }
   refreshPanel();
 }
@@ -608,8 +615,10 @@ function drawCrane(now){
   ctx.strokeStyle = "#bf360c"; ctx.lineWidth = Math.max(2, 0.035 * u); ctx.stroke();
   drawKid(Math.min(9.55, handleX + 0.48), GY, { pull: true, handX: handleX, handY: GY + handleY,
     strain: strainFace, shirt: "#ef5350", phase: now / 300 });
-  label("引く力 " + Math.round(pulleyForce(lv.W, ratio)) + "kgぶん",
-    Math.min(8.9, handleX + 0.2), GY + 2.5, pulleyForce(lv.W, ratio) <= KID_MAX_FORCE ? "#2e7d32" : "#c62828");
+  ctx.fillStyle = pulleyForce(lv.W, ratio) <= KID_MAX_FORCE ? "#2e7d32" : "#c62828";
+  ctx.font = `bold ${0.3 * u}px sans-serif`; ctx.textAlign = "right";
+  ctx.fillText("引く力 " + Math.round(pulleyForce(lv.W, ratio)) + "kgぶん", X(9.85), Y(GY + 2.62));
+  ctx.textAlign = "left";
 }
 function pulleyWheel(x, y, r){
   const u = U();
@@ -641,7 +650,7 @@ function drawTruck(cx){
     ctx.fillStyle = "#b0bec5";
     ctx.beginPath(); ctx.arc(X(wx), Y(GY + 0.28), 0.12 * u, 0, 7); ctx.fill();
   }
-  label("トラック", cx + 0.1, GY + 2.15, "#1565c0");
+  label("トラック", cx + 0.1, 0.16, "#1565c0");
 }
 function drawLoad(kind, cx, bottom, weight, rot){
   const u = U();
@@ -674,7 +683,12 @@ function drawLoad(kind, cx, bottom, weight, rot){
     ctx.beginPath(); ctx.arc(0, -0.05 * u, 0.13 * u, 0, 7); ctx.fill(); ctx.stroke();
   }
   ctx.restore();
-  label(weight + "kg", cx, bottom + 1.28, "#37474f");
+  ctx.font = `bold ${0.32 * u}px sans-serif`; ctx.textAlign = "center";
+  ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = Math.max(3, 0.07 * u);
+  ctx.strokeText(weight + "kg", X(cx), Y(bottom + 0.42));
+  ctx.fillStyle = "#263238";
+  ctx.fillText(weight + "kg", X(cx), Y(bottom + 0.42));
+  ctx.textAlign = "left";
 }
 function drawKid(x, groundY, opt){
   const u = U();
