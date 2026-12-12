@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ひかりの鏡とプリズム</title>
+<style>
+  :root{--ink:#263238;--panel:#fffdf4;--accent:#6a1b9a;--accent2:#00838f;--line:#d7cfae;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;
+    background:linear-gradient(180deg,#1a237e 0%,#283593 45%,#004d40 100%);color:var(--ink);min-height:100dvh;}
+  header{padding:10px 16px 2px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;color:#fff;}
+  h1{font-size:26px;margin:0;letter-spacing:.04em;}
+  .build{font-size:11px;color:#b3c5fc;}
+  .sub{font-size:13.5px;color:#dbe4ff;margin:2px 16px 8px;}
+  main{display:grid;grid-template-columns:auto 320px;gap:14px;padding:0 14px 18px;align-items:start;justify-content:center;}
+  .stage{display:flex;flex-direction:column;gap:8px;align-items:center;}
+  canvas{width:min(88dvh,94vw);aspect-ratio:5/4;display:block;border-radius:14px;
+    box-shadow:0 6px 24px rgba(0,0,0,.45);background:#141b4d;touch-action:none;cursor:grab;}
+  canvas:active{cursor:grabbing;}
+  .draghint{text-align:center;font-size:12.5px;color:#c5d3ff;margin:0;}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px 12px;
+    box-shadow:0 4px 16px rgba(0,0,0,.3);}
+  .panel h2{font-size:15px;margin:0 0 8px;}
+  .levels{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px;}
+  .lvbtn{font:inherit;font-size:13.5px;font-weight:700;padding:8px 10px;border-radius:10px;cursor:pointer;
+    border:2px solid #b39ddb;background:#ede7f6;color:#4527a0;}
+  .lvbtn.on{background:#6a1b9a;color:#fff;border-color:#6a1b9a;}
+  #mission{font-size:15px;line-height:1.6;background:#e3f2fd;border:1px solid #90caf9;
+    border-radius:12px;padding:10px 12px;margin:0 0 10px;}
+  .row{margin:10px 0;}
+  .row label{display:flex;justify-content:space-between;font-size:14px;margin-bottom:2px;}
+  .row label b{font-variant-numeric:tabular-nums;color:var(--accent);}
+  input[type=range]{width:100%;height:30px;accent-color:var(--accent);margin:0;}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;}
+  .smallbtn{font:inherit;font-size:14px;font-weight:700;padding:9px 12px;border-radius:10px;cursor:pointer;
+    border:2px solid var(--accent2);background:#e0f2f1;color:#006064;}
+  .smallbtn:active{transform:translateY(1px);}
+  .smallbtn:disabled{opacity:.4;cursor:default;}
+  #nextBtn{border-color:#e65100;background:#fff3e0;color:#bf360c;}
+  .checks{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:10px;}
+  .checks label{display:flex;gap:5px;align-items:center;cursor:pointer;}
+  .checks input{width:18px;height:18px;accent-color:var(--accent2);}
+  #result{margin-top:12px;padding:11px 12px;border-radius:12px;font-size:14.5px;line-height:1.55;
+    background:#fff3e0;border:1px solid #ffcc80;min-height:52px;}
+  #score{font-size:13px;color:#546e7a;margin-top:8px;}
+  .note{font-size:12.5px;color:#546e7a;line-height:1.6;margin-top:10px;}
+  @media (max-width:900px){
+    main{grid-template-columns:1fr;padding:0 10px 16px;}
+    canvas{width:min(94vw,70dvh);}
+    h1{font-size:22px;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔦 ひかりの鏡とプリズム</h1>
+  <span class="build">ビルド：2026-12-13</span>
+</header>
+<p class="sub">かがみを回して、ひかりをクリスタルにとどけよう。プリズムを通ると虹色に分かれるよ🌈</p>
+
+<main>
+  <div class="stage">
+    <canvas id="cv" width="1000" height="800"></canvas>
+    <p class="draghint">鏡やプリズムは、ドラッグで回せるよ（5°ずつカチッと止まる）</p>
+  </div>
+
+  <div class="panel">
+    <h2>⭐ ステージ</h2>
+    <div class="levels" id="levels"></div>
+    <p id="mission"></p>
+    <div class="row">
+      <label><span id="selName">鏡の角度</span> <b><span id="angVal"></span>°</b></label>
+      <input type="range" id="angSlider" min="-90" max="90" step="1" value="0">
+    </div>
+    <div class="btnrow">
+      <button class="smallbtn" id="rotL">↺ 5°回す</button>
+      <button class="smallbtn" id="rotR">↻ 5°回す</button>
+    </div>
+    <div class="btnrow">
+      <button class="smallbtn" id="hintBtn">💡 ヒント</button>
+      <button class="smallbtn" id="resetBtn">↺ 最初から</button>
+      <button class="smallbtn" id="nextBtn" disabled>つぎへ ▶</button>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="soundChk" checked> 音</label>
+    </div>
+    <div id="result"></div>
+    <div id="score"></div>
+    <p class="note">おうちの人へ：鏡の反射は「入る角度＝出る角度」。プリズムは色ごとに曲がり方が少し違うので、白い光が虹色に分かれます（屈折率は見やすさのため少し誇張しています）。</p>
+  </div>
+</main>
+
+<script>
+"use strict";
+/*PURE-OPTICS*/
+const BOARD_W = 10, BOARD_H = 8;
+const RAINBOW = [
+  { name: "red",    color: "#ff5252", n: 1.46 },
+  { name: "orange", color: "#ff9800", n: 1.485 },
+  { name: "yellow", color: "#ffee58", n: 1.51 },
+  { name: "green",  color: "#69f0ae", n: 1.535 },
+  { name: "blue",   color: "#40c4ff", n: 1.565 },
+  { name: "violet", color: "#b388ff", n: 1.60 }
+];
+const norm = v => { const l = Math.hypot(v.x, v.y) || 1; return { x: v.x / l, y: v.y / l }; };
+const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+const mul = (a, s) => ({ x: a.x * s, y: a.y * s });
+const dot = (a, b) => a.x * b.x + a.y * b.y;
+
+function mirrorEnds(m){
+  const r = m.ang * Math.PI / 180, u = { x: Math.cos(r), y: Math.sin(r) };
+  return [add(m, mul(u, -0.8)), add(m, mul(u, 0.8)), u];
+}
+function prismVerts(p){
+  const vs = [];
+  for (const base of [90, 210, 330]){
+    const r = (base + p.rot) * Math.PI / 180;
+    vs.push({ x: p.x + Math.cos(r) * 1.0, y: p.y + Math.sin(r) * 1.0 });
+  }
+  return vs;
+}
+// 光線 o+t*d と線分 a-b の交点。t>eps の最近点
+function raySeg(o, d, a, b){
+  const e = { x: b.x - a.x, y: b.y - a.y };
+  const den = d.x * e.y - d.y * e.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const ao = { x: a.x - o.x, y: a.y - o.y };
+  const t = (ao.x * e.y - ao.y * e.x) / den;
+  const u = (ao.x * d.y - ao.y * d.x) / den;
+  if (t > 1e-4 && u >= 0 && u <= 1) return t;
+  return null;
+}
+function refract(d, nrm, eta){ // nrm は入射と逆向きの法線
+  const cosi = -dot(d, nrm);
+  const k = 1 - eta * eta * (1 - cosi * cosi);
+  if (k < 0) return null; // 全反射
+  return norm(add(mul(d, eta), mul(nrm, eta * cosi - Math.sqrt(k))));
+}
+function reflectAcross(d, u){ return norm(add(mul(u, 2 * dot(d, u)), mul(d, -1))); }
+
+// 1本の光を追跡。白がプリズムに入ると虹色に分かれて複数本返す
+function traceOne(o, d, col, inside, mirrors, prism, depth){
+  const pts = [o];
+  let pos = o, dir = norm(d), inPrism = inside;
+  for (let bounce = 0; bounce < 14; bounce++){
+    // 盤面の端までの距離
+    let tBest = 1e9;
+    if (dir.x > 1e-9) tBest = Math.min(tBest, (BOARD_W - pos.x) / dir.x);
+    if (dir.x < -1e-9) tBest = Math.min(tBest, (0 - pos.x) / dir.x);
+    if (dir.y > 1e-9) tBest = Math.min(tBest, (BOARD_H - pos.y) / dir.y);
+    if (dir.y < -1e-9) tBest = Math.min(tBest, (0 - pos.y) / dir.y);
+    let hit = null; // {t, kind, mirror?, edge?}
+    if (!inPrism){
+      for (const m of mirrors){
+        const [a, b, u] = mirrorEnds(m);
+        const t = raySeg(pos, dir, a, b);
+        if (t !== null && t < tBest){ tBest = t; hit = { kind: "mirror", u }; }
+      }
+    }
+    if (prism){
+      const vs = prismVerts(prism);
+      for (let i = 0; i < 3; i++){
+        const a = vs[i], b = vs[(i + 1) % 3];
+        const t = raySeg(pos, dir, a, b);
+        if (t !== null && t < tBest){
+          // 外向き法線
+          let nrm = norm({ x: b.y - a.y, y: -(b.x - a.x) });
+          const mid = mul(add(a, b), 0.5);
+          if (dot(nrm, { x: mid.x - prism.x, y: mid.y - prism.y }) < 0) nrm = mul(nrm, -1);
+          tBest = t; hit = { kind: "prism", nrm };
+        }
+      }
+    }
+    const p = add(pos, mul(dir, Math.max(0, tBest)));
+    pts.push(p);
+    if (!hit) break;
+    if (hit.kind === "mirror"){
+      dir = reflectAcross(dir, hit.u);
+      pos = add(p, mul(dir, 1e-4));
+    } else if (!inPrism){
+      // プリズムに入る
+      if (col.name === "white" && depth === 0){
+        const out = [];
+        for (const c of RAINBOW){
+          const rd = refract(dir, hit.nrm, 1 / c.n);
+          if (!rd) continue;
+          const sub = traceOne(add(p, mul(rd, 1e-4)), rd, c, true, mirrors, prism, depth + 1);
+          for (const s of sub) out.push({ col: c, pts: pts.concat(s.pts) });
+        }
+        return out;
+      }
+      const rd = refract(dir, hit.nrm, 1 / col.n);
+      if (!rd) break;
+      dir = rd; inPrism = true;
+      pos = add(p, mul(dir, 1e-4));
+    } else {
+      // プリズムから出る（法線は入射と逆向きに）
+      const rd = refract(dir, mul(hit.nrm, -1), col.n);
+      if (rd){ dir = rd; inPrism = false; }
+      else { dir = reflectAcross(dir, norm({ x: -hit.nrm.y, y: hit.nrm.x })); } // 全反射
+      pos = add(p, mul(dir, 1e-4));
+    }
+  }
+  return [{ col, pts }];
+}
+function traceBeam(src, dirDeg, mirrors, prism){
+  const r = dirDeg * Math.PI / 180;
+  return traceOne(src, { x: Math.cos(r), y: Math.sin(r) },
+    { name: "white", color: "#ffffff", n: 1 }, false, mirrors, prism, 0);
+}
+function distToSeg(p, a, b){
+  const e = { x: b.x - a.x, y: b.y - a.y };
+  const L2 = dot(e, e) || 1e-9;
+  let t = dot({ x: p.x - a.x, y: p.y - a.y }, e) / L2;
+  t = Math.max(0, Math.min(1, t));
+  const q = add(a, mul(e, t));
+  return Math.hypot(p.x - q.x, p.y - q.y);
+}
+function beamHits(beams, p, radius){
+  let count = 0;
+  for (const b of beams){
+    for (let i = 0; i + 1 < b.pts.length; i++){
+      if (distToSeg(p, b.pts[i], b.pts[i + 1]) <= radius){ count++; break; }
+    }
+  }
+  return count;
+}
+/*/PURE-OPTICS*/
+
+// ---------- ステージ ----------
+const LEVELS = [
+  {
+    name: "1. かがみ1まい",
+    mission: "かがみを回して、ひかりを上のクリスタルにとどけよう！",
+    src: { x: 0.7, y: 4 }, dir: 0,
+    mirrors: [{ x: 5, y: 4, ang: -20, sol: 45 }],
+    prism: null, goal: { x: 5, y: 7.05 }, goalR: 0.5, needColors: 1,
+    stars: [{ x: 5, y: 5.9 }],
+    clear: "やったね！🎉 かがみは、ひかりをまっすぐ折り返すんだね。"
+  },
+  {
+    name: "2. かがみ2まい",
+    mission: "かがみ2まいを回して、ひかりを右のクリスタルまで運ぼう！",
+    src: { x: 0.7, y: 1.6 }, dir: 0,
+    mirrors: [{ x: 3.4, y: 1.6, ang: 10, sol: 45 }, { x: 3.4, y: 6.2, ang: 80, sol: 45 }],
+    prism: null, goal: { x: 8.9, y: 6.2 }, goalR: 0.5, needColors: 1,
+    stars: [{ x: 3.4, y: 3.9 }, { x: 6.4, y: 6.2 }],
+    clear: "すごい！🎉 ひかりが2回折れて、遠くまで届いたね。"
+  },
+  {
+    name: "3. プリズムと虹",
+    mission: "プリズムを回して、虹色のひかりをクリスタルにとどけよう！",
+    src: { x: 0.7, y: 5.6 }, dir: 0,
+    mirrors: [],
+    prism: { x: 4.1, y: 5.6, rot: 18, sol: -20 },
+    goal: { x: 8.3, y: 2.35 }, goalR: 0.65, needColors: 3,
+    stars: [{ x: 6.45, y: 3.95 }],
+    clear: "虹色が届いた！🌈 白いひかりは、ほんとうは色の集まりだったんだね。"
+  },
+  {
+    name: "4. かがみ＋プリズム",
+    mission: "かがみでひかりをプリズムに入れて、虹色をクリスタルへ！",
+    src: { x: 0.7, y: 6.6 }, dir: 0,
+    mirrors: [{ x: 2.2, y: 6.6, ang: 25, sol: -10 }],
+    prism: { x: 4.6, y: 5.73, rot: 10, sol: -40 },
+    goal: { x: 7.7, y: 1.8 }, goalR: 0.65, needColors: 3,
+    stars: [{ x: 3.4, y: 6.16 }, { x: 6.4, y: 3.55 }],
+    clear: "大成功！🌈🎉 かがみとプリズムの合わせ技だね。"
+  }
+];
+
+// ---------- UI ----------
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const $ = id => document.getElementById(id);
+let levelIdx = 0, lv = null, items = [], selected = null;
+let beams = [], hintBeams = null, hintUntil = 0;
+let cleared = LEVELS.map(() => false);
+let starsGot = LEVELS.map(l => l.stars.map(() => false));
+let confetti = [], audioCtx = null, celebrating = false;
+
+function loadLevel(i){
+  levelIdx = i; lv = LEVELS[i];
+  items = [];
+  lv.mirrors.forEach((m, k) => items.push({ kind: "mirror", label: "鏡" + (lv.mirrors.length > 1 ? (k + 1) : "") + "の角度",
+    x: m.x, y: m.y, ang: m.ang, sol: m.sol }));
+  if (lv.prism) items.push({ kind: "prism", label: "プリズムの角度",
+    x: lv.prism.x, y: lv.prism.y, ang: lv.prism.rot, sol: lv.prism.sol });
+  selected = items[0];
+  celebrating = false; hintBeams = null;
+  $("mission").textContent = lv.mission;
+  $("result").textContent = cleared[i]
+    ? "このステージはクリア済みだよ。星を全部集められるかな？"
+    : "鏡やプリズムをドラッグして回してみよう。";
+  $("nextBtn").disabled = !(cleared[i] && i < LEVELS.length - 1);
+  document.querySelectorAll(".lvbtn").forEach((b, k) => b.classList.toggle("on", k === i));
+  syncSlider(); updateScore(); updateBeams(false);
+}
+function currentObjects(useSol){
+  const mirrors = items.filter(it => it.kind === "mirror")
+    .map(it => ({ x: it.x, y: it.y, ang: useSol ? it.sol : it.ang }));
+  const pr = items.find(it => it.kind === "prism");
+  const prism = pr ? { x: pr.x, y: pr.y, rot: useSol ? pr.sol : pr.ang } : null;
+  return { mirrors, prism };
+}
+function updateBeams(allowCelebrate){
+  const { mirrors, prism } = currentObjects(false);
+  beams = traceBeam(lv.src, lv.dir, mirrors, prism);
+  // 星
+  lv.stars.forEach((s, k) => {
+    if (!starsGot[levelIdx][k] && beamHits(beams, s, 0.42) > 0){
+      starsGot[levelIdx][k] = true; playSparkle(); updateScore(); buildLevelButtons();
+    }
+  });
+  // ゴール
+  const hitColors = beamHits(beams, lv.goal, lv.goalR);
+  if (hitColors >= lv.needColors && !cleared[levelIdx]){
+    cleared[levelIdx] = true;
+    $("result").textContent = lv.clear;
+    $("nextBtn").disabled = !(levelIdx < LEVELS.length - 1);
+    if (allowCelebrate){ celebrate(); playClear(); }
+    buildLevelButtons();
+  }
+}
+function syncSlider(){
+  if (!selected) return;
+  $("selName").textContent = selected.label;
+  $("angSlider").value = Math.round(selected.ang);
+  $("angVal").textContent = Math.round(selected.ang);
+}
+function updateScore(){
+  const got = starsGot.flat().filter(Boolean).length;
+  const total = starsGot.flat().length;
+  const cl = cleared.filter(Boolean).length;
+  $("score").textContent = "クリア " + cl + " / " + LEVELS.length + " ステージ　⭐ " + got + " / " + total;
+}
+function buildLevelButtons(){
+  const box = $("levels"); box.innerHTML = "";
+  LEVELS.forEach((l, i) => {
+    const b = document.createElement("button");
+    b.className = "lvbtn" + (i === levelIdx ? " on" : "");
+    const st = starsGot[i].filter(Boolean).length;
+    b.textContent = l.name + (cleared[i] ? " ✓" : "") + (st ? " " + "★".repeat(st) : "");
+    b.addEventListener("click", () => loadLevel(i));
+    box.appendChild(b);
+  });
+}
+function setAngle(it, deg){
+  deg = ((deg + 90) % 180 + 180) % 180 - 90;
+  it.ang = deg;
+  if (it === selected) syncSlider();
+  updateBeams(true);
+}
+$("angSlider").addEventListener("input", e => { if (selected) setAngle(selected, parseFloat(e.target.value)); });
+$("rotL").addEventListener("click", () => { if (selected){ setAngle(selected, selected.ang - 5); playTick(); } });
+$("rotR").addEventListener("click", () => { if (selected){ setAngle(selected, selected.ang + 5); playTick(); } });
+$("resetBtn").addEventListener("click", () => loadLevel(levelIdx));
+$("nextBtn").addEventListener("click", () => { if (levelIdx < LEVELS.length - 1) loadLevel(levelIdx + 1); });
+$("hintBtn").addEventListener("click", () => {
+  const { mirrors, prism } = currentObjects(true);
+  hintBeams = traceBeam(lv.src, lv.dir, mirrors, prism);
+  hintUntil = performance.now() + 2600;
+  $("result").textContent = "点線が、ひかりの通り道のヒントだよ。";
+});
+
+// ---------- 音 ----------
+function ac(){
+  if (!$("soundChk").checked) return null;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+function tone(f, dur, vol, delay){
+  const a = ac(); if (!a) return;
+  const t = a.currentTime + (delay || 0);
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = "sine"; o.frequency.value = f;
+  g.gain.setValueAtTime(vol || 0.12, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function playTick(){ tone(900, 0.05, 0.05); }
+function playSparkle(){ tone(1560, 0.18, 0.1); tone(2090, 0.22, 0.08, 0.08); }
+function playClear(){ [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.32, 0.13, i * 0.13)); }
+
+function celebrate(){
+  celebrating = true;
+  const cols = ["#ff5252", "#ff9800", "#ffee58", "#69f0ae", "#40c4ff", "#b388ff"];
+  for (let i = 0; i < 90; i++){
+    confetti.push({ x: lv.goal.x + (Math.random() - 0.5) * 0.6, y: lv.goal.y,
+      vx: (Math.random() - 0.5) * 3.4, vy: 1.6 + Math.random() * 2.6,
+      r: 0.05 + Math.random() * 0.07, c: cols[i % cols.length], life: 1.8 + Math.random() });
+  }
+}
+
+// ---------- 描画 ----------
+let W = 1000, H = 800;
+function fitCanvas(){
+  const r = cv.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  W = r.width; H = r.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", fitCanvas);
+const X = x => x / BOARD_W * W;
+const Y = y => H - y / BOARD_H * H;
+const U = () => W / BOARD_W;
+
+const bgStars = Array.from({ length: 90 }, (_, i) => ({
+  x: (i * 3.71) % 10, y: 2.2 + (i * 1.37) % 5.6, r: 0.02 + (i % 3) * 0.012, tw: i * 0.7
+}));
+
+function draw(now){
+  const u = U();
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#141b4d"); sky.addColorStop(0.75, "#1d2a6b"); sky.addColorStop(1, "#14532d");
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  for (const s of bgStars){
+    ctx.globalAlpha = 0.45 + 0.4 * Math.sin(now / 700 + s.tw);
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(X(s.x), Y(s.y), s.r * u, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // 月
+  ctx.fillStyle = "#fff9c4";
+  ctx.beginPath(); ctx.arc(X(9.25), Y(7.35), 0.34 * u, 0, 7); ctx.fill();
+  ctx.fillStyle = "#141b4d";
+  ctx.beginPath(); ctx.arc(X(9.42), Y(7.48), 0.3 * u, 0, 7); ctx.fill();
+  // 丘と地面
+  ctx.fillStyle = "#1b5e20";
+  ctx.beginPath(); ctx.moveTo(0, Y(0.55));
+  ctx.quadraticCurveTo(X(2.5), Y(1.15), X(5), Y(0.6));
+  ctx.quadraticCurveTo(X(7.5), Y(0.1), X(10), Y(0.7));
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#2e7d32"; ctx.fillRect(0, Y(0.28), W, H - Y(0.28));
+
+  // ヒントの点線
+  if (hintBeams && now < hintUntil){
+    ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = Math.max(2, 0.045 * u);
+    ctx.setLineDash([0.18 * u, 0.14 * u]);
+    for (const b of hintBeams){
+      ctx.beginPath();
+      b.pts.forEach((p, i) => i ? ctx.lineTo(X(p.x), Y(p.y)) : ctx.moveTo(X(p.x), Y(p.y)));
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  drawSource(now);
+  // 星（集める）
+  lv.stars.forEach((s, k) => drawStar(s.x, s.y, 0.3, starsGot[levelIdx][k], now));
+  drawGoal(now);
+  for (const it of items) it.kind === "mirror" ? drawMirror(it, now) : drawPrism(it, now);
+  drawBeams(now);
+
+  // 紙吹雪
+  for (const c of confetti){
+    ctx.fillStyle = c.c;
+    ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * u, 0, 7); ctx.fill();
+  }
+}
+function drawBeams(now){
+  const u = U();
+  for (const b of beams){
+    // グロー
+    ctx.strokeStyle = b.col.color; ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 0.17 * u; ctx.lineJoin = "round"; ctx.lineCap = "round";
+    pathOf(b.pts); ctx.stroke();
+    // 芯
+    ctx.globalAlpha = 0.95; ctx.lineWidth = 0.055 * u;
+    ctx.strokeStyle = b.col.name === "white" ? "#ffffff" : b.col.color;
+    pathOf(b.pts); ctx.stroke();
+    ctx.globalAlpha = 1;
+    // 流れる光の粒
+    let total = 0; const segs = [];
+    for (let i = 0; i + 1 < b.pts.length; i++){
+      const L = Math.hypot(b.pts[i + 1].x - b.pts[i].x, b.pts[i + 1].y - b.pts[i].y);
+      segs.push(L); total += L;
+    }
+    if (total > 0.1){
+      ctx.fillStyle = "#fff";
+      for (let k = 0; k < Math.floor(total / 0.85); k++){
+        let d = (now / 1000 * 2.6 + k * 0.85) % total;
+        for (let i = 0; i < segs.length; i++){
+          if (d <= segs[i]){
+            const t = segs[i] ? d / segs[i] : 0;
+            const px = b.pts[i].x + (b.pts[i + 1].x - b.pts[i].x) * t;
+            const py = b.pts[i].y + (b.pts[i + 1].y - b.pts[i].y) * t;
+            ctx.beginPath(); ctx.arc(X(px), Y(py), 0.05 * u, 0, 7); ctx.fill();
+            break;
+          }
+          d -= segs[i];
+        }
+      }
+    }
+  }
+}
+function pathOf(pts){
+  ctx.beginPath();
+  pts.forEach((p, i) => i ? ctx.lineTo(X(p.x), Y(p.y)) : ctx.moveTo(X(p.x), Y(p.y)));
+}
+function drawSource(now){
+  const u = U(), s = lv.src;
+  ctx.save(); ctx.translate(X(s.x), Y(s.y)); ctx.rotate(-lv.dir * Math.PI / 180);
+  const glow = ctx.createRadialGradient(0.35 * u, 0, 0.02 * u, 0.35 * u, 0, 0.55 * u);
+  glow.addColorStop(0, "rgba(255,245,157,.95)"); glow.addColorStop(1, "rgba(255,245,157,0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0.35 * u, 0, 0.55 * u, 0, 7); ctx.fill();
+  ctx.fillStyle = "#37474f";
+  roundRect(-0.42 * u, -0.17 * u, 0.62 * u, 0.34 * u, 0.08 * u); ctx.fill();
+  ctx.fillStyle = "#ffb300";
+  ctx.beginPath();
+  ctx.moveTo(0.2 * u, -0.2 * u); ctx.lineTo(0.48 * u, -0.3 * u);
+  ctx.lineTo(0.48 * u, 0.3 * u); ctx.lineTo(0.2 * u, 0.2 * u); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#fff9c4";
+  ctx.beginPath(); ctx.ellipse(0.48 * u, 0, 0.07 * u, 0.27 * u, 0, 0, 7); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = "rgba(255,255,255,.85)";
+  ctx.font = `bold ${0.3 * u}px sans-serif`; ctx.textAlign = "center";
+  ctx.fillText("ひかり", X(s.x), Y(s.y + 0.72));
+  ctx.textAlign = "left";
+}
+function roundRect(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function drawMirror(it, now){
+  const u = U();
+  const [a, b] = mirrorEnds(it);
+  // 台
+  ctx.strokeStyle = "#5d4037"; ctx.lineWidth = 0.09 * u; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(X(it.x), Y(it.y)); ctx.lineTo(X(it.x), Y(0.28)); ctx.stroke();
+  // 鏡面
+  const g = ctx.createLinearGradient(X(a.x), Y(a.y), X(b.x), Y(b.y));
+  g.addColorStop(0, "#b0bec5"); g.addColorStop(0.5, "#ffffff"); g.addColorStop(1, "#90a4ae");
+  ctx.strokeStyle = g; ctx.lineWidth = 0.17 * u;
+  ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke();
+  ctx.strokeStyle = "rgba(38,50,56,.55)"; ctx.lineWidth = Math.max(1.5, 0.03 * u);
+  ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke();
+  // つまみ（両端）と中心
+  for (const p of [a, b]){
+    ctx.fillStyle = it === selected ? "#ff9800" : "#ffb74d";
+    ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 0.13 * u, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#e65100"; ctx.lineWidth = Math.max(1.5, 0.03 * u); ctx.stroke();
+  }
+  ctx.fillStyle = "#37474f";
+  ctx.beginPath(); ctx.arc(X(it.x), Y(it.y), 0.09 * u, 0, 7); ctx.fill();
+  if (it === selected) ring(it.x, it.y, 1.02, now);
+}
+function drawPrism(it, now){
+  const u = U();
+  const vs = prismVerts(it);
+  const g = ctx.createLinearGradient(X(it.x - 0.8), Y(it.y + 0.8), X(it.x + 0.8), Y(it.y - 0.8));
+  g.addColorStop(0, "rgba(179,229,252,.75)");
+  g.addColorStop(0.5, "rgba(225,190,231,.55)");
+  g.addColorStop(1, "rgba(255,205,210,.7)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  vs.forEach((p, i) => i ? ctx.lineTo(X(p.x), Y(p.y)) : ctx.moveTo(X(p.x), Y(p.y)));
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#e1f5fe"; ctx.lineWidth = Math.max(2, 0.045 * u); ctx.stroke();
+  // 頂点のつまみ
+  for (const p of vs){
+    ctx.fillStyle = it === selected ? "#ba68c8" : "#ce93d8";
+    ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 0.11 * u, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#6a1b9a"; ctx.lineWidth = Math.max(1.5, 0.03 * u); ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(255,255,255,.9)";
+  ctx.font = `bold ${0.3 * u}px sans-serif`; ctx.textAlign = "center";
+  ctx.fillText("プリズム", X(it.x), Y(it.y - 1.28));
+  ctx.textAlign = "left";
+  if (it === selected) ring(it.x, it.y, 1.22, now);
+}
+function ring(x, y, r, now){
+  const u = U();
+  ctx.strokeStyle = "rgba(255,213,79,.85)"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  ctx.setLineDash([0.16 * u, 0.12 * u]); ctx.lineDashOffset = -now / 60;
+  ctx.beginPath(); ctx.arc(X(x), Y(y), r * u, 0, 7); ctx.stroke();
+  ctx.setLineDash([]);
+}
+function drawStar(x, y, r, got, now){
+  const u = U();
+  const rr = r * (got ? 1 : 1 + 0.08 * Math.sin(now / 350));
+  ctx.save(); ctx.translate(X(x), Y(y)); ctx.rotate(now / 2400);
+  ctx.fillStyle = got ? "#ffd54f" : "rgba(255,213,79,.28)";
+  ctx.strokeStyle = "#ffb300"; ctx.lineWidth = Math.max(1.5, 0.035 * u);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++){
+    const rad = (i % 2 ? rr * 0.48 : rr) * u;
+    const a = i * Math.PI / 5 - Math.PI / 2;
+    i ? ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad)
+      : ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function drawGoal(now){
+  const u = U(), gpos = lv.goal;
+  const hit = beamHits(beams, gpos, lv.goalR) >= lv.needColors;
+  const pulse = 1 + 0.07 * Math.sin(now / 300);
+  if (hit || cleared[levelIdx]){
+    const glow = ctx.createRadialGradient(X(gpos.x), Y(gpos.y), 0.05 * u, X(gpos.x), Y(gpos.y), 1.15 * u);
+    glow.addColorStop(0, "rgba(255,241,118,.85)"); glow.addColorStop(1, "rgba(255,241,118,0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(X(gpos.x), Y(gpos.y), 1.15 * u, 0, 7); ctx.fill();
+  }
+  ctx.save(); ctx.translate(X(gpos.x), Y(gpos.y)); ctx.scale(pulse, pulse);
+  const grad = ctx.createLinearGradient(0, -0.55 * u, 0, 0.55 * u);
+  grad.addColorStop(0, hit ? "#fff59d" : "#b3e5fc");
+  grad.addColorStop(0.55, hit ? "#ffd54f" : "#4fc3f7");
+  grad.addColorStop(1, hit ? "#ff8f00" : "#0277bd");
+  ctx.fillStyle = grad; ctx.strokeStyle = "#e1f5fe"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  ctx.beginPath();
+  ctx.moveTo(0, -0.58 * u); ctx.lineTo(0.34 * u, -0.12 * u); ctx.lineTo(0.22 * u, 0.5 * u);
+  ctx.lineTo(-0.22 * u, 0.5 * u); ctx.lineTo(-0.34 * u, -0.12 * u); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = Math.max(1.5, 0.03 * u);
+  ctx.beginPath(); ctx.moveTo(0, -0.58 * u); ctx.lineTo(0, 0.5 * u); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-0.34 * u, -0.12 * u); ctx.lineTo(0.34 * u, -0.12 * u); ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = "rgba(255,255,255,.9)";
+  ctx.font = `bold ${0.3 * u}px sans-serif`; ctx.textAlign = "center";
+  ctx.fillText("クリスタル", X(gpos.x), Y(gpos.y + 0.95));
+  ctx.textAlign = "left";
+}
+
+// ---------- ドラッグで回す ----------
+let drag = null;
+function pointerPos(e){
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * BOARD_W,
+           y: BOARD_H - (e.clientY - r.top) / r.height * BOARD_H };
+}
+cv.addEventListener("pointerdown", e => {
+  const p = pointerPos(e);
+  let best = null, bestD = 1.35;
+  for (const it of items){
+    const d = Math.hypot(p.x - it.x, p.y - it.y);
+    if (d < bestD){ bestD = d; best = it; }
+  }
+  if (best){
+    selected = best; syncSlider();
+    const pa = Math.atan2(p.y - best.y, p.x - best.x) * 180 / Math.PI;
+    drag = { it: best, offset: best.ang - pa };
+    cv.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+});
+cv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const p = pointerPos(e);
+  const pa = Math.atan2(p.y - drag.it.y, p.x - drag.it.x) * 180 / Math.PI;
+  const snapped = Math.round((pa + drag.offset) / 5) * 5;
+  if (snapped !== drag.it.ang){ setAngle(drag.it, snapped); playTick(); }
+});
+for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, () => drag = null);
+window.addEventListener("keydown", e => {
+  if (!selected) return;
+  if (e.key === "ArrowLeft"){ setAngle(selected, selected.ang - 5); e.preventDefault(); }
+  if (e.key === "ArrowRight"){ setAngle(selected, selected.ang + 5); e.preventDefault(); }
+});
+
+// ---------- ループ ----------
+let lastTs = null;
+function loop(ts){
+  requestAnimationFrame(loop);
+  if (lastTs === null) lastTs = ts;
+  const dt = Math.min(0.05, (ts - lastTs) / 1000); lastTs = ts;
+  for (const c of confetti){
+    c.life -= dt; c.vy -= 4.5 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+  }
+  confetti = confetti.filter(c => c.life > 0 && c.y > -0.3);
+  draw(ts);
+}
+fitCanvas();
+buildLevelButtons();
+loadLevel(0);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
