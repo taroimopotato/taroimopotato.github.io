@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>機械式計算機シミュレータ</title>
+<style>
+  :root{
+    --ink:#2b2118; --paper:#e8dcc3; --enamel:#1e2a24; --enamel2:#2c3d33;
+    --brass:#c9a45c; --brass2:#8f6f35; --ivory:#f3ead2; --red:#a83a2e;
+    --drum-w:29px; --drum-h:46px;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{overflow-x:hidden;}
+  body{
+    margin:0; min-height:100vh; color:var(--ink);
+    font-family:"Hiragino Mincho ProN","Yu Mincho",Georgia,serif;
+    background:
+      radial-gradient(1200px 700px at 50% -10%, #f4ead2 0%, transparent 60%),
+      repeating-linear-gradient(0deg, rgba(120,90,40,.035) 0 2px, transparent 2px 5px),
+      linear-gradient(160deg,#e9ddc2,#d9c8a3 70%,#cbb489);
+    background-color:#e2d3ae;
+    padding:18px 10px 40px;
+  }
+  .wrap{max-width:1020px;margin:0 auto;}
+  header{text-align:center;margin:4px 0 14px;}
+  header h1{margin:0;font-size:clamp(22px,4.5vw,34px);letter-spacing:.18em;font-weight:700;}
+  header .sub{margin-top:4px;font-size:13px;letter-spacing:.3em;color:#6d5836;}
+  header .build{margin-top:2px;font-size:11px;color:#8a744c;letter-spacing:.1em;}
+
+  /* ---------- machine body ---------- */
+  #machineScale{margin:0 auto;position:relative;}
+  .machine{
+    width:980px; transform-origin:top left;
+    position:relative; border-radius:26px; padding:22px 22px 18px;
+    background:
+      radial-gradient(900px 300px at 30% 0%, rgba(255,240,200,.14), transparent 55%),
+      repeating-linear-gradient(93deg, rgba(255,255,255,.018) 0 3px, transparent 3px 7px),
+      linear-gradient(165deg,#33473a 0%, var(--enamel2) 30%, var(--enamel) 62%, #141d18 100%);
+    box-shadow:
+      inset 0 2px 0 rgba(255,244,210,.25), inset 0 -14px 28px rgba(0,0,0,.55),
+      inset 2px 0 0 rgba(255,244,210,.08), inset -2px 0 0 rgba(0,0,0,.4),
+      0 24px 50px rgba(60,40,10,.45), 0 4px 0 #0d130f;
+    color:var(--ivory);
+  }
+  .screw{position:absolute;width:16px;height:16px;border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#e8cf96,#a07c3c 55%,#5e471c);
+    box-shadow:inset 0 -2px 3px rgba(0,0,0,.5),0 1px 2px rgba(0,0,0,.6);}
+  .screw::after{content:"";position:absolute;left:1.5px;right:1.5px;top:50%;height:2.4px;margin-top:-1.2px;
+    background:rgba(40,26,6,.75);border-radius:2px;transform:rotate(var(--r,35deg));}
+  .screw.tl{top:12px;left:12px;--r:24deg}.screw.tr{top:12px;right:12px;--r:-48deg}
+  .screw.bl{bottom:12px;left:12px;--r:71deg}.screw.br{bottom:12px;right:12px;--r:-15deg}
+
+  .plate{
+    margin:0 auto 14px; width:fit-content; padding:7px 34px 6px; text-align:center;
+    border-radius:8px; color:#3a2a10;
+    background:linear-gradient(180deg,#ecd49a,#c9a45c 45%,#a37f3e 80%,#c8a55e);
+    box-shadow:inset 0 1px 0 #fff3cf,inset 0 -2px 4px rgba(70,45,5,.55),0 2px 6px rgba(0,0,0,.45);
+  }
+  .plate .brand{font-size:23px;letter-spacing:.2em;margin-right:-.2em;font-weight:700;
+    text-shadow:0 1px 0 rgba(255,246,214,.8);}
+  .plate .maker{font-size:10.5px;letter-spacing:.34em;margin-right:-.34em;color:#5b4318;}
+
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 248px;gap:18px;align-items:start;}
+  .layout>*{min-width:0;}
+
+  .section-label{display:flex;align-items:center;gap:10px;margin:2px 2px 8px;
+    font-size:12px;letter-spacing:.34em;color:#d8c491;}
+  .section-label::before,.section-label::after{content:"";height:1px;flex:1;
+    background:linear-gradient(90deg,transparent,#8f6f35,transparent);}
+  .section-label .hint{letter-spacing:.05em;color:#a9b8a6;font-size:11px;}
+
+  /* ---------- setting levers ---------- */
+  .levers{
+    display:grid;grid-template-columns:repeat(9,1fr);gap:6px;
+    padding:14px 12px 10px;border-radius:16px;
+    background:linear-gradient(180deg,rgba(0,0,0,.34),rgba(0,0,0,.18));
+    box-shadow:inset 0 2px 10px rgba(0,0,0,.65),inset 0 -1px 0 rgba(255,240,200,.12);
+  }
+  .lever{position:relative;height:212px;min-height:212px;min-width:40px;touch-action:none;cursor:grab;outline:none;border-radius:10px;}
+  .lever:active{cursor:grabbing;}
+  .lever:focus-visible{box-shadow:0 0 0 2px var(--brass);}
+  .lever .slot{position:absolute;left:50%;top:26px;bottom:14px;width:9px;margin-left:-4.5px;border-radius:6px;
+    background:linear-gradient(90deg,#060a08,#1a241e 45%,#05080a);
+    box-shadow:inset 0 2px 6px #000, 1px 0 0 rgba(255,240,200,.14);}
+  .lever .scale{position:absolute;inset:0;pointer-events:none;}
+  .lever .scale span{position:absolute;left:2px;transform:translateY(-50%);
+    font-size:11px;color:#b7c4ae;font-family:Georgia,serif;}
+  .lever .scale span.on{color:#ffd98a;font-weight:700;text-shadow:0 0 8px rgba(255,190,80,.65);}
+  .lever .knob{
+    position:absolute;left:50%;width:34px;height:30px;margin-left:-17px;border-radius:9px 9px 12px 12px;
+    background:
+      radial-gradient(14px 8px at 50% 22%, rgba(255,255,255,.55), transparent 70%),
+      linear-gradient(180deg,#f6ecd4,#d9c69c 55%,#a98d5c);
+    box-shadow:0 4px 7px rgba(0,0,0,.6),inset 0 -4px 6px rgba(90,60,20,.45),inset 0 1px 0 #fffdf2;
+    transition:none; will-change:transform;
+  }
+  .lever .knob::after{content:"";position:absolute;left:7px;right:7px;top:50%;height:3px;margin-top:-1.5px;
+    border-radius:2px;background:rgba(90,60,20,.55);box-shadow:0 5px 0 rgba(90,60,20,.35),0 -5px 0 rgba(90,60,20,.35);}
+  .lever .digit{
+    position:absolute;top:-4px;left:50%;transform:translateX(-50%);
+    min-width:30px;text-align:center;padding:1px 0 2px;border-radius:5px;
+    font-size:19px;font-weight:700;color:#241a0c;font-family:Georgia,serif;
+    background:linear-gradient(180deg,#f8efD6,#e3d0a2);
+    box-shadow:inset 0 1px 0 #fffbe9,inset 0 -2px 3px rgba(90,60,20,.4),0 2px 4px rgba(0,0,0,.45);
+  }
+  .lever.settled .knob{transition:transform .16s cubic-bezier(.2,1.6,.4,1);}
+
+  /* ---------- carriage ---------- */
+  .carriage-frame{
+    margin-top:16px;border-radius:16px;padding:12px 10px 10px;overflow:hidden;position:relative;
+    background:linear-gradient(180deg,rgba(0,0,0,.4),rgba(0,0,0,.22));
+    box-shadow:inset 0 2px 12px rgba(0,0,0,.7),inset 0 -1px 0 rgba(255,240,200,.12);
+  }
+  .carriage{will-change:transform;padding-left:110px;}
+  .carriage.animated{transition:transform .28s cubic-bezier(.25,1.35,.45,1);}
+  .register{display:flex;align-items:center;gap:10px;margin:4px 0;}
+  .register .name{flex:0 0 52px;text-align:right;font-size:12px;letter-spacing:.22em;color:#d8c491;}
+  .drums{display:flex;flex:0 0 auto;gap:3px;padding:6px;border-radius:10px;
+    background:linear-gradient(180deg,#0b100d,#18211b 50%,#0a0f0c);
+    box-shadow:inset 0 3px 9px #000,inset 0 -1px 0 rgba(255,240,200,.16);}
+  .drum{flex:0 0 var(--drum-w);width:var(--drum-w);min-width:var(--drum-w);height:var(--drum-h);min-height:var(--drum-h);overflow:hidden;border-radius:5px;position:relative;
+    background:linear-gradient(180deg,#3a3f38,#20241f 18%,#141713 50%,#20241f 82%,#343832);
+    box-shadow:inset 0 8px 9px rgba(0,0,0,.75),inset 0 -8px 9px rgba(0,0,0,.75),inset 1px 0 0 rgba(255,240,200,.12);}
+  .drum .strip{will-change:transform;}
+  .drum .strip div{height:var(--drum-h);line-height:var(--drum-h);text-align:center;
+    font-size:26px;font-weight:700;font-family:Georgia,serif;color:#f1e5c6;
+    text-shadow:0 2px 3px rgba(0,0,0,.8);}
+  .drum.sep{margin-left:9px;}
+  .counter .drum{--drum-w:27px;}
+  .counter .drum .strip div{font-size:26px;color:#e8d9ae;}
+  .flag{flex:0 0 auto;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;
+    font-size:13px;font-weight:700;color:#3a2a10;background:radial-gradient(circle at 35% 30%,#e8cf96,#a07c3c);
+    box-shadow:inset 0 -2px 3px rgba(0,0,0,.4);opacity:.28;transition:opacity .2s;}
+  .flag.on{opacity:1;color:#fff;background:radial-gradient(circle at 35% 30%,#e07a63,#a83a2e 70%);
+    box-shadow:0 0 12px rgba(200,70,45,.8);}
+  .carriage-bar{
+    margin-top:10px;height:34px;border-radius:10px;position:relative;touch-action:none;cursor:grab;
+    background:linear-gradient(180deg,#4a5c4e,#2c3d33 55%,#1c2921);
+    box-shadow:inset 0 1px 0 rgba(255,240,200,.28),inset 0 -4px 8px rgba(0,0,0,.5),0 3px 7px rgba(0,0,0,.5);
+  }
+  .carriage-bar:active{cursor:grabbing;}
+  .carriage-bar .grip{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    display:flex;gap:5px;}
+  .carriage-bar .grip i{width:5px;height:18px;border-radius:3px;background:rgba(0,0,0,.45);
+    box-shadow:1px 0 0 rgba(255,240,200,.18);}
+  .carriage-bar .pos{position:absolute;right:12px;top:50%;transform:translateY(-50%);
+    font-size:12px;letter-spacing:.14em;color:#d8c491;}
+  .shift-arrows{display:flex;justify-content:space-between;align-items:center;margin-top:8px;}
+  .shift-btn{
+    border:1px solid #6d5426;border-radius:9px;padding:6px 16px;cursor:pointer;
+    font-family:inherit;font-size:13px;letter-spacing:.12em;color:#3a2a10;
+    background:linear-gradient(180deg,#ecd49a,#c9a45c 60%,#a37f3e);
+    box-shadow:0 3px 0 #5e471c,0 5px 8px rgba(0,0,0,.45);}
+  .shift-btn:active{transform:translateY(2px);box-shadow:0 1px 0 #5e471c;}
+  .shift-note{font-size:11.5px;color:#a9b8a6;letter-spacing:.06em;text-align:center;}
+
+  /* ---------- crank ---------- */
+  .crank-zone{text-align:center;}
+  .crank-dial{
+    position:relative;width:232px;height:232px;margin:6px auto 4px;border-radius:50%;
+    background:
+      radial-gradient(circle at 50% 42%, #42564a 0%, #2c3d33 55%, #18241c 100%);
+    box-shadow:inset 0 3px 14px rgba(0,0,0,.75),inset 0 -2px 0 rgba(255,240,200,.14),
+      0 10px 24px rgba(0,0,0,.5);
+    touch-action:none;cursor:grab;outline:none;
+  }
+  .crank-dial:active{cursor:grabbing;}
+  .crank-dial:focus-visible{box-shadow:0 0 0 3px var(--brass),inset 0 3px 14px rgba(0,0,0,.75);}
+  .crank-dial .tick{position:absolute;left:50%;top:50%;width:2px;height:11px;margin:-5.5px 0 0 -1px;
+    background:rgba(216,196,145,.55);border-radius:2px;transform-origin:50% 50%;}
+  .crank-dial .tick.major{height:16px;width:3px;margin-top:-8px;background:#d8c491;}
+  .crank-dial .dir{position:absolute;font-size:15px;color:#d8c491;letter-spacing:.1em;pointer-events:none;}
+  .crank-dial .dir.plus{top:16px;right:26px;}
+  .crank-dial .dir.minus{top:16px;left:26px;}
+  .crank-rotor{position:absolute;inset:0;will-change:transform;pointer-events:none;}
+  .crank-arm{
+    position:absolute;left:50%;top:50%;width:15px;height:88px;margin-left:-7.5px;
+    transform-origin:50% 0;border-radius:8px;
+    background:linear-gradient(90deg,#6d5426,#d9ba77 45%,#8f6f35 80%,#5e471c);
+    box-shadow:0 4px 9px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,246,214,.8);
+  }
+  .crank-knob{
+    position:absolute;left:50%;top:calc(50% + 78px);width:46px;height:46px;margin-left:-23px;border-radius:50%;
+    background:
+      radial-gradient(circle at 34% 28%, #d9a86c 0%, #a06a34 42%, #6d421c 78%, #4c2c10 100%);
+    box-shadow:0 7px 14px rgba(0,0,0,.65),inset 0 -6px 10px rgba(0,0,0,.5),inset 0 3px 5px rgba(255,220,170,.55);
+  }
+  .crank-knob::after{content:"";position:absolute;inset:9px;border-radius:50%;
+    border:2px solid rgba(60,34,10,.5);box-shadow:inset 0 2px 4px rgba(0,0,0,.45);}
+  .crank-hub{
+    position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;
+    background:radial-gradient(circle at 36% 30%,#f0d9a2,#b28c46 55%,#6d5426);
+    box-shadow:0 5px 12px rgba(0,0,0,.6),inset 0 -4px 7px rgba(70,45,5,.55);
+    display:grid;place-items:center;color:#3a2a10;font-size:19px;font-weight:700;pointer-events:none;
+  }
+  .crank-caption{font-size:12.5px;color:#cdbb8d;letter-spacing:.08em;line-height:1.7;}
+  .turn-progress{height:8px;border-radius:5px;margin:8px 6px 2px;overflow:hidden;position:relative;
+    background:rgba(0,0,0,.5);box-shadow:inset 0 2px 5px #000;}
+  .turn-progress i{position:absolute;top:0;bottom:0;left:50%;width:0;
+    background:linear-gradient(90deg,#a37f3e,#ecd49a);border-radius:5px;}
+
+  /* ---------- clear levers ---------- */
+  .clear-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px;}
+  .clear-lever{
+    border:1px solid rgba(201,164,92,.5);border-radius:12px;padding:10px 6px 9px;cursor:pointer;
+    font-family:inherit;color:var(--ivory);text-align:center;
+    background:linear-gradient(180deg,rgba(255,240,200,.09),rgba(0,0,0,.28));
+    box-shadow:inset 0 1px 0 rgba(255,240,200,.2),0 4px 9px rgba(0,0,0,.45);
+  }
+  .clear-lever .wing{display:block;margin:0 auto 5px;width:52px;height:16px;border-radius:9px;
+    background:linear-gradient(180deg,#f0d9a2,#b28c46 60%,#7a5c28);
+    box-shadow:0 3px 6px rgba(0,0,0,.55),inset 0 1px 0 #fff3cf;
+    transform-origin:50% 50%;transition:transform .45s cubic-bezier(.3,1.8,.4,1);}
+  .clear-lever:active .wing{transform:rotate(38deg);}
+  .clear-lever span{font-size:12.5px;letter-spacing:.14em;color:#e4d3a4;}
+  .clear-lever small{display:block;font-size:10.5px;color:#93a58f;letter-spacing:.05em;margin-top:2px;}
+
+  .shake{animation:shake .3s;}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+  .pulse{animation:pulse 1.1s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,205,110,0)}50%{box-shadow:0 0 0 5px rgba(255,205,110,.55)}}
+
+  /* ---------- readout & guide ---------- */
+  .readout{
+    margin-top:14px;display:flex;flex-wrap:wrap;gap:8px 22px;justify-content:center;
+    padding:10px 14px;border-radius:12px;font-size:15px;letter-spacing:.05em;
+    background:linear-gradient(180deg,#f4ead0,#e6d6ae);color:#3a2c14;
+    box-shadow:inset 0 1px 0 #fffdf2,inset 0 -3px 7px rgba(120,90,40,.35),0 4px 10px rgba(60,40,10,.3);
+    font-variant-numeric:tabular-nums;
+  }
+  .readout b{font-family:Georgia,serif;font-size:18px;}
+  .readout .lab{color:#7a6238;font-size:12px;letter-spacing:.2em;margin-right:6px;}
+
+  .panel{
+    margin-top:16px;border-radius:16px;padding:16px 18px;
+    background:linear-gradient(180deg,rgba(255,251,238,.82),rgba(244,234,208,.82));
+    box-shadow:inset 0 1px 0 #fffdf4,0 6px 16px rgba(80,58,20,.22);
+    border:1px solid rgba(143,111,53,.4);
+  }
+  .panel h2{margin:0 0 8px;font-size:16px;letter-spacing:.24em;color:#5b4318;}
+  .guide-steps{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;}
+  .guide-btn{
+    border:1px solid #8f6f35;border-radius:999px;padding:7px 16px;cursor:pointer;
+    font-family:inherit;font-size:13.5px;letter-spacing:.08em;color:#4a3712;
+    background:linear-gradient(180deg,#fdf6df,#e9d9ae);
+    box-shadow:0 2px 0 #8f6f35;}
+  .guide-btn:active{transform:translateY(2px);box-shadow:none;}
+  .guide-btn.active{background:linear-gradient(180deg,#ecd49a,#c9a45c);font-weight:700;}
+  #guideText{font-size:15px;line-height:1.85;min-height:3.4em;}
+  #guideText .done{color:#7a4a12;font-weight:700;}
+  .howto{font-size:13.5px;line-height:1.95;color:#4d3d22;}
+  .howto b{color:#7a4a12;}
+  .toolbar{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;}
+  .tool-btn{border:1px solid #8f6f35;background:rgba(255,251,238,.7);border-radius:8px;
+    padding:5px 13px;font-family:inherit;font-size:12.5px;cursor:pointer;color:#5b4318;}
+  footer{text-align:center;margin-top:16px;font-size:11.5px;color:#7a6238;letter-spacing:.12em;line-height:1.8;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>機械式計算機シミュレータ</h1>
+    <div class="sub">HAND-CRANK CALCULATOR</div>
+    <div class="build">ビルド：2026-12-12 ／ レトロ仕様</div>
+  </header>
+
+  <div id="machineScale"><div class="machine" id="machine">
+    <div class="screw tl"></div><div class="screw tr"></div>
+    <div class="screw bl"></div><div class="screw br"></div>
+    <div class="plate">
+      <div class="brand">機械式計算機</div>
+      <div class="maker">SIMULATOR</div>
+    </div>
+
+    <div class="layout">
+      <div>
+        <div class="section-label">設定レバー<span class="hint">つまみを上下にスライド</span></div>
+        <div class="levers" id="levers"></div>
+
+        <div class="carriage-frame" id="carriageFrame">
+          <div class="carriage" id="carriage">
+            <div class="register counter">
+              <div class="name">回数</div>
+              <div class="drums" id="counterDrums"></div>
+              <div class="flag" id="counterFlag" title="桁あふれ">!</div>
+            </div>
+            <div class="register">
+              <div class="name">結果</div>
+              <div class="drums" id="resultDrums"></div>
+              <div class="flag" id="resultFlag" title="桁あふれ／負数">!</div>
+            </div>
+          </div>
+          <div class="carriage-bar" id="carriageBar" title="左右にドラッグしてキャリッジをずらす">
+            <div class="grip"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="pos" id="shiftPos">桁位置 1</div>
+          </div>
+          <div class="shift-arrows">
+            <button class="shift-btn" id="shiftLeft">◀ 左へずらす</button>
+            <div class="shift-note">キャリッジを左へずらすと<br>10倍・100倍の桁に効きます</div>
+            <button class="shift-btn" id="shiftRight">右へ戻す ▶</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="crank-zone">
+        <div class="section-label">ハンドル</div>
+        <div class="crank-dial" id="crankDial" tabindex="0" role="slider"
+             aria-label="ハンドル。時計回りで足し算、反時計回りで引き算。矢印キーでも回せます">
+          <div class="dir minus">− 引き算</div>
+          <div class="dir plus">足し算 ＋</div>
+          <div class="crank-rotor" id="crankRotor">
+            <div class="crank-arm"></div>
+            <div class="crank-knob"></div>
+          </div>
+          <div class="crank-hub" id="crankHub">＋</div>
+        </div>
+        <div class="turn-progress"><i id="turnBar"></i></div>
+        <div class="crank-caption">
+          木のつまみをつかんでクルクル回してください。<br>
+          <b>時計回り＝足し算</b>、<b>反時計回り＝引き算</b>。<br>
+          1回転ごとに計算が入ります。手を離すと<br>
+          その回転を回し切って止まります。
+        </div>
+        <div class="clear-row" style="grid-template-columns:1fr;margin-top:14px;">
+          <button class="clear-lever" id="clearSetting"><i class="wing"></i><span>設定クリア</span><small>レバーを全部 0 に戻す</small></button>
+          <button class="clear-lever" id="counterDirBtn"><i class="wing"></i><span id="counterDirLabel">回数の向き：掛け算</span><small>割り算では切り替えて商を数える</small></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="clear-row">
+      <button class="clear-lever" id="clearCounter"><i class="wing"></i><span>回数クリア</span><small>上の窓を 0 にする</small></button>
+      <button class="clear-lever" id="clearResult"><i class="wing"></i><span>結果クリア</span><small>下の窓を 0 にする</small></button>
+      <button class="clear-lever" id="clearAll"><i class="wing"></i><span>全部クリア</span><small>窓もレバーも最初から</small></button>
+    </div>
+  </div>
+
+  </div></div>
+
+  <div class="readout" id="readout"></div>
+
+  <div class="panel">
+    <h2>やってみる</h2>
+    <div class="guide-steps">
+      <button class="guide-btn" data-guide="add">足し算 123＋456</button>
+      <button class="guide-btn" data-guide="mul">掛け算 123×45</button>
+      <button class="guide-btn" data-guide="div">割り算 864÷24</button>
+      <button class="guide-btn" data-guide="free">自由に計算</button>
+    </div>
+    <div id="guideText">レバーで数を合わせて、ハンドルを回すだけ。まずは「足し算」からどうぞ。</div>
+  </div>
+
+  <div class="panel">
+    <h2>使い方</h2>
+    <div class="howto">
+      <b>足し算・引き算</b>：設定レバーで数を合わせ、ハンドルを時計回り（＋）／反時計回り（−）に1回転。<br>
+      <b>掛け算</b>：掛けられる数をレバーに合わせ、掛ける数の一の位の回数だけ回す → キャリッジを左へ1つずらして十の位の回数だけ回す、を繰り返します。回数の窓に掛ける数が残ります。<br>
+      <b>割り算</b>：まず「回数の向き」を割り算に切り替えます（古い実機にはこの切替がなく、回数の窓に赤字の補数で商が出ました）。割られる数を結果の窓に入れておき、割る数をレバーに合わせ、キャリッジを左へずらしてから、引けなくなるまで反時計回りに回します。回数の窓が商、結果の窓が余りです。引きすぎたら時計回りに1回戻して直します（実機でも同じ手つきです）。<br>
+      結果が負になったり桁があふれると、ベルが鳴って赤いランプが点きます。実機と同じく数字は 999… と回り込みます。
+    </div>
+    <div class="toolbar">
+      <button class="tool-btn" id="soundBtn">音：入</button>
+    </div>
+  </div>
+
+  <footer>オドネル式（ピンホイール式）手回し計算機の操作を再現したシミュレータです。<br>設定9桁 ／ 結果13桁 ／ 回数8桁</footer>
+</div>
+<script>
+"use strict";
+/* ================= 計算コア（DOMなしでもテスト可能） ================= */
+const CalcCore = (() => {
+  const SET_DIGITS = 9, RESULT_DIGITS = 13, COUNTER_DIGITS = 8, MAX_SHIFT = 7;
+  const RESULT_MOD = 10 ** RESULT_DIGITS, COUNTER_MOD = 10 ** COUNTER_DIGITS;
+
+  function digitsOf(n, len){
+    const d = [];
+    for (let i = 0; i < len; i++){ d.push(n % 10); n = Math.floor(n / 10); }
+    return d; // 一の位から
+  }
+  // 1回転分の計算。sign=+1 足し算 / -1 引き算。
+  // 各ドラムが何目盛り回るか（繰り上がり・繰り下がり込み）も返す。
+  function computeTurn(state, sign){
+    // 桁あふれ付近でも精度を落とさないよう BigInt で計算する
+    const add = BigInt(state.setting) * (10n ** BigInt(state.shift));
+    const rawResult = BigInt(state.result) + BigInt(sign) * add;
+    const modR = BigInt(RESULT_MOD);
+    const result = Number(((rawResult % modR) + modR) % modR);
+    // 回数の向き切替：割り算ではハンドルを逆回ししても回数が増える（商がそのまま読める）
+    const counterSign = sign * (state.counterDir || 1);
+    const rawCounter = BigInt(state.counter) + BigInt(counterSign) * (10n ** BigInt(state.shift));
+    const modC = BigInt(COUNTER_MOD);
+    const counter = Number(((rawCounter % modC) + modC) % modC);
+
+    const sd = digitsOf(state.setting, SET_DIGITS);
+    const resultAddDigits = Array.from({ length: RESULT_DIGITS },
+      (_, i) => (i >= state.shift ? sd[i - state.shift] || 0 : 0));
+    const counterAddDigits = Array.from({ length: COUNTER_DIGITS },
+      (_, i) => (i === state.shift ? 1 : 0));
+    const resultSteps = columnSteps(state.result, resultAddDigits, sign, RESULT_DIGITS);
+    const counterSteps = columnSteps(state.counter, counterAddDigits, counterSign, COUNTER_DIGITS);
+    return {
+      result, counter, resultSteps, counterSteps,
+      overflow: rawResult >= modR || rawResult < 0n,
+      counterOverflow: rawCounter >= modC || rawCounter < 0n,
+    };
+  }
+  function columnSteps(value, ad, sign, len){
+    const vd = digitsOf(value, len), steps = [];
+    let carry = 0;
+    for (let i = 0; i < len; i++){
+      if (sign > 0){
+        const s = ad[i] + carry;
+        steps.push(s);
+        carry = (vd[i] + s >= 10) ? 1 : 0;
+      } else {
+        const s = ad[i] + carry;
+        steps.push(-s);
+        carry = (vd[i] - s < 0) ? 1 : 0;
+      }
+    }
+    return steps;
+  }
+  return { SET_DIGITS, RESULT_DIGITS, COUNTER_DIGITS, MAX_SHIFT, RESULT_MOD, COUNTER_MOD,
+           digitsOf, computeTurn };
+})();
+if (typeof document === "undefined"){
+  if (typeof module !== "undefined") module.exports = CalcCore;
+} else {
+/* ================= 状態 ================= */
+const $ = id => document.getElementById(id);
+const state = {
+  settingDigits: new Array(CalcCore.SET_DIGITS).fill(0), // 一の位から
+  result: 0, counter: 0, shift: 0, counterDir: 1,
+  resultOverflow: false, counterOverflow: false,
+};
+Object.defineProperty(state, "setting", {
+  get(){ return state.settingDigits.reduce((a, d, i) => a + d * 10 ** i, 0); }
+});
+const fmt = n => n.toLocaleString("ja-JP");
+
+/* ================= 音 ================= */
+let audioCtx = null, soundOn = true;
+function ensureAudio(){
+  if (!audioCtx){
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){}
+  }
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+}
+function tone(freq, dur, gain, type){
+  if (!soundOn || !audioCtx) return;
+  const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type || "square"; o.frequency.value = freq;
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function noiseBurst(dur, gain, freq){
+  if (!soundOn || !audioCtx) return;
+  const t = audioCtx.currentTime, len = Math.max(1, audioCtx.sampleRate * dur);
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = audioCtx.createBufferSource(); src.buffer = buf;
+  const f = audioCtx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = freq; f.Q.value = 1.1;
+  const g = audioCtx.createGain(); g.gain.value = gain;
+  src.connect(f).connect(g).connect(audioCtx.destination); src.start(t);
+}
+const sndDetent = () => { noiseBurst(0.03, 0.20, 2600); tone(1900, 0.03, 0.05); };
+const sndRatchet = () => noiseBurst(0.02, 0.10, 3400);
+const sndThunk = () => { noiseBurst(0.09, 0.35, 420); tone(96, 0.13, 0.22, "sine"); };
+const sndSlide = () => { noiseBurst(0.14, 0.16, 900); setTimeout(sndDetent, 130); };
+const sndClear = () => { noiseBurst(0.22, 0.22, 1500); tone(620, 0.18, 0.06, "triangle"); };
+const sndBell = () => { tone(1568, 0.7, 0.16, "sine"); tone(2093, 0.5, 0.07, "sine"); };
+const vibrate = ms => { if (navigator.vibrate) navigator.vibrate(ms); };
+$("soundBtn").addEventListener("click", e => {
+  soundOn = !soundOn; ensureAudio();
+  e.target.textContent = "音：" + (soundOn ? "入" : "切");
+});
+
+/* ================= ドラム（数字窓） ================= */
+function makeDrums(container, count, sepEvery){
+  const drums = [];
+  for (let pos = count - 1; pos >= 0; pos--){
+    const drum = document.createElement("div");
+    drum.className = "drum" + (sepEvery && pos > 0 && pos % sepEvery === 0 ? " sep" : "");
+    const strip = document.createElement("div");
+    strip.className = "strip";
+    for (let rep = 0; rep < 5; rep++)
+      for (let d = 0; d <= 9; d++){
+        const cell = document.createElement("div");
+        cell.textContent = d;
+        strip.appendChild(cell);
+      }
+    drum.appendChild(strip);
+    container.appendChild(drum);
+    drums[pos] = { strip, pos: 0 }; // pos: 累積回転量（目盛り数）。表示は pos mod 10
+  }
+  return drums;
+}
+const resultDrums = makeDrums($("resultDrums"), CalcCore.RESULT_DIGITS, 3);
+const counterDrums = makeDrums($("counterDrums"), CalcCore.COUNTER_DIGITS, 3);
+function drumHeight(){ return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--drum-h")); }
+function renderDrums(drums, extra){
+  const h = drumHeight();
+  drums.forEach((d, i) => {
+    const p = d.pos + (extra ? extra[i] || 0 : 0);
+    const shown = ((p % 10) + 10) % 10;
+    d.strip.style.transform = `translateY(${-(20 + shown) * h}px)`;
+  });
+}
+function renderAllDrums(preview){
+  renderDrums(resultDrums, preview && preview.result);
+  renderDrums(counterDrums, preview && preview.counter);
+}
+window.addEventListener("resize", () => renderAllDrums(currentPreview()));
+
+/* ================= 設定レバー ================= */
+const leverEls = [];
+(function buildLevers(){
+  const box = $("levers");
+  for (let pos = CalcCore.SET_DIGITS - 1; pos >= 0; pos--){
+    const el = document.createElement("div");
+    el.className = "lever settled";
+    el.tabIndex = 0;
+    el.setAttribute("role", "slider");
+    el.setAttribute("aria-label", `${10 ** pos}の位の設定レバー`);
+    el.innerHTML = `<div class="digit">0</div><div class="slot"></div>
+      <div class="scale">${Array.from({length:10},(_,d)=>`<span data-d="${d}">${d}</span>`).join("")}</div>
+      <div class="knob"></div>`;
+    box.appendChild(el);
+    const rec = { el, pos, knob: el.querySelector(".knob"), digitEl: el.querySelector(".digit"),
+                  scaleSpans: [...el.querySelectorAll(".scale span")] };
+    leverEls[pos] = rec;
+    layoutLeverScale(rec);
+    attachLeverDrag(rec);
+    el.addEventListener("keydown", e => {
+      if (e.key === "ArrowDown" || e.key === "ArrowRight"){ setLever(pos, state.settingDigits[pos] + 1, true); e.preventDefault(); }
+      if (e.key === "ArrowUp" || e.key === "ArrowLeft"){ setLever(pos, state.settingDigits[pos] - 1, true); e.preventDefault(); }
+    });
+    el.addEventListener("wheel", e => {
+      e.preventDefault(); ensureAudio();
+      setLever(pos, state.settingDigits[pos] + (e.deltaY > 0 ? 1 : -1), true);
+    }, { passive: false });
+  }
+})();
+function leverTravel(rec){
+  const h = rec.el.clientHeight;
+  return { top: 30, bottom: h - 30 }; // つまみ中心の移動範囲
+}
+function layoutLeverScale(rec){
+  const { top, bottom } = leverTravel(rec);
+  rec.scaleSpans.forEach(s => {
+    const d = +s.dataset.d;
+    s.style.top = (top + (bottom - top) * d / 9) + "px";
+  });
+}
+function renderLever(rec, fracDigit){
+  const { top, bottom } = leverTravel(rec);
+  const y = top + (bottom - top) * fracDigit / 9;
+  rec.knob.style.transform = `translateY(${y - 15}px)`;
+  const d = state.settingDigits[rec.pos];
+  rec.digitEl.textContent = d;
+  rec.scaleSpans.forEach(s => s.classList.toggle("on", +s.dataset.d === d));
+  rec.el.setAttribute("aria-valuenow", d);
+}
+function renderAllLevers(){
+  leverEls.forEach(rec => { layoutLeverScale(rec); renderLever(rec, state.settingDigits[rec.pos]); });
+}
+window.addEventListener("resize", renderAllLevers);
+
+function interlocked(){
+  if (crank.progress() !== 0){
+    const m = $("machine");
+    m.classList.remove("shake"); void m.offsetWidth; m.classList.add("shake");
+    setGuideNote("ハンドルが回転の途中です。1回転を終えてから操作してください（実機でも噛み合って動きません）。");
+    return true;
+  }
+  return false;
+}
+function setLever(pos, digit, sound){
+  if (interlocked()) return false;
+  digit = Math.max(0, Math.min(9, digit));
+  if (digit === state.settingDigits[pos]){ renderLever(leverEls[pos], digit); return true; }
+  state.settingDigits[pos] = digit;
+  renderLever(leverEls[pos], digit);
+  if (sound){ ensureAudio(); sndDetent(); vibrate(6); }
+  updateReadout(); guideCheck();
+  return true;
+}
+function attachLeverDrag(rec){
+  let dragging = false;
+  const digitAt = clientY => {
+    const r = rec.el.getBoundingClientRect();
+    const { top, bottom } = leverTravel(rec);
+    const y = (clientY - r.top) / machineScale;
+    return Math.max(0, Math.min(9, Math.round((y - top) / (bottom - top) * 9)));
+  };
+  rec.el.addEventListener("pointerdown", e => {
+    ensureAudio();
+    if (interlocked()) return;
+    dragging = true;
+    rec.el.classList.remove("settled");
+    rec.el.setPointerCapture(e.pointerId);
+    setLever(rec.pos, digitAt(e.clientY), true);
+    e.preventDefault();
+  });
+  rec.el.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    const d = digitAt(e.clientY);
+    if (d !== state.settingDigits[rec.pos]) setLever(rec.pos, d, true);
+    else {
+      // 指に吸い付く感じ：目盛りの間も少しだけつまみが追従する
+      const r = rec.el.getBoundingClientRect();
+      const { top, bottom } = leverTravel(rec);
+      const frac = Math.max(0, Math.min(9, ((e.clientY - r.top) / machineScale - top) / (bottom - top) * 9));
+      renderLever(rec, d + (frac - d) * 0.35);
+    }
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    rec.el.classList.add("settled");
+    renderLever(rec, state.settingDigits[rec.pos]);
+  };
+  rec.el.addEventListener("pointerup", end);
+  rec.el.addEventListener("pointercancel", end);
+}
+function setSettingValue(n, animate){
+  const digits = CalcCore.digitsOf(n, CalcCore.SET_DIGITS);
+  digits.forEach((d, pos) => {
+    if (animate){
+      setTimeout(() => { state.settingDigits[pos] = d; renderLever(leverEls[pos], d); sndDetent(); },
+                 (CalcCore.SET_DIGITS - pos) * 45);
+    } else {
+      state.settingDigits[pos] = d; renderLever(leverEls[pos], d);
+    }
+  });
+  setTimeout(() => { updateReadout(); guideCheck(); }, animate ? 500 : 0);
+}
+
+/* ================= キャリッジ ================= */
+const SHIFT_PX = () => 15;
+function renderCarriage(animate){
+  const c = $("carriage");
+  c.classList.toggle("animated", !!animate);
+  c.style.transform = `translateX(${-state.shift * SHIFT_PX()}px)`;
+  $("shiftPos").textContent = "桁位置 " + (state.shift + 1) +
+    (state.shift ? `（${fmt(10 ** state.shift)}の桁）` : "（一の位）");
+}
+function setShift(n, sound){
+  if (interlocked()) return;
+  n = Math.max(0, Math.min(CalcCore.MAX_SHIFT, n));
+  if (n === state.shift){ renderCarriage(true); return; }
+  state.shift = n;
+  renderCarriage(true);
+  if (sound !== false){ ensureAudio(); sndSlide(); vibrate(10); }
+  updateReadout(); guideCheck();
+}
+$("shiftLeft").addEventListener("click", () => setShift(state.shift + 1));
+$("shiftRight").addEventListener("click", () => setShift(state.shift - 1));
+(function attachCarriageDrag(){
+  const bar = $("carriageBar");
+  let startX = null, startShift = 0;
+  bar.addEventListener("pointerdown", e => {
+    ensureAudio();
+    if (interlocked()) return;
+    startX = e.clientX; startShift = state.shift;
+    bar.setPointerCapture(e.pointerId);
+    $("carriage").classList.remove("animated");
+    e.preventDefault();
+  });
+  bar.addEventListener("pointermove", e => {
+    if (startX === null) return;
+    const dx = (e.clientX - startX) / machineScale;
+    // 左へ引くほど桁が上がる。指の動きにそのまま追従させ、目盛りでカチッと止める
+    const raw = startShift - dx / SHIFT_PX();
+    const snapped = Math.max(0, Math.min(CalcCore.MAX_SHIFT, Math.round(raw)));
+    if (snapped !== state.shift){
+      state.shift = snapped;
+      sndDetent(); vibrate(6);
+      updateReadout();
+    }
+    const clamped = Math.max(-0.4, Math.min(CalcCore.MAX_SHIFT + 0.4, raw));
+    $("carriage").style.transform = `translateX(${-clamped * SHIFT_PX()}px)`;
+    $("shiftPos").textContent = "桁位置 " + (state.shift + 1);
+  });
+  const end = () => {
+    if (startX === null) return;
+    startX = null;
+    renderCarriage(true); sndSlide();
+    updateReadout(); guideCheck();
+  };
+  bar.addEventListener("pointerup", end);
+  bar.addEventListener("pointercancel", end);
+})();
+window.addEventListener("resize", () => renderCarriage(false));
+
+/* ================= ハンドル（クルクル回す） ================= */
+const crank = (() => {
+  const dial = $("crankDial"), rotor = $("crankRotor"), hub = $("crankHub"), bar = $("turnBar");
+  let angle = 0;        // 累積回転角（度）。時計回りが正
+  let anchor = 0;       // 最後に計算が入った角度
+  let velocity = 0;     // 度/秒
+  let mode = "idle";    // idle | drag | settle
+  let settleTarget = 0;
+  let lastTick = 0, rafId = null, lastTime = 0;
+
+  const progress = () => Math.max(-1, Math.min(1, (angle - anchor) / 360));
+
+  function preview(){
+    const p = progress();
+    if (p === 0) return null;
+    const sign = p > 0 ? 1 : -1, t = Math.abs(p);
+    const turn = CalcCore.computeTurn(state, sign);
+    const frac = (steps) => steps.map((s, i) => {
+      const delay = Math.min(0.30, i * 0.028); // 繰り上がりは下の桁から順に伝わる
+      const local = Math.max(0, Math.min(1, (t - delay) / (1 - delay)));
+      return s * local;
+    });
+    return { result: frac(turn.resultSteps), counter: frac(turn.counterSteps) };
+  }
+
+  function render(){
+    rotor.style.transform = `rotate(${angle}deg)`;
+    const p = progress();
+    bar.style.left = (p < 0 ? 50 + p * 50 : 50) + "%";
+    bar.style.width = Math.abs(p) * 50 + "%";
+    hub.textContent = p < -0.02 ? "−" : "＋";
+    renderAllDrums(preview());
+  }
+
+  function commitIfNeeded(){
+    while (angle - anchor >= 360 || angle - anchor <= -360){
+      const sign = angle - anchor >= 360 ? 1 : -1;
+      const turn = CalcCore.computeTurn(state, sign);
+      state.result = turn.result;
+      state.counter = turn.counter;
+      state.resultOverflow = turn.overflow;
+      state.counterOverflow = turn.counterOverflow;
+      turn.resultSteps.forEach((s, i) => resultDrums[i].pos += s);
+      turn.counterSteps.forEach((s, i) => counterDrums[i].pos += s);
+      anchor += sign * 360;
+      sndThunk(); vibrate(14);
+      if (turn.overflow || turn.counterOverflow) setTimeout(sndBell, 60);
+      updateFlags(); updateReadout(); guideCheck();
+    }
+  }
+
+  function tickSound(){
+    const idx = Math.floor(angle / 20);
+    if (idx !== lastTick){ lastTick = idx; if (mode !== "idle") sndRatchet(); }
+  }
+
+  function loop(now){
+    rafId = null;
+    const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
+    lastTime = now;
+    if (mode === "settle"){
+      const accel = 170 * (settleTarget - angle) - 21 * velocity;
+      velocity += accel * dt;
+      angle += velocity * dt;
+      if (Math.abs(settleTarget - angle) < 0.4 && Math.abs(velocity) < 6){
+        angle = settleTarget; velocity = 0; mode = "idle";
+      }
+    }
+    commitIfNeeded(); tickSound(); render();
+    if (mode === "settle") rafId = requestAnimationFrame(loop);
+  }
+  function kick(){
+    if (!rafId){ lastTime = performance.now(); rafId = requestAnimationFrame(loop); }
+  }
+
+  // 指でつかんで回す
+  let dragPointer = null, lastPointerAngle = 0, lastMoveTime = 0;
+  const pointerAngle = e => {
+    const r = dial.getBoundingClientRect();
+    return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI;
+  };
+  dial.addEventListener("pointerdown", e => {
+    ensureAudio();
+    dragPointer = e.pointerId;
+    dial.setPointerCapture(e.pointerId);
+    lastPointerAngle = pointerAngle(e);
+    lastMoveTime = performance.now();
+    velocity = 0; mode = "drag";
+    e.preventDefault();
+  });
+  dial.addEventListener("pointermove", e => {
+    if (dragPointer !== e.pointerId) return;
+    const a = pointerAngle(e);
+    let delta = a - lastPointerAngle;
+    while (delta > 180) delta -= 360;
+    while (delta < -180) delta += 360;
+    lastPointerAngle = a;
+    const now = performance.now(), dt = Math.max(1, now - lastMoveTime) / 1000;
+    lastMoveTime = now;
+    velocity = velocity * 0.65 + (delta / dt) * 0.35;
+    angle += delta;
+    commitIfNeeded(); tickSound(); render();
+  });
+  const release = e => {
+    if (dragPointer !== e.pointerId) return;
+    dragPointer = null;
+    // 慣性はほぼ無し。勢いで何回転も続くことはなく、
+    // 回りかけの1回転を回し切るか、元の位置へ戻って止まる
+    const p = progress();
+    settleTarget = anchor + (p > 0.30 ? 360 : p < -0.30 ? -360 : 0);
+    velocity = Math.max(-320, Math.min(320, velocity));
+    mode = "settle";
+    kick();
+  };
+  dial.addEventListener("pointerup", release);
+  dial.addEventListener("pointercancel", release);
+  dial.addEventListener("keydown", e => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    ensureAudio(); e.preventDefault();
+    const sign = e.key === "ArrowRight" ? 1 : -1;
+    // 回転中に連打したら、その分だけ回転数を積み増す
+    settleTarget = (mode === "settle" ? settleTarget : anchor) + sign * 360;
+    velocity = sign * 400;
+    mode = "settle"; kick();
+  });
+
+  render();
+  return { progress, preview, render,
+           busy: () => mode !== "idle" && progress() !== 0 };
+})();
+function currentPreview(){ return crank.preview(); }
+
+/* ================= クリアレバー ================= */
+let clearing = false;
+function animateDrumsToZero(drums, done){
+  const starts = drums.map(d => d.pos);
+  const steps = drums.map(d => (10 - (((d.pos % 10) + 10) % 10)) % 10); // 前へ回して 0 に合わせる
+  const t0 = performance.now(), dur = 520;
+  (function frame(now){
+    const t = Math.min(1, (now - t0) / dur);
+    drums.forEach((d, i) => {
+      const local = Math.max(0, Math.min(1, (t - i * 0.03) / (1 - 0.03 * drums.length)));
+      d.pos = starts[i] + steps[i] * (1 - Math.pow(1 - local, 3));
+    });
+    renderAllDrums(null);
+    if (t < 1) requestAnimationFrame(frame);
+    else { drums.forEach(d => d.pos = Math.round(d.pos)); renderAllDrums(null); done && done(); }
+  })(t0);
+}
+function doClear(kind){
+  ensureAudio();
+  if (interlocked() || clearing) return;
+  clearing = true; sndClear(); vibrate(12);
+  const finish = () => { clearing = false; updateFlags(); updateReadout(); guideCheck(); };
+  if (kind === "result" || kind === "all"){
+    state.result = 0; state.resultOverflow = false;
+    animateDrumsToZero(resultDrums, kind === "all" ? null : finish);
+  }
+  if (kind === "counter" || kind === "all"){
+    state.counter = 0; state.counterOverflow = false;
+    animateDrumsToZero(counterDrums, finish);
+  }
+  if (kind === "setting" || kind === "all"){
+    setSettingValue(0, true);
+    if (kind === "setting") setTimeout(finish, 520);
+  }
+  if (kind === "all") setShift(0, false);
+  updateFlags(); updateReadout();
+}
+$("clearResult").addEventListener("click", () => doClear("result"));
+$("clearCounter").addEventListener("click", () => doClear("counter"));
+$("clearSetting").addEventListener("click", () => doClear("setting"));
+$("clearAll").addEventListener("click", () => doClear("all"));
+
+/* ================= 表示 ================= */
+function updateFlags(){
+  $("resultFlag").classList.toggle("on", state.resultOverflow);
+  $("counterFlag").classList.toggle("on", state.counterOverflow);
+}
+function updateReadout(){
+  const eff = state.setting * 10 ** state.shift;
+  $("readout").innerHTML =
+    `<span><span class="lab">設定</span><b>${fmt(state.setting)}</b>${state.shift ? ` × ${fmt(10 ** state.shift)} = <b>${fmt(eff)}</b>` : ""}</span>` +
+    `<span><span class="lab">結果</span><b>${fmt(state.result)}</b></span>` +
+    `<span><span class="lab">回数</span><b>${fmt(state.counter)}</b></span>`;
+}
+
+/* ================= 回数の向き切替 ================= */
+function setCounterDir(dir){
+  state.counterDir = dir;
+  $("counterDirLabel").textContent = "回数の向き：" + (dir > 0 ? "掛け算" : "割り算");
+}
+$("counterDirBtn").addEventListener("click", () => {
+  ensureAudio();
+  if (interlocked()) return;
+  setCounterDir(-state.counterDir);
+  sndSlide(); vibrate(10);
+});
+
+/* ================= ガイド ================= */
+const GUIDES = {
+  add: {
+    setup(){ resetMachine(); setCounterDir(1); setSettingValue(123, true); },
+    steps: [
+      { text: "レバーに <b>123</b> を合わせました。ハンドルを<b>時計回りに1回転</b>してください。",
+        hl: "crankDial", check: () => state.result === 123 && state.counter === 1 },
+      { text: "結果の窓に 123 が入りました。次にレバーを <b>456</b> に合わせ直してください。",
+        hl: "levers", check: () => state.setting === 456 },
+      { text: "そのままハンドルを<b>時計回りに1回転</b>。繰り上がりのドラムの動きを見てください。",
+        hl: "crankDial", check: () => state.result === 579 },
+      { text: "<span class='done'>123＋456＝579 完成です。</span>回数の窓の 2 は、足し算を2回行った記録です。",
+        hl: null, check: () => false },
+    ],
+  },
+  mul: {
+    setup(){ resetMachine(); setCounterDir(1); setSettingValue(123, true); },
+    steps: [
+      { text: "掛けられる数 <b>123</b> を合わせました。掛ける数 45 の一の位は 5 なので、ハンドルを<b>時計回りに5回転</b>してください。1回転ずつ、確かめながら回してください。",
+        hl: "crankDial", check: () => state.counter >= 5 },
+      { text: "123×5＝615 になりました。次に<b>キャリッジを左へ1つ</b>ずらしてください（下のバーを左へドラッグ、または「左へずらす」）。",
+        hl: "carriageFrame", check: () => state.shift === 1 },
+      { text: "これで123が十の桁に効きます。十の位は 4 なので、ハンドルを<b>時計回りに4回転</b>してください。",
+        hl: "crankDial", check: () => state.result === 5535 },
+      { text: "<span class='done'>123×45＝5,535 完成です。</span>回数の窓には掛ける数の 45 が残っています。掛け算は「ずらして、回す」の繰り返しです。",
+        hl: null, check: () => false },
+    ],
+  },
+  div: {
+    setup(){
+      resetMachine(); setCounterDir(-1);
+      state.result = 864;
+      CalcCore.digitsOf(864, CalcCore.RESULT_DIGITS)
+        .forEach((d, i) => resultDrums[i].pos = d);
+      renderAllDrums(null);
+      setSettingValue(24, true);
+    },
+    steps: [
+      { text: "結果の窓に割られる数 <b>864</b>、レバーに割る数 <b>24</b> を用意し、回数の向きを「割り算」に切り替えました。まず<b>キャリッジを左へ1つ</b>ずらしてください（24×10＝240 の桁で引くためです）。",
+        hl: "carriageFrame", check: () => state.shift === 1 },
+      { text: "ハンドルを<b>反時計回り</b>に回して 240 ずつ引いていきます。引けるのは3回まで（864→624→384→144）。<b>3回転</b>してください。引きすぎたら時計回りに1回戻せば直せます。",
+        hl: "crankDial", check: () => state.result === 144 && state.counter === 30 },
+      { text: "144 は 240 ではもう引けません。<b>キャリッジを右へ戻して</b>一の位にしてください。",
+        hl: "carriageFrame", check: () => state.shift === 0 },
+      { text: "今度は 24 ずつ引けます。<b>反時計回りに6回転</b>してください。",
+        hl: "crankDial", check: () => state.result === 0 },
+      { text: "<span class='done'>864÷24＝36、余り 0 完成です。</span>回数の窓の 36 が商、結果の窓が余りです。",
+        hl: null, check: () => false },
+    ],
+  },
+};
+let activeGuide = null, guideStep = 0, guideNoteTimer = null;
+function resetMachine(){
+  state.result = 0; state.counter = 0; state.shift = 0;
+  state.resultOverflow = state.counterOverflow = false;
+  resultDrums.forEach(d => d.pos = 0);
+  counterDrums.forEach(d => d.pos = 0);
+  renderAllDrums(null); renderCarriage(true); updateFlags(); updateReadout();
+}
+function showGuideStep(){
+  document.querySelectorAll(".pulse").forEach(el => el.classList.remove("pulse"));
+  if (!activeGuide) return;
+  const step = GUIDES[activeGuide].steps[guideStep];
+  $("guideText").innerHTML = step.text;
+  if (step.hl) $(step.hl).classList.add("pulse");
+}
+function guideCheck(){
+  if (!activeGuide) return;
+  const steps = GUIDES[activeGuide].steps;
+  let advanced = false;
+  while (guideStep < steps.length - 1 && steps[guideStep].check()){
+    guideStep++; advanced = true;
+  }
+  if (advanced){ sndDetent(); showGuideStep(); }
+}
+function setGuideNote(msg){
+  const el = $("guideText"), prev = el.innerHTML;
+  el.innerHTML = msg;
+  clearTimeout(guideNoteTimer);
+  guideNoteTimer = setTimeout(() => { if (activeGuide) showGuideStep(); else el.innerHTML = prev; }, 2600);
+}
+document.querySelectorAll(".guide-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    ensureAudio();
+    document.querySelectorAll(".guide-btn").forEach(b => b.classList.toggle("active", b === btn));
+    const key = btn.dataset.guide;
+    if (key === "free"){
+      activeGuide = null;
+      document.querySelectorAll(".pulse").forEach(el => el.classList.remove("pulse"));
+      $("guideText").textContent = "自由にどうぞ。レバーで数を合わせ、ハンドルを回し、キャリッジをずらして桁を変えてください。";
+      return;
+    }
+    activeGuide = key; guideStep = 0;
+    GUIDES[key].setup();
+    setTimeout(() => { guideCheck(); showGuideStep(); }, 560);
+    showGuideStep();
+  });
+});
+
+/* ================= 画面幅に合わせて全体を縮小 ================= */
+let machineScale = 1;
+function fitMachine(){
+  const machine = $("machine"), outer = $("machineScale");
+  const avail = Math.min(1020, window.innerWidth - 16);
+  machineScale = Math.min(1, avail / 980);
+  machine.style.transform = `scale(${machineScale})`;
+  outer.style.width = (980 * machineScale) + "px";
+  outer.style.height = (machine.offsetHeight * machineScale) + "px";
+}
+window.addEventListener("resize", fitMachine);
+window.addEventListener("orientationchange", () => setTimeout(fitMachine, 60));
+
+/* ================= 初期化 ================= */
+renderAllLevers();
+renderCarriage(false);
+renderAllDrums(null);
+updateFlags();
+updateReadout();
+setSettingValue(123, false);
+fitMachine();
+}
+</script>
+</body>
+</html>
