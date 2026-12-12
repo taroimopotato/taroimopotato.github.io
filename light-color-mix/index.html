@@ -71,7 +71,7 @@
 <body>
 <header>
   <h1>🌈 ひかりの色まぜ</h1>
-  <span class="build">ビルド：2026-12-13 影修正版</span>
+  <span class="build">ビルド：2026-12-13 影修正版2</span>
 </header>
 <p class="sub">赤・緑・青のライトを混ぜて、目標の色を作ろう。光は混ぜるほど明るくなるよ。</p>
 
@@ -178,7 +178,7 @@ function shadowMaskColor(k){
 }
 // 影の位置：ライト→ウサギの向きに、距離に比例してずれる
 function shadowOffset(rabbit, light){
-  const f = 0.35;
+  const f = 0.26;
   return { dx: (rabbit.x - light.x) * f, dy: (rabbit.y - light.y) * f };
 }
 function nearestColorName(c){
@@ -482,13 +482,13 @@ function roundRect(x, y, w, h, r){
 
 function drawShadow(now){
   const u = U();
-  ctx.fillStyle = "#191932"; ctx.fillRect(0, 0, W, H);
-  // スクリーン（色は点いているライトの合計。青だけなら青い画面になる）
+  // スクリーン（横いっぱい。色は点いているライトの合計。青だけなら青い画面になる）
   const screen = shadowScreenColor(lightsOn);
   ctx.fillStyle = `rgb(${screen.r},${screen.g},${screen.b})`;
-  roundRect(X(0.9), Y(7.3), 8.2 * u, 5.9 * u, 0.2 * u); ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = Math.max(2, 0.04 * u);
-  roundRect(X(0.9), Y(7.3), 8.2 * u, 5.9 * u, 0.2 * u); ctx.stroke();
+  ctx.fillRect(0, 0, W, Y(1.25));
+  ctx.fillStyle = "#191932"; ctx.fillRect(0, Y(1.25), W, H - Y(1.25));
+  ctx.strokeStyle = "rgba(38,50,56,.35)"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  ctx.beginPath(); ctx.moveTo(0, Y(1.25)); ctx.lineTo(W, Y(1.25)); ctx.stroke();
 
   // 影（そのライトの色だけが欠ける。位置はライトとウサギの位置関係で決まる）
   const shadowLights = [
@@ -497,14 +497,14 @@ function drawShadow(now){
     { k: "b", x: 8.1, y: 0.75 }
   ];
   ctx.save();
-  roundRect(X(0.9), Y(7.3), 8.2 * u, 5.9 * u, 0.2 * u); ctx.clip();
+  ctx.beginPath(); ctx.rect(0, 0, W, Y(1.25)); ctx.clip();
   ctx.globalCompositeOperation = "multiply";
   for (const s of shadowLights){
     if (!lightsOn[s.k]) continue;
     const mask = shadowMaskColor(s.k);
     ctx.fillStyle = `rgb(${mask.r},${mask.g},${mask.b})`;
     const off = shadowOffset(rabbit, s);
-    drawRabbitShape(rabbit.x + off.dx, rabbit.y + off.dy, 1.22, true);
+    drawRabbitShape(rabbit.x + off.dx, rabbit.y + off.dy, 1.15, true);
   }
   ctx.restore();
   ctx.globalCompositeOperation = "source-over";
@@ -608,7 +608,7 @@ cv.addEventListener("pointermove", e => {
   if (!dragRabbit) return;
   const p = pointerPos(e);
   rabbit.x = Math.max(2.4, Math.min(7.6, p.x));
-  rabbit.y = Math.max(2.9, Math.min(5.3, p.y));
+  rabbit.y = Math.max(2.9, Math.min(4.9, p.y));
 });
 for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, () => dragRabbit = false);
 
