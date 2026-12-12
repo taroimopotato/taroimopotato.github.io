@@ -55,7 +55,7 @@
 <body>
 <header>
   <h1>🔦 ひかりの鏡とプリズム</h1>
-  <span class="build">ビルド：2026-12-13</span>
+  <span class="build">ビルド：2026-12-13 プリズム表示修正版</span>
 </header>
 <p class="sub">かがみを回して、ひかりをクリスタルにとどけよう。プリズムを通ると虹色に分かれるよ🌈</p>
 
@@ -113,9 +113,10 @@ function mirrorEnds(m){
   return [add(m, mul(u, -0.8)), add(m, mul(u, 0.8)), u];
 }
 function prismVerts(p){
+  const rot = p.rot !== undefined ? p.rot : p.ang; // 物理側は rot、描画側アイテムは ang
   const vs = [];
   for (const base of [90, 210, 330]){
-    const r = (base + p.rot) * Math.PI / 180;
+    const r = (base + rot) * Math.PI / 180;
     vs.push({ x: p.x + Math.cos(r) * 1.0, y: p.y + Math.sin(r) * 1.0 });
   }
   return vs;
