@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>てこ・滑車クレーン</title>
+<style>
+  :root{--ink:#263238;--panel:#fffdf4;--accent:#e65100;--accent2:#00838f;--line:#d7cfae;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;
+    background:linear-gradient(180deg,#81d4fa 0%,#e1f5fe 55%,#c8e6c9 100%);color:var(--ink);min-height:100dvh;}
+  header{padding:10px 16px 2px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;}
+  h1{font-size:26px;margin:0;letter-spacing:.04em;}
+  .build{font-size:11px;color:#607d8b;}
+  .sub{font-size:13.5px;color:#37474f;margin:2px 16px 8px;}
+  main{display:grid;grid-template-columns:auto 330px;gap:14px;padding:0 14px 18px;align-items:start;justify-content:center;}
+  .stage{display:flex;flex-direction:column;gap:8px;align-items:center;}
+  canvas{width:min(88dvh,94vw);aspect-ratio:5/4;display:block;border-radius:14px;
+    box-shadow:0 6px 24px rgba(38,50,56,.3);background:#b3e5fc;touch-action:none;cursor:grab;}
+  canvas:active{cursor:grabbing;}
+  .draghint{text-align:center;font-size:12.5px;color:#455a64;margin:0;}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px 12px;
+    box-shadow:0 4px 16px rgba(38,50,56,.15);}
+  .panel h2{font-size:15px;margin:0 0 8px;}
+  .levels{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;}
+  .lvbtn{font:inherit;font-size:12.5px;font-weight:700;padding:7px 8px;border-radius:10px;cursor:pointer;
+    border:2px solid #ffab91;background:#fff3e0;color:#bf360c;}
+  .lvbtn.on{background:#e65100;color:#fff;border-color:#e65100;}
+  #mission{font-size:15px;line-height:1.6;background:#e3f2fd;border:1px solid #90caf9;
+    border-radius:12px;padding:10px 12px;margin:0 0 10px;}
+  .row{margin:10px 0;}
+  .row label{display:flex;justify-content:space-between;font-size:14px;margin-bottom:2px;}
+  .row label b{font-variant-numeric:tabular-nums;color:var(--accent);}
+  input[type=range]{width:100%;height:30px;accent-color:var(--accent);margin:0;}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;}
+  .smallbtn{font:inherit;font-size:14px;font-weight:700;padding:9px 12px;border-radius:10px;cursor:pointer;
+    border:2px solid var(--accent2);background:#e0f2f1;color:#006064;user-select:none;}
+  .smallbtn:active{transform:translateY(1px);}
+  .smallbtn:disabled{opacity:.4;cursor:default;}
+  .smallbtn.on{background:#00838f;color:#fff;}
+  .bigbtn{font:inherit;font-size:17px;font-weight:700;padding:13px 16px;border-radius:14px;cursor:pointer;
+    border:none;color:#fff;background:linear-gradient(180deg,#fb8c00,#e65100);
+    box-shadow:0 4px 0 #bf360c;width:100%;user-select:none;touch-action:none;}
+  .bigbtn:active{transform:translateY(3px);box-shadow:0 1px 0 #bf360c;}
+  #nextBtn{border-color:#e65100;background:#fff3e0;color:#bf360c;}
+  .checks{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:10px;}
+  .checks label{display:flex;gap:5px;align-items:center;cursor:pointer;}
+  .checks input{width:18px;height:18px;accent-color:var(--accent2);}
+  #result{margin-top:12px;padding:11px 12px;border-radius:12px;font-size:14.5px;line-height:1.55;
+    background:#fff3e0;border:1px solid #ffcc80;min-height:52px;}
+  #score{font-size:13px;color:#546e7a;margin-top:8px;}
+  .meters{font-size:13px;margin-top:8px;line-height:1.5;}
+  .barwrap{background:#eceff1;border-radius:7px;height:14px;overflow:hidden;margin:2px 0 7px;}
+  .bar{height:100%;border-radius:7px;transition:width .15s;}
+  .nums{font-variant-numeric:tabular-nums;font-size:13.5px;line-height:1.65;margin-top:8px;
+    background:#f1f8e9;border:1px solid #c5e1a5;border-radius:10px;padding:8px 11px;}
+  .note{font-size:12.5px;color:#546e7a;line-height:1.6;margin-top:10px;}
+  @media (max-width:920px){
+    main{grid-template-columns:1fr;padding:0 10px 16px;}
+    canvas{width:min(94vw,68dvh);}
+    h1{font-size:22px;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏗️ てこ・滑車クレーン</h1>
+  <span class="build">ビルド：2026-12-13</span>
+</header>
+<p class="sub">小さい力で重いものを持ち上げよう。てこは支点の場所、滑車はロープの本数がカギだよ。</p>
+
+<main>
+  <div class="stage">
+    <canvas id="cv" width="1000" height="800"></canvas>
+    <p class="draghint" id="draghint"></p>
+  </div>
+
+  <div class="panel">
+    <h2>⭐ ステージ</h2>
+    <div class="levels" id="levels"></div>
+    <p id="mission"></p>
+
+    <div id="leverCtl">
+      <div class="row">
+        <label>支点の場所（岩からの距離） <b><span id="fulVal"></span> m</b></label>
+        <input type="range" id="fulSlider" min="2.1" max="4.6" step="0.1" value="3.8">
+      </div>
+      <div class="row">
+        <label>押す場所（支点からの距離） <b><span id="kidVal"></span> m</b></label>
+        <input type="range" id="kidSlider" min="3" max="7.3" step="0.1" value="5.6">
+      </div>
+      <button class="bigbtn" id="pushBtn">グッと押す！（押しっぱなし）</button>
+      <div class="meters" id="torqueMeters"></div>
+    </div>
+
+    <div id="pulleyCtl">
+      <div class="btnrow" id="rigBtns">
+        <button class="smallbtn" data-ratio="1">定滑車（ロープ1本）</button>
+        <button class="smallbtn" data-ratio="2">動滑車（ロープ2本）</button>
+        <button class="smallbtn" data-ratio="4">ロープ4本</button>
+      </div>
+      <div class="row" id="trolleyRow">
+        <label>クレーンの腕を動かす <b><span id="troVal"></span> m</b></label>
+        <input type="range" id="troSlider" min="3" max="8.2" step="0.1" value="3.6">
+      </div>
+      <button class="bigbtn" id="pullBtn">ロープを引く！（押しっぱなし）</button>
+      <div class="btnrow">
+        <button class="smallbtn" id="lowerBtn">ブレーキをゆるめて下ろす（押しっぱなし）</button>
+      </div>
+      <div class="meters" id="forceMeter"></div>
+    </div>
+
+    <div class="nums" id="nums"></div>
+
+    <div class="btnrow">
+      <button class="smallbtn" id="hintBtn">💡 ヒント</button>
+      <button class="smallbtn" id="resetBtn">↺ 最初から</button>
+      <button class="smallbtn" id="nextBtn" disabled>つぎへ ▶</button>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="soundChk" checked> 音</label>
+    </div>
+    <div id="result"></div>
+    <div id="score"></div>
+    <p class="note">おうちの人へ：てこは「重さ×支点からの距離」と「押す力×支点からの距離」の比べ合い。滑車はロープの本数ぶん力が小さくなる代わり、引く長さがその倍になります。</p>
+  </div>
+</main>
+
+<script>
+"use strict";
+/*PURE-PHYSICS*/
+// てこ：支点まわりの回す力（トルク）= 力 × 支点からの距離
+function leverCalc(W, a, F, b, pivotH, boardRightLen){
+  const torqueLoad = W * a, torqueEff = F * b;
+  const thetaMax = Math.asin(Math.min(0.95, pivotH / Math.max(0.5, boardRightLen)));
+  return { torqueLoad, torqueEff, thetaMax,
+           maxRise: a * Math.sin(thetaMax), canLift: torqueEff > torqueLoad };
+}
+// 滑車：ロープ r 本で支えると引く力は W/r、引く長さは上がる高さの r 倍
+function pulleyForce(W, r){ return W / r; }
+function pullLength(height, r){ return height * r; }
+/*/PURE-PHYSICS*/
+
+const BOARD_W = 10, BOARD_H = 8;
+const KID_MAX_FORCE = 40; // 子供が引ける力（kgぶん）
+const LEVELS = [
+  { type: "lever", name: "1. てこ", mission: "40kgの岩を、20kgぶんの力で持ち上げよう！旗の高さまで上がればクリア。",
+    W: 40, F: 20, kids: 1, targetRise: 0.4, loadKind: "rock", initFul: 3.8, initKid: 5.6,
+    hint: "支点を岩に近づけて、押す場所を支点から遠くしてみよう。でも支点を近づけすぎると、少ししか上がらないよ。",
+    clear: "持ち上がった！🎉 支点に近いほど軽く、押す場所が遠いほど強いんだね。" },
+  { type: "lever", name: "2. てこ（重い）", mission: "90kgの宝箱を、2人で30kgぶんの力で持ち上げよう！",
+    W: 90, F: 30, kids: 2, targetRise: 0.35, loadKind: "chest", initFul: 3.8, initKid: 5.6,
+    hint: "支点と押す場所、両方をうまく置く必要があるよ。回す力のバーを比べてみよう。",
+    clear: "すごい！🎉 3倍も重いのに、てこの力で持ち上がったね。" },
+  { type: "pulley", name: "3. 定滑車", mission: "20kgの木箱を、台の高さ（2.2m）まで吊り上げよう！",
+    W: 20, loadKind: "crate", goalH: 2.2, initRatio: 1, trolley: 4.6, truck: false,
+    hint: "定滑車は力の向きを変えるだけ。引く力は荷物と同じ20kgぶんだよ。",
+    clear: "吊り上がった！🎉 下に引くだけで、荷物が上に行くのが滑車の便利なところ。" },
+  { type: "pulley", name: "4. 動滑車", mission: "60kgの岩を2.4mまで吊り上げよう。引ける力は40kgぶんまでだよ。",
+    W: 60, loadKind: "rock", goalH: 2.4, initRatio: 1, trolley: 4.6, truck: false,
+    hint: "重すぎたら滑車の種類を変えてみよう。ロープ2本で支えると、引く力は半分になるよ。",
+    clear: "持ち上がった！🎉 力は半分になったけど、ロープは2倍の長さを引いたね。" },
+  { type: "pulley", name: "5. クレーン", mission: "120kgの宝箱を吊り上げて、トラックの荷台に乗せよう！",
+    W: 120, loadKind: "chest", goalH: 2.0, initRatio: 2, trolley: 3.6, truck: true,
+    hint: "ロープ4本なら引く力は4分の1。吊り上げたら腕を動かして、トラックの上でそっと下ろそう。",
+    clear: "大成功！🏗️🎉 小さい力で120kgを運べたね。クレーンの仕組みだよ。" }
+];
+
+// てこの配置
+const LEVER = { boardX1: 1.0, boardX2: 7.6, pivotH: 1.4, loadX: 1.6 };
+
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const $ = id => document.getElementById(id);
+let levelIdx = 0, lv = null;
+let cleared = LEVELS.map(() => false);
+let confetti = [], audioCtx = null;
+// てこ状態
+let fulX = 3.8, kidX = 5.6, theta = 0, pushing = false;
+// 滑車状態
+let ratio = 1, trolleyX = 4.6, loadH = 0, handleY = 1.75, pulling = false, lowering = false;
+let sway = 0, swayV = 0, strainUntil = 0, liftedOnce = false, lastClickS = 0;
+
+function loadLevel(i){
+  levelIdx = i; lv = LEVELS[i];
+  theta = 0; pushing = false; pulling = false; lowering = false;
+  loadH = 0; handleY = 1.75; sway = 0; swayV = 0; liftedOnce = false; lastClickS = 0;
+  $("leverCtl").style.display = lv.type === "lever" ? "" : "none";
+  $("pulleyCtl").style.display = lv.type === "pulley" ? "" : "none";
+  $("mission").textContent = lv.mission;
+  $("result").textContent = cleared[i] ? "このステージはクリア済みだよ。もう一回遊べるよ。" : "やってみよう！";
+  $("nextBtn").disabled = !(cleared[i] && i < LEVELS.length - 1);
+  if (lv.type === "lever"){
+    fulX = lv.initFul; kidX = lv.initKid;
+    $("fulSlider").value = fulX; $("kidSlider").value = kidX;
+    $("draghint").textContent = "支点の三角と、押す場所はドラッグでも動かせるよ";
+  } else {
+    ratio = lv.initRatio; trolleyX = lv.trolley;
+    $("troSlider").value = trolleyX;
+    $("trolleyRow").style.display = lv.truck ? "" : "none";
+    document.querySelectorAll("#rigBtns .smallbtn").forEach(b =>
+      b.classList.toggle("on", parseInt(b.dataset.ratio) === ratio));
+    $("draghint").textContent = lv.truck
+      ? "ロープの取っ手は下にドラッグ、クレーンの腕は横にドラッグできるよ"
+      : "ロープの取っ手は、下にドラッグして引けるよ";
+  }
+  buildLevelButtons(); updateScore(); refreshPanel();
+}
+function buildLevelButtons(){
+  const box = $("levels"); box.innerHTML = "";
+  LEVELS.forEach((l, i) => {
+    const b = document.createElement("button");
+    b.className = "lvbtn" + (i === levelIdx ? " on" : "");
+    b.textContent = l.name + (cleared[i] ? " ✓" : "");
+    b.addEventListener("click", () => loadLevel(i));
+    box.appendChild(b);
+  });
+}
+function updateScore(){
+  $("score").textContent = "クリア " + cleared.filter(Boolean).length + " / " + LEVELS.length + " ステージ";
+}
+function leverNow(){
+  const a = fulX - LEVER.loadX, b = Math.max(0.3, kidX - fulX);
+  return { a, b, ...leverCalc(lv.W, a, lv.F, b, LEVER.pivotH, LEVER.boardX2 - fulX) };
+}
+function refreshPanel(){
+  if (lv.type === "lever"){
+    const L = leverNow();
+    $("fulVal").textContent = L.a.toFixed(1);
+    $("kidVal").textContent = L.b.toFixed(1);
+    const maxT = Math.max(L.torqueLoad, L.torqueEff, 1);
+    $("torqueMeters").innerHTML =
+      "岩を下げる回す力：" + lv.W + "kg × " + L.a.toFixed(1) + "m = <b>" + Math.round(L.torqueLoad) + "</b>" +
+      '<div class="barwrap"><div class="bar" style="width:' + (L.torqueLoad / maxT * 100) + '%;background:#ef5350"></div></div>' +
+      "押す回す力：" + lv.F + "kgぶん × " + L.b.toFixed(1) + "m = <b>" + Math.round(L.torqueEff) + "</b>" +
+      '<div class="barwrap"><div class="bar" style="width:' + (L.torqueEff / maxT * 100) + '%;background:#66bb6a"></div></div>';
+    const rise = L.a * Math.sin(theta);
+    $("nums").innerHTML = "上がった高さ <b>" + rise.toFixed(2) + " m</b> ／ 目標 " + lv.targetRise.toFixed(2) + " m" +
+      (L.canLift ? "<br>この置き方なら持ち上がるはず！" : "<br>この置き方では、まだ重いみたい…");
+  } else {
+    const f = pulleyForce(lv.W, ratio);
+    $("troVal").textContent = trolleyX.toFixed(1);
+    const pct = Math.min(100, f / KID_MAX_FORCE * 100);
+    $("forceMeter").innerHTML =
+      "引く力：<b>" + Math.round(f) + " kgぶん</b>（引けるのは " + KID_MAX_FORCE + " kgぶんまで）" +
+      '<div class="barwrap"><div class="bar" style="width:' + pct + '%;background:' +
+      (f <= KID_MAX_FORCE ? "#66bb6a" : "#ef5350") + '"></div></div>';
+    $("nums").innerHTML =
+      "荷物の高さ <b>" + loadH.toFixed(2) + " m</b>" + (lv.truck ? "" : " ／ 目標 " + lv.goalH.toFixed(1) + " m") +
+      "<br>引いたロープ <b>" + pullLength(loadH, ratio).toFixed(2) + " m</b>（高さの " + ratio + " 倍）";
+  }
+}
+function clearStage(){
+  if (cleared[levelIdx]) return;
+  cleared[levelIdx] = true;
+  $("result").textContent = lv.clear;
+  $("nextBtn").disabled = !(levelIdx < LEVELS.length - 1);
+  buildLevelButtons(); updateScore(); celebrate(); playClear();
+}
+function celebrate(){
+  const cols = ["#ff5252", "#ff9800", "#ffee58", "#69f0ae", "#40c4ff", "#b388ff"];
+  const cx = lv.type === "lever" ? LEVER.loadX : trolleyX;
+  const cy = lv.type === "lever" ? LEVER.pivotH + 1 : loadH + 1.4;
+  for (let i = 0; i < 80; i++)
+    confetti.push({ x: cx + (Math.random() - 0.5) * 0.8, y: cy,
+      vx: (Math.random() - 0.5) * 3.2, vy: 1.8 + Math.random() * 2.6,
+      r: 0.05 + Math.random() * 0.07, c: cols[i % cols.length], life: 1.8 + Math.random() });
+}
+
+// ---------- 操作 ----------
+$("fulSlider").addEventListener("input", e => { fulX = parseFloat(e.target.value); refreshPanel(); });
+$("kidSlider").addEventListener("input", e => { kidX = Math.max(fulX + 0.5, parseFloat(e.target.value)); refreshPanel(); });
+$("troSlider").addEventListener("input", e => setTrolley(parseFloat(e.target.value)));
+function setTrolley(x){
+  const dx = x - trolleyX;
+  trolleyX = Math.max(3, Math.min(8.2, x));
+  swayV -= dx * 1.6;
+  $("troSlider").value = trolleyX;
+  refreshPanel();
+}
+document.querySelectorAll("#rigBtns .smallbtn").forEach(b => {
+  b.addEventListener("click", () => {
+    const r = parseInt(b.dataset.ratio);
+    if (r === ratio) return;
+    ratio = r; loadH = 0; liftedOnce = false; handleY = 1.75;
+    document.querySelectorAll("#rigBtns .smallbtn").forEach(x =>
+      x.classList.toggle("on", parseInt(x.dataset.ratio) === ratio));
+    $("result").textContent = "ロープを" + ratio + "本で支える形にかけ替えたよ。引く力は " +
+      Math.round(pulleyForce(lv.W, ratio)) + "kgぶん。";
+    playTick(); refreshPanel();
+  });
+});
+function holdButton(id, set){
+  const el = $(id);
+  const on = e => { set(true); e.preventDefault(); };
+  const off = () => set(false);
+  el.addEventListener("pointerdown", on);
+  el.addEventListener("pointerup", off);
+  el.addEventListener("pointerleave", off);
+  el.addEventListener("pointercancel", off);
+}
+holdButton("pushBtn", v => pushing = v);
+holdButton("pullBtn", v => pulling = v);
+holdButton("lowerBtn", v => lowering = v);
+$("hintBtn").addEventListener("click", () => $("result").textContent = "💡 " + lv.hint);
+$("resetBtn").addEventListener("click", () => loadLevel(levelIdx));
+$("nextBtn").addEventListener("click", () => { if (levelIdx < LEVELS.length - 1) loadLevel(levelIdx + 1); });
+
+// ---------- 音 ----------
+function ac(){
+  if (!$("soundChk").checked) return null;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+function tone(f0, f1, dur, vol, delay, type){
+  const a = ac(); if (!a) return;
+  const t = a.currentTime + (delay || 0);
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = type || "sine";
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+  g.gain.setValueAtTime(vol || 0.1, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function playTick(){ tone(900, 700, 0.05, 0.05); }
+function playClick(){ tone(1400, 900, 0.04, 0.045, 0, "square"); }
+function playCreak(){ tone(180, 120, 0.16, 0.05, 0, "sawtooth"); }
+function playStrain(){ tone(220, 160, 0.22, 0.07, 0, "triangle"); }
+function playClear(){ [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.32, 0.13, i * 0.13)); }
+
+// ---------- 物理更新 ----------
+function update(dt, now){
+  if (lv.type === "lever"){
+    const L = leverNow();
+    if (pushing && L.canLift){
+      const speed = 0.25 + 0.5 * Math.min(1, (L.torqueEff - L.torqueLoad) / 60);
+      const before = theta;
+      theta = Math.min(L.thetaMax, theta + speed * dt);
+      if (theta > before && Math.random() < dt * 3) playCreak();
+    } else if (pushing && !L.canLift){
+      theta = Math.max(0, theta - 1.2 * dt);
+      if (now > strainUntil){ strainUntil = now + 700; playStrain();
+        $("result").textContent = "うーん、重くて上がらない…支点と押す場所を変えてみよう。"; }
+    } else {
+      theta = Math.max(0, theta - 0.55 * dt);
+    }
+    if (L.a * Math.sin(theta) >= lv.targetRise) clearStage();
+  } else {
+    const f = pulleyForce(lv.W, ratio);
+    const canPull = f <= KID_MAX_FORCE;
+    if (pulling){
+      if (canPull){
+        loadH = Math.min(3.3, loadH + 1.15 / ratio * dt);
+        handleY -= 1.15 * dt;
+        if (handleY < 0.72) handleY = 1.75;
+        ratchet();
+      } else strain(now);
+    } else if (!drag || drag.kind !== "handle"){
+      handleY = Math.min(1.75, handleY + 2.2 * dt);
+    }
+    if (lowering){
+      const floor = (lv.truck && trolleyX >= 7.35) ? 0.95 : 0;
+      if (loadH > floor) loadH = Math.max(floor, loadH - 0.85 * dt);
+    }
+    if (loadH >= lv.goalH) liftedOnce = true;
+    // 荷物の揺れ
+    swayV += (-9 * sway - 0.7 * swayV) * dt;
+    sway += swayV * dt;
+    if (!lv.truck && loadH >= lv.goalH) clearStage();
+    if (lv.truck && liftedOnce && trolleyX >= 7.35 && loadH <= 1.0 && loadH >= 0.9) clearStage();
+  }
+  refreshPanel();
+}
+function ratchet(){
+  const s = pullLength(loadH, ratio);
+  if (s - lastClickS >= 0.3){ lastClickS = s; playClick(); }
+}
+function strain(now){
+  if (now > strainUntil){
+    strainUntil = now + 800; playStrain();
+    $("result").textContent = "重すぎて引けない！（" + Math.round(pulleyForce(lv.W, ratio)) +
+      "kgぶん必要）滑車の種類を変えてみよう。";
+  }
+}
+
+// ---------- 描画 ----------
+let W = 1000, H = 800;
+function fitCanvas(){
+  const r = cv.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  W = r.width; H = r.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", fitCanvas);
+const X = x => x / BOARD_W * W;
+const Y = y => H - y / BOARD_H * H;
+const U = () => W / BOARD_W;
+
+function draw(now){
+  const u = U();
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#81d4fa"); sky.addColorStop(0.8, "#e1f5fe"); sky.addColorStop(1, "#f1f8e9");
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#fff59d";
+  ctx.beginPath(); ctx.arc(X(9.2), Y(7.3), 0.45 * u, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,.92)";
+  for (const [cx, cy, s] of [[2.2, 7.2, 1], [5.6, 7.55, 0.8], [7.6, 6.9, 0.65]]){
+    ctx.beginPath();
+    ctx.ellipse(X(cx), Y(cy), 0.8 * s * u, 0.27 * s * u, 0, 0, 7);
+    ctx.ellipse(X(cx + 0.5 * s), Y(cy + 0.16 * s), 0.55 * s * u, 0.23 * s * u, 0, 0, 7);
+    ctx.fill();
+  }
+  // 地面
+  ctx.fillStyle = "#66bb6a"; ctx.fillRect(0, Y(0.35), W, H - Y(0.35));
+  ctx.fillStyle = "#43a047"; ctx.fillRect(0, Y(0.35), W, 0.12 * u);
+  ctx.fillStyle = "#8d6e63"; ctx.fillRect(0, Y(0.12), W, H - Y(0.12));
+  // 目盛り（高さ）
+  ctx.strokeStyle = "rgba(38,50,56,.12)"; ctx.lineWidth = 1;
+  ctx.fillStyle = "rgba(38,50,56,.5)"; ctx.font = `${Math.max(9, 0.24 * u)}px sans-serif`;
+  for (let j = 1; j < BOARD_H; j++){
+    ctx.beginPath(); ctx.moveTo(0, Y(j + 0.35)); ctx.lineTo(W, Y(j + 0.35)); ctx.stroke();
+    ctx.fillText(j + "m", 4, Y(j + 0.35) - 3);
+  }
+  if (lv.type === "lever") drawLever(now); else drawCrane(now);
+  for (const c of confetti){
+    ctx.fillStyle = c.c;
+    ctx.beginPath(); ctx.arc(X(c.x), Y(c.y + 0.35), c.r * u, 0, 7); ctx.fill();
+  }
+}
+const GY = 0.35; // 地面の高さ（描画座標）
+function boardYat(x){ return GY + LEVER.pivotH - (x - fulX) * Math.sin(theta); }
+
+function drawLever(now){
+  const u = U(), L = leverNow();
+  // 目標ラインと旗
+  const targetY = GY + LEVER.pivotH + lv.targetRise;
+  ctx.strokeStyle = "rgba(230,81,0,.7)"; ctx.lineWidth = Math.max(2, 0.035 * u);
+  ctx.setLineDash([0.16 * u, 0.12 * u]);
+  ctx.beginPath(); ctx.moveTo(X(0.5), Y(targetY)); ctx.lineTo(X(3.4), Y(targetY)); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = "#6d4c41"; ctx.lineWidth = 0.05 * u;
+  ctx.beginPath(); ctx.moveTo(X(3.4), Y(GY)); ctx.lineTo(X(3.4), Y(targetY + 0.35)); ctx.stroke();
+  ctx.fillStyle = "#e65100";
+  ctx.beginPath(); ctx.moveTo(X(3.4), Y(targetY + 0.35)); ctx.lineTo(X(3.95), Y(targetY + 0.2));
+  ctx.lineTo(X(3.4), Y(targetY + 0.05)); ctx.closePath(); ctx.fill();
+
+  // 支点（三角）
+  ctx.fillStyle = "#ffb300"; ctx.strokeStyle = "#e65100"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  ctx.beginPath();
+  ctx.moveTo(X(fulX - 0.55), Y(GY)); ctx.lineTo(X(fulX + 0.55), Y(GY));
+  ctx.lineTo(X(fulX), Y(GY + LEVER.pivotH)); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#37474f";
+  ctx.beginPath(); ctx.arc(X(fulX), Y(GY + LEVER.pivotH), 0.09 * u, 0, 7); ctx.fill();
+  label("支点", fulX, GY - 0.02, "#bf360c");
+
+  // 板
+  ctx.strokeStyle = "#8d6e63"; ctx.lineCap = "round"; ctx.lineWidth = 0.2 * u;
+  ctx.beginPath();
+  ctx.moveTo(X(LEVER.boardX1), Y(boardYat(LEVER.boardX1)));
+  ctx.lineTo(X(LEVER.boardX2), Y(boardYat(LEVER.boardX2)));
+  ctx.stroke();
+  ctx.strokeStyle = "#a1887f"; ctx.lineWidth = 0.07 * u;
+  ctx.beginPath();
+  ctx.moveTo(X(LEVER.boardX1), Y(boardYat(LEVER.boardX1) + 0.07));
+  ctx.lineTo(X(LEVER.boardX2), Y(boardYat(LEVER.boardX2) + 0.07));
+  ctx.stroke();
+
+  // 荷物
+  const loadBottom = boardYat(LEVER.loadX) + 0.1;
+  drawLoad(lv.loadKind, LEVER.loadX, loadBottom, lv.W, -theta);
+  // 距離の矢印
+  distArrow(LEVER.loadX, fulX, GY + 0.18, L.a.toFixed(1) + "m");
+  distArrow(fulX, kidX, GY + 0.18, L.b.toFixed(1) + "m");
+  // 子供（押す）
+  const strainFace = pushing && !L.canLift;
+  for (let k = 0; k < lv.kids; k++){
+    const kx = kidX + (k - (lv.kids - 1) / 2) * 0.62;
+    drawKid(kx, GY, { push: true, handY: boardYat(kidX), strain: strainFace,
+      shirt: k ? "#42a5f5" : "#ef5350", phase: now / 300 + k });
+  }
+  label(lv.F + "kgぶんで押す", kidX, GY + 2.15, "#37474f");
+}
+function distArrow(x1, x2, y, text){
+  const u = U();
+  ctx.strokeStyle = "rgba(55,71,79,.75)"; ctx.fillStyle = "rgba(55,71,79,.9)";
+  ctx.lineWidth = Math.max(1.5, 0.03 * u);
+  ctx.beginPath(); ctx.moveTo(X(x1), Y(y)); ctx.lineTo(X(x2), Y(y)); ctx.stroke();
+  for (const [x, dir] of [[x1, 1], [x2, -1]]){
+    ctx.beginPath(); ctx.moveTo(X(x), Y(y));
+    ctx.lineTo(X(x + dir * 0.14), Y(y + 0.07)); ctx.lineTo(X(x + dir * 0.14), Y(y - 0.07));
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.font = `bold ${0.27 * u}px sans-serif`; ctx.textAlign = "center";
+  ctx.fillText(text, X((x1 + x2) / 2), Y(y + 0.32));
+  ctx.textAlign = "left";
+}
+function label(text, x, y, color){
+  const u = U();
+  ctx.fillStyle = color; ctx.font = `bold ${0.3 * u}px sans-serif`; ctx.textAlign = "center";
+  ctx.fillText(text, X(x), Y(y));
+  ctx.textAlign = "left";
+}
+
+function drawCrane(now){
+  const u = U();
+  const jibY = GY + 7.0;
+  // 目標ライン／台／トラック
+  if (!lv.truck){
+    const ty = GY + lv.goalH;
+    ctx.strokeStyle = "rgba(230,81,0,.7)"; ctx.lineWidth = Math.max(2, 0.035 * u);
+    ctx.setLineDash([0.16 * u, 0.12 * u]);
+    ctx.beginPath(); ctx.moveTo(X(2.6), Y(ty)); ctx.lineTo(X(7.4), Y(ty)); ctx.stroke();
+    ctx.setLineDash([]);
+    // 足場の台
+    ctx.fillStyle = "#a1887f";
+    ctx.fillRect(X(6.15), Y(ty), 1.5 * u, 0.14 * u);
+    ctx.strokeStyle = "#6d4c41"; ctx.lineWidth = 0.08 * u;
+    for (const lx of [6.3, 7.5]){
+      ctx.beginPath(); ctx.moveTo(X(lx), Y(ty)); ctx.lineTo(X(lx), Y(GY)); ctx.stroke();
+    }
+    label("台 " + lv.goalH.toFixed(1) + "m", 6.9, ty + 0.42, "#bf360c");
+  } else {
+    drawTruck(7.8);
+  }
+  // クレーン塔
+  ctx.strokeStyle = "#fb8c00"; ctx.lineWidth = 0.11 * u; ctx.lineCap = "round";
+  for (const tx of [0.95, 1.45]){
+    ctx.beginPath(); ctx.moveTo(X(tx), Y(GY)); ctx.lineTo(X(tx), Y(jibY + 0.55)); ctx.stroke();
+  }
+  ctx.lineWidth = 0.055 * u;
+  for (let y = GY + 0.4; y < jibY + 0.4; y += 0.65){
+    ctx.beginPath(); ctx.moveTo(X(0.95), Y(y)); ctx.lineTo(X(1.45), Y(y + 0.65)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(1.45), Y(y)); ctx.lineTo(X(0.95), Y(y + 0.65)); ctx.stroke();
+  }
+  // 腕（ジブ）
+  ctx.strokeStyle = "#fb8c00"; ctx.lineWidth = 0.13 * u;
+  ctx.beginPath(); ctx.moveTo(X(0.45), Y(jibY)); ctx.lineTo(X(9.45), Y(jibY)); ctx.stroke();
+  ctx.lineWidth = 0.045 * u; ctx.strokeStyle = "#37474f";
+  ctx.beginPath(); ctx.moveTo(X(1.2), Y(jibY + 0.55)); ctx.lineTo(X(9.3), Y(jibY + 0.05)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(1.2), Y(jibY + 0.55)); ctx.lineTo(X(0.5), Y(jibY + 0.05)); ctx.stroke();
+  ctx.fillStyle = "#546e7a";
+  ctx.fillRect(X(0.32), Y(jibY - 0.05), 0.42 * u, 0.55 * u); // カウンターウェイト
+  // トロリー
+  ctx.fillStyle = "#37474f";
+  ctx.fillRect(X(trolleyX - 0.42), Y(jibY + 0.16), 0.84 * u, 0.3 * u);
+  ctx.fillStyle = "#ffb300";
+  for (const wx of [-0.26, 0.26]){
+    ctx.beginPath(); ctx.arc(X(trolleyX + wx), Y(jibY + 0.2), 0.1 * u, 0, 7); ctx.fill();
+  }
+
+  // 荷物と滑車ブロック
+  const loadX = trolleyX + sway;
+  const loadBottom = GY + loadH;
+  const loadTop = loadBottom + 1.0;
+  const blockY = loadTop + 0.42;
+  const topY = jibY - 0.18;
+  const handleX = Math.min(9.45, trolleyX + 1.45);
+  const strainFace = (pulling || (drag && drag.kind === "handle")) &&
+    pulleyForce(lv.W, ratio) > KID_MAX_FORCE;
+
+  // ロープ
+  ctx.strokeStyle = "#4e342e"; ctx.lineWidth = Math.max(2, 0.045 * u); ctx.lineJoin = "round";
+  const offs = ratio === 1 ? [0] : ratio === 2 ? [-0.45, 0.45] : [-0.66, -0.22, 0.22, 0.66];
+  ctx.beginPath();
+  if (ratio === 1){
+    ctx.moveTo(X(loadX), Y(loadTop + 0.1));
+    ctx.lineTo(X(trolleyX), Y(topY));
+    ctx.lineTo(X(handleX), Y(GY + handleY));
+  } else {
+    // アンカー → 動滑車 → 定滑車 → … → 取っ手
+    ctx.moveTo(X(trolleyX + offs[0]), Y(topY));
+    for (let i = 0; i < offs.length; i++){
+      const bx = loadX + offs[i];
+      if (i % 2 === 0) ctx.lineTo(X(bx), Y(blockY));
+      else ctx.lineTo(X(trolleyX + offs[i]), Y(topY));
+      if (i + 1 < offs.length){
+        const nx = (i + 1) % 2 === 0 ? loadX + offs[i + 1] : trolleyX + offs[i + 1];
+        const ny = (i + 1) % 2 === 0 ? blockY : topY;
+        ctx.lineTo(X(nx), Y(ny));
+      }
+    }
+    ctx.lineTo(X(handleX), Y(GY + handleY));
+  }
+  ctx.stroke();
+  // 滑車の輪
+  if (ratio === 1){
+    pulleyWheel(trolleyX, topY, 0.21);
+  } else {
+    for (let i = 0; i < offs.length; i++){
+      if (i % 2 === 1) pulleyWheel(trolleyX + offs[i], topY, 0.17);
+      else pulleyWheel(loadX + offs[i], blockY, 0.17);
+    }
+    ctx.strokeStyle = "#37474f"; ctx.lineWidth = 0.06 * u;
+    ctx.beginPath(); ctx.moveTo(X(loadX - 0.75), Y(blockY - 0.22));
+    ctx.lineTo(X(loadX + 0.75), Y(blockY - 0.22)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(loadX), Y(blockY - 0.22)); ctx.lineTo(X(loadX), Y(loadTop + 0.05)); ctx.stroke();
+  }
+  // フック
+  ctx.strokeStyle = "#37474f"; ctx.lineWidth = 0.06 * u;
+  ctx.beginPath(); ctx.arc(X(loadX), Y(loadTop + 0.12), 0.11 * u, Math.PI * 0.2, Math.PI * 1.5); ctx.stroke();
+
+  drawLoad(lv.loadKind, loadX, loadBottom, lv.W, sway * 0.25);
+  // 取っ手と子供
+  ctx.fillStyle = "#e65100";
+  ctx.beginPath(); ctx.arc(X(handleX), Y(GY + handleY), 0.13 * u, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#bf360c"; ctx.lineWidth = Math.max(2, 0.035 * u); ctx.stroke();
+  drawKid(Math.min(9.55, handleX + 0.48), GY, { pull: true, handX: handleX, handY: GY + handleY,
+    strain: strainFace, shirt: "#ef5350", phase: now / 300 });
+  label("引く力 " + Math.round(pulleyForce(lv.W, ratio)) + "kgぶん",
+    Math.min(8.9, handleX + 0.2), GY + 2.5, pulleyForce(lv.W, ratio) <= KID_MAX_FORCE ? "#2e7d32" : "#c62828");
+}
+function pulleyWheel(x, y, r){
+  const u = U();
+  ctx.fillStyle = "#ffe082"; ctx.strokeStyle = "#e65100"; ctx.lineWidth = Math.max(2, 0.04 * u);
+  ctx.beginPath(); ctx.arc(X(x), Y(y), r * u, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#37474f";
+  ctx.beginPath(); ctx.arc(X(x), Y(y), 0.055 * u, 0, 7); ctx.fill();
+}
+function drawTruck(cx){
+  const u = U(), bedY = GY + 0.95;
+  // 荷台
+  ctx.fillStyle = "#42a5f5";
+  ctx.fillRect(X(cx - 1.15), Y(bedY), 1.9 * u, 0.16 * u);
+  ctx.fillRect(X(cx - 1.15), Y(bedY + 0.5), 0.12 * u, 0.5 * u);
+  ctx.fillRect(X(cx + 0.63), Y(bedY + 0.5), 0.12 * u, 0.5 * u);
+  // 運転席
+  ctx.fillStyle = "#1e88e5";
+  ctx.beginPath();
+  ctx.moveTo(X(cx + 0.75), Y(GY + 0.45)); ctx.lineTo(X(cx + 0.75), Y(bedY + 0.55));
+  ctx.lineTo(X(cx + 1.25), Y(bedY + 0.55)); ctx.lineTo(X(cx + 1.55), Y(GY + 0.85));
+  ctx.lineTo(X(cx + 1.55), Y(GY + 0.45)); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#bbdefb";
+  ctx.fillRect(X(cx + 0.88), Y(bedY + 0.42), 0.42 * u, 0.34 * u);
+  ctx.fillStyle = "#37474f";
+  ctx.fillRect(X(cx - 1.15), Y(GY + 0.45), 2.7 * u, 0.18 * u);
+  for (const wx of [cx - 0.75, cx + 0.35, cx + 1.25]){
+    ctx.fillStyle = "#263238";
+    ctx.beginPath(); ctx.arc(X(wx), Y(GY + 0.28), 0.28 * u, 0, 7); ctx.fill();
+    ctx.fillStyle = "#b0bec5";
+    ctx.beginPath(); ctx.arc(X(wx), Y(GY + 0.28), 0.12 * u, 0, 7); ctx.fill();
+  }
+  label("トラック", cx + 0.1, GY + 2.15, "#1565c0");
+}
+function drawLoad(kind, cx, bottom, weight, rot){
+  const u = U();
+  ctx.save(); ctx.translate(X(cx), Y(bottom + 0.5)); ctx.rotate(rot || 0);
+  if (kind === "crate"){
+    ctx.fillStyle = "#bcaaa4"; ctx.strokeStyle = "#6d4c41"; ctx.lineWidth = Math.max(2, 0.045 * u);
+    ctx.fillRect(-0.5 * u, -0.5 * u, 1.0 * u, 1.0 * u);
+    ctx.strokeRect(-0.5 * u, -0.5 * u, 1.0 * u, 1.0 * u);
+    ctx.beginPath();
+    ctx.moveTo(-0.5 * u, -0.5 * u); ctx.lineTo(0.5 * u, 0.5 * u);
+    ctx.moveTo(0.5 * u, -0.5 * u); ctx.lineTo(-0.5 * u, 0.5 * u);
+    ctx.stroke();
+  } else if (kind === "rock"){
+    ctx.fillStyle = "#90a4ae"; ctx.strokeStyle = "#546e7a"; ctx.lineWidth = Math.max(2, 0.045 * u);
+    ctx.beginPath();
+    const pts = [[-0.55, 0.42], [-0.62, -0.05], [-0.35, -0.45], [0.1, -0.55], [0.5, -0.35], [0.62, 0.1], [0.45, 0.45]];
+    pts.forEach((p, i) => i ? ctx.lineTo(p[0] * u, p[1] * u) : ctx.moveTo(p[0] * u, p[1] * u));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(84,110,122,.6)";
+    ctx.beginPath(); ctx.moveTo(-0.3 * u, -0.2 * u); ctx.lineTo(0.05 * u, 0.1 * u);
+    ctx.lineTo(0.35 * u, -0.05 * u); ctx.stroke();
+  } else { // chest
+    ctx.fillStyle = "#8d6e63"; ctx.strokeStyle = "#4e342e"; ctx.lineWidth = Math.max(2, 0.045 * u);
+    ctx.fillRect(-0.55 * u, -0.1 * u, 1.1 * u, 0.6 * u);
+    ctx.strokeRect(-0.55 * u, -0.1 * u, 1.1 * u, 0.6 * u);
+    ctx.fillStyle = "#a1887f";
+    ctx.beginPath(); ctx.arc(0, -0.1 * u, 0.55 * u, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#ffd54f";
+    ctx.fillRect(-0.09 * u, -0.62 * u, 0.18 * u, 1.12 * u);
+    ctx.beginPath(); ctx.arc(0, -0.05 * u, 0.13 * u, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+  label(weight + "kg", cx, bottom + 1.28, "#37474f");
+}
+function drawKid(x, groundY, opt){
+  const u = U();
+  const lean = opt.strain ? 0.16 : (opt.push ? 0.1 : -0.06);
+  ctx.save(); ctx.translate(X(x), Y(groundY)); ctx.rotate(lean);
+  ctx.lineCap = "round";
+  // 脚
+  ctx.strokeStyle = "#37474f"; ctx.lineWidth = 0.13 * u;
+  ctx.beginPath(); ctx.moveTo(0, -0.62 * u); ctx.lineTo(-0.2 * u, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -0.62 * u); ctx.lineTo(0.24 * u, 0); ctx.stroke();
+  // 体
+  ctx.strokeStyle = opt.shirt; ctx.lineWidth = 0.3 * u;
+  ctx.beginPath(); ctx.moveTo(0, -0.6 * u); ctx.lineTo(0, -1.12 * u); ctx.stroke();
+  // 腕
+  ctx.strokeStyle = "#ffccbc"; ctx.lineWidth = 0.11 * u;
+  let hx, hy;
+  if (opt.pull){
+    hx = (opt.handX - x) * u; hy = -(opt.handY - groundY) * u;
+  } else {
+    hx = -0.42 * u; hy = -(opt.handY - groundY) * u;
+  }
+  ctx.beginPath(); ctx.moveTo(0, -1.05 * u);
+  ctx.quadraticCurveTo(hx * 0.55, hy * 0.75 - 0.12 * u, hx, hy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -1.05 * u);
+  ctx.quadraticCurveTo(hx * 0.55 + 0.08 * u, hy * 0.75, hx + 0.06 * u, hy + 0.08 * u); ctx.stroke();
+  // 頭
+  ctx.fillStyle = "#ffccbc";
+  ctx.beginPath(); ctx.arc(0, -1.38 * u, 0.27 * u, 0, 7); ctx.fill();
+  ctx.fillStyle = "#4e342e";
+  ctx.beginPath(); ctx.arc(0, -1.47 * u, 0.27 * u, Math.PI, 0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#263238";
+  if (opt.strain){
+    ctx.strokeStyle = "#263238"; ctx.lineWidth = 0.04 * u;
+    for (const s of [-1, 1]){
+      ctx.beginPath();
+      ctx.moveTo(s * 0.13 * u - 0.05 * u, -1.42 * u); ctx.lineTo(s * 0.13 * u + 0.05 * u, -1.34 * u);
+      ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(0, -1.2 * u, 0.07 * u, 0, 7); ctx.stroke();
+  } else {
+    for (const s of [-1, 1]){
+      ctx.beginPath(); ctx.arc(s * 0.1 * u, -1.38 * u, 0.035 * u, 0, 7); ctx.fill();
+    }
+    ctx.strokeStyle = "#263238"; ctx.lineWidth = 0.035 * u;
+    ctx.beginPath(); ctx.arc(0, -1.3 * u, 0.09 * u, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  }
+  // 帽子
+  ctx.fillStyle = "#fdd835";
+  ctx.beginPath(); ctx.arc(0, -1.52 * u, 0.28 * u, Math.PI, 0); ctx.closePath(); ctx.fill();
+  ctx.fillRect(-0.34 * u, -1.56 * u, 0.68 * u, 0.07 * u);
+  ctx.restore();
+}
+
+// ---------- ドラッグ ----------
+let drag = null;
+function pointerPos(e){
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * BOARD_W,
+           y: BOARD_H - (e.clientY - r.top) / r.height * BOARD_H };
+}
+cv.addEventListener("pointerdown", e => {
+  const p = pointerPos(e);
+  if (lv.type === "lever"){
+    if (Math.hypot(p.x - fulX, p.y - (GY + 0.7)) < 0.95) drag = { kind: "fulcrum" };
+    else if (Math.abs(p.x - kidX) < 0.85 && p.y < GY + 2.1) drag = { kind: "kid" };
+  } else {
+    const handleX = Math.min(9.45, trolleyX + 1.45);
+    if (Math.hypot(p.x - handleX, p.y - (GY + handleY)) < 0.85)
+      drag = { kind: "handle", lastY: p.y };
+    else if (lv.truck && Math.abs(p.x - trolleyX) < 0.9 && p.y > GY + 5.6)
+      drag = { kind: "trolley" };
+  }
+  if (drag){ cv.setPointerCapture(e.pointerId); e.preventDefault(); }
+});
+cv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const p = pointerPos(e);
+  if (drag.kind === "fulcrum"){
+    fulX = Math.max(2.1, Math.min(4.6, p.x));
+    if (kidX < fulX + 0.5) kidX = fulX + 0.5;
+    $("fulSlider").value = fulX; $("kidSlider").value = kidX;
+  } else if (drag.kind === "kid"){
+    kidX = Math.max(fulX + 0.5, Math.min(7.3, p.x));
+    $("kidSlider").value = kidX;
+  } else if (drag.kind === "trolley"){
+    setTrolley(p.x);
+  } else if (drag.kind === "handle"){
+    const dy = drag.lastY - p.y; // 下に引くと正
+    drag.lastY = p.y;
+    handleY = Math.max(0.72, Math.min(1.75, p.y - GY));
+    if (dy > 0){
+      if (pulleyForce(lv.W, ratio) <= KID_MAX_FORCE){
+        loadH = Math.min(3.3, loadH + dy / ratio);
+        ratchet();
+      } else strain(performance.now());
+    }
+  }
+  refreshPanel();
+});
+for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, () => drag = null);
+
+// ---------- ループ ----------
+let lastTs = null;
+function loop(ts){
+  requestAnimationFrame(loop);
+  if (lastTs === null) lastTs = ts;
+  const dt = Math.min(0.05, (ts - lastTs) / 1000); lastTs = ts;
+  update(dt, ts);
+  for (const c of confetti){
+    c.life -= dt; c.vy -= 4.5 * dt; c.x += c.vx * dt; c.y += c.vy * dt;
+  }
+  confetti = confetti.filter(c => c.life > 0 && c.y > -0.4);
+  draw(ts);
+}
+fitCanvas();
+loadLevel(0);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
