@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>奥行きリズム</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", sans-serif;
+         background: #141a33; color: #eef1ff; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 10px 28px; }
+  .screen { height: calc(100dvh - 40px); display: flex; flex-direction: column; padding-top: 10px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 8px; }
+  button { background: #2b3a75; color: #fff; border: 1px solid #46579c; border-radius: 10px;
+           padding: 8px 14px; font-size: 15px; cursor: pointer; }
+  button:active { background: #3a4d99; }
+  button.sel { background: #b56a2b; border-color: #e09a52; }
+  select { background: #232c52; color: #fff; border: 1px solid #3a4a7d; border-radius: 8px; padding: 6px; }
+  .ctl { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #cfd7f7; }
+  input[type=range] { accent-color: #ffb35c; }
+  .hud { display: flex; gap: 18px; font-size: 15px; margin: 0 0 6px; min-height: 22px; }
+  .hud b { font-size: 18px; }
+  #judge { font-weight: 700; min-width: 110px; }
+  #stage { width: 100%; flex: 1 1 auto; min-height: 240px; display: block;
+           background: linear-gradient(#10162e, #1d2648); border: 1px solid #33407a; border-radius: 14px;
+           touch-action: none; }
+  .pads { display: grid; gap: 6px; margin-top: 8px; padding-bottom: 8px; }
+  .pad { height: 64px; border-radius: 12px; border: 2px solid #46579c; background: #232c52;
+         color: #cfd7f7; font-size: 15px; display: flex; align-items: center; justify-content: center;
+         user-select: none; touch-action: none; }
+  .pad.hit { background: #3a4d99; }
+  .hint { color: #aab4dd; font-size: 13px; line-height: 1.7; margin-top: 6px; }
+  @media (max-width: 560px) {
+    h1 { font-size: 19px; }
+    button { padding: 7px 11px; font-size: 14px; }
+    .pad { height: 58px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="screen">
+    <h1>奥行きリズム</h1>
+    <div class="controls">
+      <button id="btnPlay">▶ スタート</button>
+      <span class="ctl"><button id="lane2">2レーン</button><button id="lane4" class="sel">4レーン</button></span>
+      <span class="ctl">難易度
+        <select id="diff">
+          <option value="easy">かんたん</option>
+          <option value="normal" selected>ふつう</option>
+          <option value="hard">むずかしい</option>
+        </select>
+      </span>
+      <span class="ctl">テンポ ♩=<output id="bpmOut">100</output>
+        <input type="range" id="bpm" min="60" max="180" value="100" style="width:100px"></span>
+      <span class="ctl">音量 <input type="range" id="vol" min="0" max="100" value="80" style="width:80px">
+        <output id="volOut">80</output></span>
+    </div>
+    <div class="hud">
+      <span>SCORE <b id="score">0</b></span>
+      <span id="combo"></span>
+      <span id="judge"></span>
+      <span id="missInfo"></span>
+    </div>
+    <canvas id="stage"></canvas>
+    <div class="pads" id="pads"></div>
+  </div>
+
+  <p class="hint">
+    奥から横線（ノーツ）が遠近感をもって飛んできます。手元の判定ラインと重なる瞬間に、そのレーンをタップしてください。<br>
+    ・入力は画面下のTAPパッド、キーボード（2レーン：F／J、4レーン：D／F／J／K）、ゲームパッド（2レーン：L1／R1、4レーン：L2／L1／R1／R2）。<br>
+    ・判定は PERFECT／GOOD／MISS。譜面はテンポに合わせて自動生成されます（難易度で密度が変わります）。<br>
+    ・スタート後は1小節のカウントインのあと、ノーツが流れ始めます。
+  </p>
+</div>
+
+<script>
+'use strict';
+// ===== 設定 =====
+const TRAVEL_SEC = 1.5;              // ノーツが奥から判定ラインまで来る時間
+const WIN_PERFECT = 0.055, WIN_GOOD = 0.12;  // 判定窓（秒）
+const LANE_COLORS = ['#ff8c66', '#ffd23f', '#7ae0a3', '#7ab8ff'];
+const LANE_PITCH = { 2: [392, 523.25], 4: [329.63, 392, 493.88, 587.33] };
+const LANE_KEYS = { 2: ['f', 'j'], 4: ['d', 'f', 'j', 'k'] };
+const DIFF = {
+  easy:   { step: 1.0, prob: 0.85, chord: 0.0 },   // 4分音符中心
+  normal: { step: 0.5, prob: 0.62, chord: 0.12 },  // 8分音符
+  hard:   { step: 0.5, prob: 0.85, chord: 0.28 }
+};
+function judgeKind(dtAbs){
+  if (dtAbs <= WIN_PERFECT) return 'perfect';
+  if (dtAbs <= WIN_GOOD) return 'good';
+  return null;
+}
+
+let laneCount = 4, bpm = 100;
+let playing = false, startAt = 0;
+let notes = [];            // {lane, beat, state: 'wait'|'hit'|'miss'}
+let nextStepBeat = 0, lastLane = -1, sameLaneRun = 0;
+let score = 0, combo = 0, maxCombo = 0, missCount = 0;
+let padFlash = [0, 0, 0, 0];
+const secPerBeat = () => 60 / bpm;
+const beatNow = () => (actx.currentTime - startAt) / secPerBeat();
+
+// ===== 音 =====
+let actx = null, master = null;
+function audio(){
+  if (!actx){
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain();
+    master.gain.value = document.getElementById('vol').value / 100;
+    const comp = actx.createDynamicsCompressor();
+    master.connect(comp); comp.connect(actx.destination);
+  }
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function tone(freq, t, peak, dur, type = 'sine'){
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function playTick(t, accent){ tone(accent ? 1568 : 1047, t, accent ? 0.10 : 0.06, 0.05, 'square'); }
+function playHit(lane){
+  const f = LANE_PITCH[laneCount][lane];
+  tone(f, actx.currentTime, 0.4, 0.25);
+  tone(f * 2, actx.currentTime, 0.12, 0.14, 'triangle');
+}
+document.getElementById('vol').addEventListener('input', (e) => {
+  document.getElementById('volOut').textContent = e.target.value;
+  if (master) master.gain.value = e.target.value / 100;
+});
+
+// ===== 譜面生成 =====
+function genStep(beat){
+  const d = DIFF[document.getElementById('diff').value];
+  if (Math.random() > d.prob) return;
+  let lane = Math.floor(Math.random() * laneCount);
+  if (lane === lastLane && sameLaneRun >= 2) lane = (lane + 1 + Math.floor(Math.random() * (laneCount - 1))) % laneCount;
+  sameLaneRun = (lane === lastLane) ? sameLaneRun + 1 : 1;
+  lastLane = lane;
+  notes.push({ lane, beat, state: 'wait' });
+  if (laneCount > 1 && Math.random() < d.chord){
+    let lane2 = Math.floor(Math.random() * laneCount);
+    if (lane2 !== lane) notes.push({ lane: lane2, beat, state: 'wait' });
+  }
+}
+
+// ===== 進行 =====
+const scoreEl = document.getElementById('score'), comboEl = document.getElementById('combo'),
+      judgeEl = document.getElementById('judge'), missEl = document.getElementById('missInfo');
+function judgeShow(text, color){
+  judgeEl.textContent = text; judgeEl.style.color = color;
+  judgeEl.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 150 });
+}
+function updateHud(){
+  scoreEl.textContent = score;
+  comboEl.textContent = combo >= 2 ? combo + ' コンボ' : '';
+  missEl.textContent = missCount > 0 ? 'ミス ' + missCount : '';
+}
+const btnPlay = document.getElementById('btnPlay');
+btnPlay.addEventListener('click', () => {
+  audio();
+  if (!playing){
+    playing = true;
+    notes = []; score = 0; combo = 0; maxCombo = 0; missCount = 0;
+    lastLane = -1; sameLaneRun = 0;
+    judgeEl.textContent = '';
+    startAt = actx.currentTime + 0.1 + 4 * secPerBeat(); // 1小節カウントイン
+    nextStepBeat = 0;
+    tickScheduled = new Set();
+    updateHud();
+    btnPlay.textContent = '⏸ ストップ';
+  } else {
+    playing = false;
+    btnPlay.textContent = '▶ スタート';
+  }
+});
+let tickScheduled = new Set();
+setInterval(() => {
+  if (!playing || !actx) return;
+  const now = actx.currentTime, spb = secPerBeat(), bn = beatNow();
+  // ビートのティック（カウントイン含む）
+  for (let b = Math.ceil(bn - 0.001); b <= bn + 0.2 / spb; b++){
+    if (b < -4 || tickScheduled.has(b)) continue;
+    tickScheduled.add(b);
+    playTick(startAt + b * spb, ((b % 4) + 4) % 4 === 0);
+  }
+  // 譜面を先読み生成
+  const d = DIFF[document.getElementById('diff').value];
+  while (nextStepBeat < bn + TRAVEL_SEC / spb + 1){
+    genStep(nextStepBeat);
+    nextStepBeat += d.step;
+  }
+  // ミス判定と掃除
+  for (const n of notes){
+    if (n.state === 'wait' && now > startAt + n.beat * spb + WIN_GOOD){
+      n.state = 'miss'; combo = 0; missCount++;
+      judgeShow('MISS', '#e23b3b'); updateHud();
+    }
+  }
+  notes = notes.filter(n => now < startAt + n.beat * spb + 0.45);
+}, 30);
+
+// ===== 入力 =====
+function tap(lane){
+  padFlash[lane] = 1;
+  const pad = padsEl.children[lane];
+  if (pad){ pad.classList.add('hit'); setTimeout(() => pad.classList.remove('hit'), 110); }
+  if (!playing || !actx) return;
+  const now = actx.currentTime, spb = secPerBeat();
+  let best = null, bestDt = 1e9;
+  for (const n of notes){
+    if (n.lane !== lane || n.state !== 'wait') continue;
+    const dt = Math.abs(startAt + n.beat * spb - now);
+    if (dt < bestDt){ bestDt = dt; best = n; }
+  }
+  const kind = best ? judgeKind(bestDt) : null;
+  if (kind){
+    best.state = 'hit';
+    combo++; maxCombo = Math.max(maxCombo, combo);
+    score += kind === 'perfect' ? 300 : 100;
+    judgeShow(kind === 'perfect' ? 'PERFECT' : 'GOOD', kind === 'perfect' ? '#ffd23f' : '#7ae0a3');
+    playHit(lane);
+    updateHud();
+  } else {
+    tone(180, now, 0.05, 0.05, 'square'); // 空打ちの小さな音
+  }
+}
+const padsEl = document.getElementById('pads');
+function buildPads(){
+  padsEl.innerHTML = '';
+  padsEl.style.gridTemplateColumns = `repeat(${laneCount}, minmax(0, 1fr))`;
+  for (let i = 0; i < laneCount; i++){
+    const pad = document.createElement('div');
+    pad.className = 'pad';
+    pad.style.borderColor = LANE_COLORS[i];
+    pad.textContent = 'TAP ' + LANE_KEYS[laneCount][i].toUpperCase();
+    pad.addEventListener('pointerdown', (e) => { e.preventDefault(); audio(); tap(i); });
+    padsEl.appendChild(pad);
+  }
+}
+buildPads();
+function setLanes(n){
+  laneCount = n;
+  document.getElementById('lane2').classList.toggle('sel', n === 2);
+  document.getElementById('lane4').classList.toggle('sel', n === 4);
+  notes = []; lastLane = -1; sameLaneRun = 0;
+  buildPads();
+}
+document.getElementById('lane2').addEventListener('click', () => setLanes(2));
+document.getElementById('lane4').addEventListener('click', () => setLanes(4));
+document.getElementById('bpm').addEventListener('input', (e) => {
+  const newBpm = parseInt(e.target.value);
+  document.getElementById('bpmOut').textContent = newBpm;
+  if (playing && actx){ // 位相が連続するよう組み直す
+    const bn = beatNow();
+    bpm = newBpm;
+    startAt = actx.currentTime - bn * secPerBeat();
+    tickScheduled = new Set();
+  } else bpm = newBpm;
+});
+addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  const lane = LANE_KEYS[laneCount].indexOf(e.key.toLowerCase());
+  if (lane >= 0){ audio(); tap(lane); }
+});
+let padPrev = [false, false, false, false];
+setInterval(() => {
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  const gp = gps && [...gps].find(p => p && p.connected);
+  if (!gp) return;
+  const map = laneCount === 2 ? [4, 5] : [6, 4, 5, 7]; // L1/R1、L2/L1/R1/R2
+  for (let i = 0; i < laneCount; i++){
+    const now = gp.buttons[map[i]] && gp.buttons[map[i]].pressed;
+    if (now && !padPrev[i]){ audio(); tap(i); }
+    padPrev[i] = !!now;
+  }
+}, 16);
+
+// ===== 描画（遠近） =====
+const cv = document.getElementById('stage'), ctx = cv.getContext('2d');
+let W = 0, Hpx = 0;
+function resize(){
+  const dpr = window.devicePixelRatio || 1;
+  W = cv.clientWidth; Hpx = cv.clientHeight;
+  cv.width = W * dpr; cv.height = Hpx * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', resize);
+resize();
+// p: 0=奥（出現） 1=判定ライン。遠近で手前ほど速く大きくなる
+function perspY(p, horizonY, judgeY){ return horizonY + (judgeY - horizonY) * Math.pow(p, 2.4); }
+function laneGeom(lane, p){
+  const judgeLaneW = W / laneCount;
+  const horizonTotalW = W * 0.34;
+  const horizonLaneW = horizonTotalW / laneCount;
+  const laneW = horizonLaneW + (judgeLaneW - horizonLaneW) * Math.pow(p, 1.6);
+  const centerJudge = judgeLaneW * (lane + 0.5);
+  const centerHorizon = W / 2 + horizonLaneW * (lane + 0.5 - laneCount / 2);
+  const cx = centerHorizon + (centerJudge - centerHorizon) * Math.pow(p, 1.6);
+  return { cx, laneW };
+}
+function draw(){
+  ctx.clearRect(0, 0, W, Hpx);
+  const horizonY = Hpx * 0.07, judgeY = Hpx * 0.86;
+  // レーンの境界線（奥へ収束）
+  ctx.strokeStyle = 'rgba(170,180,221,0.35)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= laneCount; i++){
+    const top = laneGeom(Math.min(i, laneCount - 1), 0);
+    const xTop = i === laneCount ? top.cx + top.laneW / 2 : top.cx - top.laneW / 2;
+    const xBot = W / laneCount * i;
+    ctx.beginPath(); ctx.moveTo(xTop, horizonY); ctx.lineTo(xBot, Hpx); ctx.stroke();
+  }
+  // ビート線（奥から流れる横線の薄いもの）
+  if (playing && actx){
+    const spb = secPerBeat(), bn = beatNow();
+    ctx.strokeStyle = 'rgba(170,180,221,0.18)';
+    for (let b = Math.floor(bn); b <= bn + TRAVEL_SEC / spb + 1; b++){
+      if (b < 0) continue;
+      const p = 1 - ((startAt + b * spb) - actx.currentTime) / TRAVEL_SEC;
+      if (p < 0 || p > 1.08) continue;
+      const y = perspY(Math.min(p, 1.08), horizonY, judgeY);
+      const g0 = laneGeom(0, Math.min(p, 1.08)), g1 = laneGeom(laneCount - 1, Math.min(p, 1.08));
+      ctx.beginPath(); ctx.moveTo(g0.cx - g0.laneW / 2, y); ctx.lineTo(g1.cx + g1.laneW / 2, y); ctx.stroke();
+    }
+  }
+  // 判定ラインと受け皿
+  ctx.strokeStyle = '#eef1ff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(6, judgeY); ctx.lineTo(W - 6, judgeY); ctx.stroke();
+  ctx.lineWidth = 1;
+  for (let i = 0; i < laneCount; i++){
+    const g = laneGeom(i, 1);
+    ctx.strokeStyle = LANE_COLORS[i];
+    ctx.globalAlpha = 0.35 + 0.65 * padFlash[i];
+    ctx.lineWidth = 2 + 2 * padFlash[i];
+    const w = g.laneW * 0.82, h = 20;
+    ctx.strokeRect(g.cx - w / 2, judgeY - h / 2, w, h);
+    ctx.globalAlpha = 1; ctx.lineWidth = 1;
+    padFlash[i] = Math.max(0, padFlash[i] - 0.07);
+  }
+  // ノーツ（横線）
+  if (actx){
+    const spb = secPerBeat(), now = actx.currentTime;
+    const sorted = [...notes].sort((a, b) => a.beat - b.beat);
+    for (const n of sorted){
+      if (n.state === 'hit') continue;
+      const p = 1 - ((startAt + n.beat * spb) - now) / TRAVEL_SEC;
+      if (p < 0 || p > 1.12) continue;
+      const y = perspY(p, horizonY, judgeY);
+      const g = laneGeom(n.lane, Math.min(p, 1.12));
+      const w = g.laneW * 0.82, h = 5 + 15 * p * p;
+      ctx.globalAlpha = n.state === 'miss' ? 0.3 : Math.min(1, p * 3);
+      ctx.fillStyle = LANE_COLORS[n.lane];
+      ctx.beginPath();
+      ctx.roundRect(g.cx - w / 2, y - h / 2, w, h, h / 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+  // カウントイン表示
+  if (playing && actx && beatNow() < 0){
+    ctx.fillStyle = '#eef1ff';
+    ctx.font = 'bold 54px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(Math.ceil(-beatNow())), W / 2, Hpx * 0.45);
+    ctx.textAlign = 'left';
+  }
+}
+function loop(){
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
