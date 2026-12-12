@@ -22,9 +22,21 @@
   .hud { display: flex; gap: 18px; font-size: 15px; margin: 0 0 6px; min-height: 22px; }
   .hud b { font-size: 18px; }
   #judge { font-weight: 700; min-width: 110px; }
-  #stage { width: 100%; flex: 1 1 auto; min-height: 240px; display: block;
+  .stageWrap { position: relative; flex: 1 1 auto; min-height: 240px; }
+  #stage { width: 100%; height: 100%; display: block;
            background: linear-gradient(#10162e, #1d2648); border: 1px solid #33407a; border-radius: 14px;
            touch-action: none; }
+  #result {
+    position: absolute; inset: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px;
+    background: rgba(10, 14, 30, .82); border-radius: 14px; z-index: 5;
+  }
+  #result.show { display: flex; }
+  #resultRank { font-size: 72px; font-weight: 800; color: #ffd23f; line-height: 1; text-shadow: 0 0 24px rgba(255,210,63,.5); }
+  #resultLines { text-align: center; font-size: 17px; line-height: 1.7; color: #eef1ff; }
+  .resultBtns { display: flex; gap: 10px; margin-top: 8px; }
+  .resultBtns button { background: #4f7cff; border: none; font-weight: 700; padding: 9px 22px; }
+  #btnCloseResult { background: #39415e; }
   .pads { display: grid; gap: 6px; margin-top: 8px; padding-bottom: 8px; }
   .pad { height: 64px; border-radius: 12px; border: 2px solid #46579c; background: #232c52;
          color: #cfd7f7; font-size: 15px; display: flex; align-items: center; justify-content: center;
@@ -45,11 +57,26 @@
     <div class="controls">
       <button id="btnPlay">▶ スタート</button>
       <span class="ctl"><button id="lane2">2レーン</button><button id="lane4" class="sel">4レーン</button></span>
+      <span class="ctl">曲
+        <select id="song">
+          <option value="random" selected>ランダム譜面</option>
+          <option value="kirakira">きらきら星</option>
+          <option value="kaeru">かえるのうた</option>
+          <option value="chocho">ちょうちょう</option>
+          <option value="mary">メリーさんの羊</option>
+        </select>
+      </span>
       <span class="ctl">難易度
         <select id="diff">
           <option value="easy">かんたん</option>
           <option value="normal" selected>ふつう</option>
           <option value="hard">むずかしい</option>
+        </select>
+      </span>
+      <span class="ctl">モード
+        <select id="mode">
+          <option value="endless" selected>エンドレス</option>
+          <option value="onesong">一曲だけ</option>
         </select>
       </span>
       <span class="ctl">テンポ ♩=<output id="bpmOut">100</output>
@@ -63,14 +90,26 @@
       <span id="judge"></span>
       <span id="missInfo"></span>
     </div>
-    <canvas id="stage"></canvas>
+    <div class="stageWrap">
+      <canvas id="stage"></canvas>
+      <div id="result">
+        <div id="resultRank">S</div>
+        <div id="resultLines"></div>
+        <div class="resultBtns">
+          <button id="btnRetry">もう一度</button>
+          <button id="btnCloseResult">閉じる</button>
+        </div>
+      </div>
+    </div>
     <div class="pads" id="pads"></div>
   </div>
 
   <p class="hint">
     奥から横線（ノーツ）が遠近感をもって飛んできます。手元の判定ラインと重なる瞬間に、そのレーンをタップしてください。<br>
     ・入力は画面下のTAPパッド、キーボード（2レーン：F／J、4レーン：D／F／J／K）、ゲームパッド（2レーン：L1／R1、4レーン：L2／L1／R1／R2）。<br>
-    ・判定は PERFECT／GOOD／MISS。譜面はテンポに合わせて自動生成されます（難易度で密度が変わります）。<br>
+    ・判定は PERFECT／GOOD／MISS。ランダム譜面はテンポに合わせて自動生成されます（難易度で密度が変わります）。<br>
+    ・曲を選ぶと童謡のメロディが譜面になり、ドラムとベースの伴奏が付きます。打てた音だけメロディが鳴ります。曲の難易度は、かんたん＝メロディだけ、ふつう＝空いた拍にリズムを追加、むずかしい＝8分音符で埋めて同時押しも追加。<br>
+    ・モード「一曲だけ」では曲が1回で終わり、評価（S〜D）とスコア、成功した数／全部の数が出ます。「エンドレス」では曲が繰り返し流れます。<br>
     ・スタート後は1小節のカウントインのあと、ノーツが流れ始めます。
   </p>
 </div>
@@ -93,18 +132,98 @@ function judgeKind(dtAbs){
   if (dtAbs <= WIN_GOOD) return 'good';
   return null;
 }
+// ===== 童謡（メロディはパブリックドメインの民謡） =====
+// 記法: "音名:拍数" を並べる。chords は小節ごとのベースの根音（MIDI）
+const NOTE_BASE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+function parseSong(str){
+  const notes = [];
+  let beat = 0;
+  for (const tok of str.trim().split(/\s+/)){
+    const [name, dur] = tok.split(':');
+    const midi = 12 * (parseInt(name.slice(1)) + 1) + NOTE_BASE[name[0]];
+    notes.push({ midi, beat, dur: parseFloat(dur) });
+    beat += parseFloat(dur);
+  }
+  return { notes, beats: beat };
+}
+const SONGS = {
+  kirakira: { bpm: 100, chords: [36, 41, 41, 36, 36, 43, 36, 43, 36, 41, 41, 36], ...parseSong(
+    'C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2 ' +
+    'G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 ' +
+    'C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2') },
+  kaeru: { bpm: 112, chords: [36, 41, 36, 43, 36, 41, 36], ...parseSong(
+    'C4:1 D4:1 E4:1 F4:1 E4:1 D4:1 C4:2 E4:1 F4:1 G4:1 A4:1 G4:1 F4:1 E4:2 ' +
+    'C4:1 C4:1 C4:1 C4:1 C4:1 D4:1 E4:1 F4:1 E4:1 D4:1 C4:2') },
+  chocho: { bpm: 100, chords: [36, 43, 36, 43, 36, 43, 36, 36], ...parseSong(
+    'G4:1 E4:1 E4:2 F4:1 D4:1 D4:2 C4:1 D4:1 E4:1 F4:1 G4:1 G4:1 G4:2 ' +
+    'G4:1 E4:1 E4:2 F4:1 D4:1 D4:2 C4:1 E4:1 G4:1 G4:1 E4:1 E4:1 E4:2') },
+  mary: { bpm: 108, chords: [36, 43, 36, 43, 36, 36, 43, 36], ...parseSong(
+    'E4:1 D4:1 C4:1 D4:1 E4:1 E4:1 E4:2 D4:1 D4:1 D4:2 E4:1 G4:1 G4:2 ' +
+    'E4:1 D4:1 C4:1 D4:1 E4:1 E4:1 E4:1 E4:1 D4:1 D4:1 E4:1 D4:1 C4:4') }
+};
+function currentSong(){
+  const v = document.getElementById('song').value;
+  return v === 'random' ? null : SONGS[v];
+}
+// メロディの音の高さをレーンに割り当てる（高い音ほど右）
+function pitchToLane(song, midi){
+  const uniq = [...new Set(song.notes.map(n => n.midi))].sort((a, b) => a - b);
+  if (uniq.length <= 1 || laneCount <= 1) return 0;
+  // メロディにない音（伴奏の和音など）でも範囲内に収める
+  let rank = uniq.filter(u => u < midi).length;
+  rank = Math.min(rank, uniq.length - 1);
+  return Math.round(rank / (uniq.length - 1) * (laneCount - 1));
+}
+const midiFreq = m => 440 * Math.pow(2, (m - 69) / 12);
+function isOneSong(){ return document.getElementById('mode').value === 'onesong' && !!currentSong(); }
+// 曲の譜面を作る。かんたん＝メロディだけ／ふつう＝空いた拍＋小節終わりの裏打ち追加／
+// むずかしい＝8分音符の空きを全部埋めて小節頭に同時押し追加
+function buildSongNotes(song, diff){
+  const out = song.notes.map(n => ({ midi: n.midi, beat: n.beat }));
+  if (diff === 'easy') return out;
+  const starts = new Set(song.notes.map(n => n.beat));
+  const prevMidi = (beat) => {
+    let m = song.notes[0].midi;
+    for (const n of song.notes){ if (n.beat < beat) m = n.midi; else break; }
+    return m;
+  };
+  const nextMidi = (beat) => {
+    for (const n of song.notes){ if (n.beat > beat) return n.midi; }
+    return song.notes[0].midi;
+  };
+  if (diff === 'normal'){
+    for (let b = 0; b < song.beats; b++){
+      if (!starts.has(b)) out.push({ midi: prevMidi(b), beat: b });       // 伸ばしている拍を埋める
+    }
+    for (let m = 0; m < song.beats; m += 4){
+      const b = m + 3.5;
+      if (b < song.beats && !starts.has(b)) out.push({ midi: nextMidi(b), beat: b }); // 次の小節への裏打ち
+    }
+  } else { // hard
+    for (let b = 0; b < song.beats; b += 0.5){
+      if (!starts.has(b)) out.push({ midi: prevMidi(b), beat: b });
+    }
+    for (let m = 0; m < song.beats; m += 4){
+      const root = song.chords[(m / 4) % song.chords.length];
+      const head = song.notes.find(n => n.beat === m);
+      out.push({ midi: root + 19, beat: m, laneFlip: true, flipMidi: head ? head.midi : root + 19 }); // 小節頭の同時押し（メロディと反対側）
+    }
+  }
+  return out.sort((a, b) => a.beat - b.beat);
+}
 
 let laneCount = 4, bpm = 100;
 let playing = false, startAt = 0;
-let notes = [];            // {lane, beat, state: 'wait'|'hit'|'miss'}
-let nextStepBeat = 0, lastLane = -1, sameLaneRun = 0;
+let notes = [];            // {lane, beat, state: 'wait'|'hit'|'miss', midi?}
+let nextStepBeat = 0, nextLoopBeat = 0, lastLane = -1, sameLaneRun = 0;
 let score = 0, combo = 0, maxCombo = 0, missCount = 0;
+let perfectCount = 0, goodCount = 0, oneSongTotal = 0;
 let padFlash = [0, 0, 0, 0];
 const secPerBeat = () => 60 / bpm;
 const beatNow = () => (actx.currentTime - startAt) / secPerBeat();
 
 // ===== 音 =====
-let actx = null, master = null;
+let actx = null, master = null, noiseBuf = null;
 function audio(){
   if (!actx){
     actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -112,6 +231,9 @@ function audio(){
     master.gain.value = document.getElementById('vol').value / 100;
     const comp = actx.createDynamicsCompressor();
     master.connect(comp); comp.connect(actx.destination);
+    noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.5, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
   if (actx.state === 'suspended') actx.resume();
   return actx;
@@ -130,6 +252,49 @@ function playHit(lane){
   const f = LANE_PITCH[laneCount][lane];
   tone(f, actx.currentTime, 0.4, 0.25);
   tone(f * 2, actx.currentTime, 0.12, 0.14, 'triangle');
+}
+function playMelody(midi){
+  const f = midiFreq(midi);
+  tone(f, actx.currentTime, 0.42, 0.4, 'triangle');
+  tone(f * 2, actx.currentTime, 0.10, 0.2);
+}
+// ===== ドラム＋ベース伴奏 =====
+function noiseHit(t, peak, dur, filterType, freq){
+  const src = actx.createBufferSource(); src.buffer = noiseBuf;
+  const flt = actx.createBiquadFilter(); flt.type = filterType; flt.frequency.value = freq;
+  const g = actx.createGain();
+  g.gain.setValueAtTime(peak, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(flt); flt.connect(g); g.connect(master);
+  src.start(t); src.stop(t + dur + 0.02);
+}
+function playKick(t){
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(150, t);
+  o.frequency.exponentialRampToValueAtTime(48, t + 0.11);
+  g.gain.setValueAtTime(0.65, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + 0.2);
+}
+function playSnare(t){ noiseHit(t, 0.32, 0.13, 'bandpass', 1800); tone(190, t, 0.12, 0.08, 'triangle'); }
+function playHat(t, open){ noiseHit(t, open ? 0.10 : 0.07, open ? 0.18 : 0.045, 'highpass', 7500); }
+function playBass(midi, t, dur){ tone(midiFreq(midi), t, 0.34, dur, 'triangle'); }
+function scheduleBacking(song, stepIdx, t){
+  const stepInMeasure = ((stepIdx % 8) + 8) % 8;      // 8分音符単位、小節内 0〜7
+  const measure = Math.floor(stepIdx / 8);
+  const root = song.chords[((measure % song.chords.length) + song.chords.length) % song.chords.length];
+  const spb = secPerBeat();
+  playHat(t, stepInMeasure === 7);
+  if (stepInMeasure === 0 || stepInMeasure === 4) playKick(t);
+  if (stepInMeasure === 2 || stepInMeasure === 6) playSnare(t);
+  if (stepInMeasure === 0){ playBass(root, t, spb * 0.9); }
+  if (stepInMeasure === 4){ playBass(root, t, spb * 0.45); }
+  if (stepInMeasure === 6){ playBass(root + 7, t, spb * 0.45); }  // 5度でノリを出す
+  if (stepInMeasure === 0){ // 小節頭に柔らかい和音
+    for (const iv of [12, 16, 19]) tone(midiFreq(root + iv), t, 0.045, spb * 3.5, 'triangle');
+  }
 }
 document.getElementById('vol').addEventListener('input', (e) => {
   document.getElementById('volOut').textContent = e.target.value;
@@ -164,38 +329,114 @@ function updateHud(){
   missEl.textContent = missCount > 0 ? 'ミス ' + missCount : '';
 }
 const btnPlay = document.getElementById('btnPlay');
-btnPlay.addEventListener('click', () => {
+function startGame(){
   audio();
-  if (!playing){
-    playing = true;
-    notes = []; score = 0; combo = 0; maxCombo = 0; missCount = 0;
-    lastLane = -1; sameLaneRun = 0;
-    judgeEl.textContent = '';
-    startAt = actx.currentTime + 0.1 + 4 * secPerBeat(); // 1小節カウントイン
-    nextStepBeat = 0;
-    tickScheduled = new Set();
-    updateHud();
-    btnPlay.textContent = '⏸ ストップ';
-  } else {
-    playing = false;
-    btnPlay.textContent = '▶ スタート';
+  document.getElementById('result').classList.remove('show');
+  playing = true;
+  notes = []; score = 0; combo = 0; maxCombo = 0; missCount = 0;
+  perfectCount = 0; goodCount = 0;
+  const song = currentSong();
+  oneSongTotal = (song && isOneSong())
+    ? buildSongNotes(song, document.getElementById('diff').value).length : 0;
+  lastLane = -1; sameLaneRun = 0;
+  judgeEl.textContent = '';
+  startAt = actx.currentTime + 0.1 + 4 * secPerBeat(); // 1小節カウントイン
+  nextStepBeat = 0; nextLoopBeat = 0;
+  tickScheduled = new Set();
+  updateHud();
+  btnPlay.textContent = '⏸ ストップ';
+}
+btnPlay.addEventListener('click', () => {
+  if (!playing) startGame();
+  else { playing = false; btnPlay.textContent = '▶ スタート'; }
+});
+function stopGame(){
+  playing = false;
+  notes = [];
+  document.getElementById('result').classList.remove('show');
+  btnPlay.textContent = '▶ スタート';
+}
+function finishSong(){
+  playing = false;
+  btnPlay.textContent = '▶ スタート';
+  const success = perfectCount + goodCount;
+  const rate = oneSongTotal > 0 ? success / oneSongTotal : 0;
+  const rank = rate >= 0.95 ? 'S' : rate >= 0.85 ? 'A' : rate >= 0.70 ? 'B' : rate >= 0.50 ? 'C' : 'D';
+  const rankColor = { S: '#ffd23f', A: '#7ae0a3', B: '#7ab8ff', C: '#ffb35c', D: '#9aa7c2' }[rank];
+  const rankEl = document.getElementById('resultRank');
+  rankEl.textContent = rank;
+  rankEl.style.color = rankColor;
+  document.getElementById('resultLines').innerHTML =
+    'スコア <b>' + score + '</b><br>' +
+    '成功 ' + success + ' / ' + oneSongTotal + '（' + Math.round(rate * 100) + '%）<br>' +
+    'PERFECT ' + perfectCount + '　GOOD ' + goodCount + '　MISS ' + missCount + '<br>' +
+    '最大コンボ ' + maxCombo;
+  document.getElementById('result').classList.add('show');
+}
+document.getElementById('btnRetry').addEventListener('click', startGame);
+document.getElementById('btnCloseResult').addEventListener('click', () => {
+  document.getElementById('result').classList.remove('show');
+});
+for (const id of ['diff', 'mode']){
+  document.getElementById(id).addEventListener('change', () => { if (currentSong()) stopGame(); });
+}
+document.getElementById('song').addEventListener('change', () => {
+  stopGame();
+  const song = currentSong();
+  if (song){
+    bpm = song.bpm;
+    document.getElementById('bpm').value = bpm;
+    document.getElementById('bpmOut').textContent = bpm;
   }
 });
 let tickScheduled = new Set();
 setInterval(() => {
   if (!playing || !actx) return;
   const now = actx.currentTime, spb = secPerBeat(), bn = beatNow();
-  // ビートのティック（カウントイン含む）
+  const song = currentSong();
+  // ビートのティック（曲モードではカウントイン中だけ。あとはドラム伴奏）
   for (let b = Math.ceil(bn - 0.001); b <= bn + 0.2 / spb; b++){
     if (b < -4 || tickScheduled.has(b)) continue;
     tickScheduled.add(b);
-    playTick(startAt + b * spb, ((b % 4) + 4) % 4 === 0);
+    if (!song || b < 0) playTick(startAt + b * spb, ((b % 4) + 4) % 4 === 0);
   }
-  // 譜面を先読み生成
-  const d = DIFF[document.getElementById('diff').value];
-  while (nextStepBeat < bn + TRAVEL_SEC / spb + 1){
-    genStep(nextStepBeat);
-    nextStepBeat += d.step;
+  if (song){
+    const one = isOneSong();
+    const endStep = song.beats * 2;
+    // ドラム＋ベース伴奏（8分音符単位で先読みスケジュール）
+    for (let s = Math.max(0, Math.ceil(bn * 2 - 0.001)); s <= (bn + 0.2 / spb) * 2; s++){
+      if (one && s > endStep) break;
+      const key = 's' + s;
+      if (tickScheduled.has(key)) continue;
+      tickScheduled.add(key);
+      if (one && s === endStep){
+        // 最後の決め：キック＋和音
+        const t = startAt + s * 0.5 * spb;
+        playKick(t);
+        for (const iv of [12, 16, 19]) tone(midiFreq(song.chords[0] + iv), t, 0.07, spb * 2.5, 'triangle');
+      } else {
+        scheduleBacking(song, s, startAt + s * 0.5 * spb);
+      }
+    }
+    // 譜面を生成（エンドレスはループ、一曲だけは1回分）
+    const chart = buildSongNotes(song, document.getElementById('diff').value);
+    while (nextLoopBeat < bn + TRAVEL_SEC / spb + 1 && !(one && nextLoopBeat > 0)){
+      for (const n of chart){
+        let lane = pitchToLane(song, n.midi);
+        if (n.laneFlip) lane = laneCount - 1 - pitchToLane(song, n.flipMidi);
+        notes.push({ lane, beat: nextLoopBeat + n.beat, state: 'wait', midi: n.midi });
+      }
+      nextLoopBeat += song.beats;
+    }
+    // 一曲だけ：曲が終わったら結果表示
+    if (one && bn > song.beats + 1.2){ finishSong(); return; }
+  } else {
+    // ランダム譜面を先読み生成
+    const d = DIFF[document.getElementById('diff').value];
+    while (nextStepBeat < bn + TRAVEL_SEC / spb + 1){
+      genStep(nextStepBeat);
+      nextStepBeat += d.step;
+    }
   }
   // ミス判定と掃除
   for (const n of notes){
@@ -224,9 +465,10 @@ function tap(lane){
   if (kind){
     best.state = 'hit';
     combo++; maxCombo = Math.max(maxCombo, combo);
+    if (kind === 'perfect') perfectCount++; else goodCount++;
     score += kind === 'perfect' ? 300 : 100;
     judgeShow(kind === 'perfect' ? 'PERFECT' : 'GOOD', kind === 'perfect' ? '#ffd23f' : '#7ae0a3');
-    playHit(lane);
+    if (best.midi) playMelody(best.midi); else playHit(lane);
     updateHud();
   } else {
     tone(180, now, 0.05, 0.05, 'square'); // 空打ちの小さな音
@@ -250,7 +492,8 @@ function setLanes(n){
   laneCount = n;
   document.getElementById('lane2').classList.toggle('sel', n === 2);
   document.getElementById('lane4').classList.toggle('sel', n === 4);
-  notes = []; lastLane = -1; sameLaneRun = 0;
+  stopGame();
+  lastLane = -1; sameLaneRun = 0;
   buildPads();
 }
 document.getElementById('lane2').addEventListener('click', () => setLanes(2));
