@@ -194,7 +194,41 @@
     box-shadow:0 5px 12px rgba(0,0,0,.6),inset 0 -4px 7px rgba(70,45,5,.55);
     display:grid;place-items:center;color:#3a2a10;font-size:19px;font-weight:700;pointer-events:none;
   }
-  .crank-caption{font-size:12.5px;color:#cdbb8d;letter-spacing:.08em;line-height:1.7;}
+  /* 回数の向きスライドスイッチ */
+  .dir-switch{
+    border:1px solid rgba(201,164,92,.5);border-radius:12px;padding:10px 14px 9px;cursor:pointer;
+    color:var(--ivory);text-align:center;touch-action:none;outline:none;user-select:none;
+    background:linear-gradient(180deg,rgba(255,240,200,.09),rgba(0,0,0,.28));
+    box-shadow:inset 0 1px 0 rgba(255,240,200,.2),0 4px 9px rgba(0,0,0,.45);
+  }
+  .dir-switch:focus-visible{box-shadow:0 0 0 2px var(--brass);}
+  .dir-switch .title{font-size:12.5px;letter-spacing:.2em;color:#e4d3a4;margin-bottom:7px;}
+  .dir-switch .row{display:flex;align-items:center;gap:10px;justify-content:center;}
+  .dir-switch .side{font-size:14px;letter-spacing:.12em;color:#8fa08c;transition:color .15s;}
+  .dir-switch .side.on{color:#ffd98a;font-weight:700;text-shadow:0 0 9px rgba(255,190,80,.65);}
+  .dir-switch .track{
+    position:relative;width:104px;height:34px;border-radius:18px;flex:0 0 auto;
+    background:linear-gradient(180deg,#060a08,#1a241e 55%,#0a0f0c);
+    box-shadow:inset 0 3px 8px #000,inset 0 -1px 0 rgba(255,240,200,.18);
+  }
+  .dir-switch .track::before,.dir-switch .track::after{
+    content:"";position:absolute;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;
+    background:rgba(216,196,145,.35);box-shadow:inset 0 1px 2px #000;
+  }
+  .dir-switch .track::before{left:12px;} .dir-switch .track::after{right:12px;}
+  .dir-switch .knob{
+    position:absolute;top:3px;left:3px;width:46px;height:28px;border-radius:15px;will-change:transform;
+    background:
+      radial-gradient(16px 9px at 50% 24%, rgba(255,255,255,.55), transparent 70%),
+      linear-gradient(180deg,#f6ecd4,#d9c69c 55%,#a98d5c);
+    box-shadow:0 4px 8px rgba(0,0,0,.65),inset 0 -4px 6px rgba(90,60,20,.45),inset 0 1px 0 #fffdf2;
+    transition:transform .18s cubic-bezier(.3,1.5,.45,1);
+  }
+  .dir-switch .knob::after{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:3px;margin-left:-1.5px;
+    border-radius:2px;background:rgba(90,60,20,.55);
+    box-shadow:7px 0 0 rgba(90,60,20,.35),-7px 0 0 rgba(90,60,20,.35);}
+  .dir-switch.div .knob{transform:translateX(52px);}
+  .dir-switch small{display:block;font-size:10.5px;color:#93a58f;letter-spacing:.05em;margin-top:6px;}
   .turn-progress{height:8px;border-radius:5px;margin:8px 6px 2px;overflow:hidden;position:relative;
     background:rgba(0,0,0,.5);box-shadow:inset 0 2px 5px #000;}
   .turn-progress i{position:absolute;top:0;bottom:0;left:50%;width:0;
@@ -262,7 +296,7 @@
   <header>
     <h1>機械式計算機シミュレータ</h1>
     <div class="sub">HAND-CRANK CALCULATOR</div>
-    <div class="build">ビルド：2026-12-12 ／ レトロ仕様</div>
+    <div class="build">ビルド：2026-12-13 ／ デモ拡充版</div>
   </header>
 
   <div id="machineScale"><div class="machine" id="machine">
@@ -316,15 +350,18 @@
           <div class="crank-hub" id="crankHub">＋</div>
         </div>
         <div class="turn-progress"><i id="turnBar"></i></div>
-        <div class="crank-caption">
-          木のつまみをつかんでクルクル回してください。<br>
-          <b>時計回り＝足し算</b>、<b>反時計回り＝引き算</b>。<br>
-          1回転ごとに計算が入ります。手を離すと<br>
-          その回転を回し切って止まります。
-        </div>
         <div class="clear-row" style="grid-template-columns:1fr;margin-top:14px;">
           <button class="clear-lever" id="clearSetting"><i class="wing"></i><span>設定クリア</span><small>レバーを全部 0 に戻す</small></button>
-          <button class="clear-lever" id="counterDirBtn"><i class="wing"></i><span id="counterDirLabel">回数の向き：掛け算</span><small>割り算では切り替えて商を数える</small></button>
+          <div class="dir-switch" id="counterDirBtn" tabindex="0" role="switch" aria-checked="false"
+               aria-label="回数の向き切り替え。左が掛け算、右が割り算。クリックまたは左右にスライド">
+            <div class="title">回数の向き</div>
+            <div class="row">
+              <span class="side on" id="dirMulLabel">掛け算</span>
+              <div class="track"><div class="knob" id="dirKnob"></div></div>
+              <span class="side" id="dirDivLabel">割り算</span>
+            </div>
+            <small>つまみを左右にスライドして切り替え</small>
+          </div>
         </div>
       </div>
     </div>
@@ -344,19 +381,26 @@
     <h2>やってみる</h2>
     <div class="guide-steps">
       <button class="guide-btn" data-guide="add">足し算 123＋456</button>
+      <button class="guide-btn" data-guide="sub">引き算 864−279</button>
       <button class="guide-btn" data-guide="mul">掛け算 123×45</button>
+      <button class="guide-btn" data-guide="mul2">掛け算 256×37</button>
       <button class="guide-btn" data-guide="div">割り算 864÷24</button>
+      <button class="guide-btn" data-guide="divrem">割り算 1000÷37（余り）</button>
+      <button class="guide-btn" data-guide="neg">負の数 123−456</button>
       <button class="guide-btn" data-guide="free">自由に計算</button>
     </div>
-    <div id="guideText">レバーで数を合わせて、ハンドルを回すだけ。まずは「足し算」からどうぞ。</div>
+    <div id="guideText">どのデモも「全部クリア」の状態から、回数の向きの設定も含めて1手ずつ案内します。まずは「足し算」からどうぞ。</div>
+    <div style="margin-top:10px;"><button class="guide-btn" id="guideNext" style="display:none;">できた、次へ</button></div>
   </div>
 
   <div class="panel">
     <h2>使い方</h2>
     <div class="howto">
+      <b>ハンドル</b>：木のつまみをつかんでクルクル回してください。<b>時計回り＝足し算</b>、<b>反時計回り＝引き算</b>で、1回転ごとに計算が入ります。手を離すと、その回転を回し切って止まります（慣性はほぼありません）。<br>
+      <b>回数の向き</b>：ハンドルの下のスライドスイッチで切り替えます。左の「掛け算」は時計回りで回数が増え、右の「割り算」は反時計回りで回数が増えます。割り算では商を数えるため「割り算」側にしておきます。<br>
       <b>足し算・引き算</b>：設定レバーで数を合わせ、ハンドルを時計回り（＋）／反時計回り（−）に1回転。<br>
       <b>掛け算</b>：掛けられる数をレバーに合わせ、掛ける数の一の位の回数だけ回す → キャリッジを左へ1つずらして十の位の回数だけ回す、を繰り返します。回数の窓に掛ける数が残ります。<br>
-      <b>割り算</b>：まず「回数の向き」を割り算に切り替えます（古い実機にはこの切替がなく、回数の窓に赤字の補数で商が出ました）。割られる数を結果の窓に入れておき、割る数をレバーに合わせ、キャリッジを左へずらしてから、引けなくなるまで反時計回りに回します。回数の窓が商、結果の窓が余りです。引きすぎたら時計回りに1回戻して直します（実機でも同じ手つきです）。<br>
+      <b>割り算</b>：まず回数の向きスイッチを「割り算」側に切り替えます（古い実機にはこの切替がなく、回数の窓に赤字の補数で商が出ました）。割られる数を結果の窓に入れておき、割る数をレバーに合わせ、キャリッジを左へずらしてから、引けなくなるまで反時計回りに回します。回数の窓が商、結果の窓が余りです。引きすぎたら時計回りに1回戻して直します（実機でも同じ手つきです）。<br>
       結果が負になったり桁があふれると、ベルが鳴って赤いランプが点きます。実機と同じく数字は 999… と回り込みます。
     </div>
     <div class="toolbar">
@@ -438,6 +482,7 @@ Object.defineProperty(state, "setting", {
   get(){ return state.settingDigits.reduce((a, d, i) => a + d * 10 ** i, 0); }
 });
 const fmt = n => n.toLocaleString("ja-JP");
+const guideEvents = {};
 
 /* ================= 音 ================= */
 let audioCtx = null, soundOn = true;
@@ -849,6 +894,8 @@ function doClear(kind){
   ensureAudio();
   if (interlocked() || clearing) return;
   clearing = true; sndClear(); vibrate(12);
+  if (kind === "all") guideEvents.clearAll = true;
+  if (kind === "counter" || kind === "all") guideEvents.clearCounter = true;
   const finish = () => { clearing = false; updateFlags(); updateReadout(); guideCheck(); };
   if (kind === "result" || kind === "all"){
     state.result = 0; state.resultOverflow = false;
@@ -886,65 +933,189 @@ function updateReadout(){
 /* ================= 回数の向き切替 ================= */
 function setCounterDir(dir){
   state.counterDir = dir;
-  $("counterDirLabel").textContent = "回数の向き：" + (dir > 0 ? "掛け算" : "割り算");
+  const sw = $("counterDirBtn");
+  sw.classList.toggle("div", dir < 0);
+  sw.setAttribute("aria-checked", dir < 0 ? "true" : "false");
+  $("dirMulLabel").classList.toggle("on", dir > 0);
+  $("dirDivLabel").classList.toggle("on", dir < 0);
 }
-$("counterDirBtn").addEventListener("click", () => {
-  ensureAudio();
-  if (interlocked()) return;
-  setCounterDir(-state.counterDir);
-  sndSlide(); vibrate(10);
-});
+(function attachDirSwitch(){
+  const sw = $("counterDirBtn"), knob = $("dirKnob");
+  let startX = null, moved = 0;
+  sw.addEventListener("pointerdown", e => {
+    ensureAudio();
+    if (interlocked()) return;
+    startX = e.clientX; moved = 0;
+    sw.setPointerCapture(e.pointerId);
+    knob.style.transition = "none";
+    e.preventDefault();
+  });
+  sw.addEventListener("pointermove", e => {
+    if (startX === null) return;
+    moved = (e.clientX - startX) / machineScale;
+    const base = state.counterDir < 0 ? 52 : 0;
+    const x = Math.max(0, Math.min(52, base + moved));
+    knob.style.transform = `translateX(${x}px)`;
+  });
+  const release = () => {
+    if (startX === null) return;
+    const base = state.counterDir < 0 ? 52 : 0;
+    const x = Math.max(0, Math.min(52, base + moved));
+    startX = null;
+    knob.style.transition = "";
+    knob.style.transform = "";
+    // ほとんど動かさなければクリックとして反転、スライドしたら近い側へ
+    const dir = Math.abs(moved) < 6 ? -state.counterDir : (x > 26 ? -1 : 1);
+    if (dir !== state.counterDir){ setCounterDir(dir); sndSlide(); vibrate(10); }
+    else setCounterDir(state.counterDir);
+    guideCheck();
+  };
+  sw.addEventListener("pointerup", release);
+  sw.addEventListener("pointercancel", release);
+  sw.addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== " " && e.key !== "Enter") return;
+    ensureAudio(); e.preventDefault();
+    if (interlocked()) return;
+    const dir = e.key === "ArrowLeft" ? 1 : e.key === "ArrowRight" ? -1 : -state.counterDir;
+    if (dir !== state.counterDir){ setCounterDir(dir); sndSlide(); vibrate(10); guideCheck(); }
+  });
+})();
 
 /* ================= ガイド ================= */
+/* デモは自動で用意せず、「全部クリア」の状態から
+   回数の向きの設定も含めて1手ずつ全部説明する */
+const clearStep = {
+  text: "まず<b>「全部クリア」</b>を押してください。結果・回数の窓、設定レバー、キャリッジの桁位置がすべて最初に戻ります。ここから始めます。",
+  hl: "clearAll",
+  check: () => guideEvents.clearAll && state.result === 0 && state.counter === 0 &&
+               state.setting === 0 && state.shift === 0,
+};
+const dirStep = (dir, why) => ({
+  text: `次に<b>回数の向き</b>を確認してください。ハンドルの下のスライドスイッチのつまみが「${dir > 0 ? "掛け算" : "割り算"}」側（${dir > 0 ? "左" : "右"}）になっていなければ、つまみをスライドして切り替えてください。${why}`,
+  hl: "counterDirBtn", confirm: true, requireCheck: true,
+  check: () => state.counterDir === dir,
+});
+const leverStep = (value, note) => ({
+  text: `設定レバーをスライドして <b>${value.toLocaleString("ja-JP")}</b> に合わせてください。右端が一の位です。${note || ""}`,
+  hl: "levers",
+  check: () => state.setting === value,
+});
+const crankStep = (sign, times, note, check) => ({
+  text: `ハンドルを<b>${sign > 0 ? "時計回り（足し算）" : "反時計回り（引き算）"}に${times}回転</b>してください。1回転ごとにカチッと計算が入ります。${note || ""}`,
+  hl: "crankDial", check,
+});
+const shiftStep = (to, note) => ({
+  text: to > 0
+    ? `<b>キャリッジを左へ${to}つ</b>ずらしてください。下のバーを左へドラッグするか「左へずらす」を押します。${note || ""}`
+    : `<b>キャリッジを右へ戻して</b>一の位にしてください。下のバーを右へドラッグするか「右へ戻す」を押します。${note || ""}`,
+  hl: "carriageFrame",
+  check: () => state.shift === to,
+});
+const clearCounterStep = note => ({
+  text: `<b>「回数クリア」</b>を押して、回数の窓だけを0に戻してください。結果の窓はそのまま残ります。${note || ""}`,
+  hl: "clearCounter",
+  check: () => guideEvents.clearCounter && state.counter === 0,
+});
+const doneStep = text => ({ text, hl: null, confirm: true, confirmLabel: "おわり", check: () => false });
+
 const GUIDES = {
-  add: {
-    setup(){ resetMachine(); setCounterDir(1); setSettingValue(123, true); },
-    steps: [
-      { text: "レバーに <b>123</b> を合わせました。ハンドルを<b>時計回りに1回転</b>してください。",
-        hl: "crankDial", check: () => state.result === 123 && state.counter === 1 },
-      { text: "結果の窓に 123 が入りました。次にレバーを <b>456</b> に合わせ直してください。",
-        hl: "levers", check: () => state.setting === 456 },
-      { text: "そのままハンドルを<b>時計回りに1回転</b>。繰り上がりのドラムの動きを見てください。",
-        hl: "crankDial", check: () => state.result === 579 },
-      { text: "<span class='done'>123＋456＝579 完成です。</span>回数の窓の 2 は、足し算を2回行った記録です。",
-        hl: null, check: () => false },
-    ],
-  },
-  mul: {
-    setup(){ resetMachine(); setCounterDir(1); setSettingValue(123, true); },
-    steps: [
-      { text: "掛けられる数 <b>123</b> を合わせました。掛ける数 45 の一の位は 5 なので、ハンドルを<b>時計回りに5回転</b>してください。1回転ずつ、確かめながら回してください。",
-        hl: "crankDial", check: () => state.counter >= 5 },
-      { text: "123×5＝615 になりました。次に<b>キャリッジを左へ1つ</b>ずらしてください（下のバーを左へドラッグ、または「左へずらす」）。",
-        hl: "carriageFrame", check: () => state.shift === 1 },
-      { text: "これで123が十の桁に効きます。十の位は 4 なので、ハンドルを<b>時計回りに4回転</b>してください。",
-        hl: "crankDial", check: () => state.result === 5535 },
-      { text: "<span class='done'>123×45＝5,535 完成です。</span>回数の窓には掛ける数の 45 が残っています。掛け算は「ずらして、回す」の繰り返しです。",
-        hl: null, check: () => false },
-    ],
-  },
-  div: {
-    setup(){
-      resetMachine(); setCounterDir(-1);
-      state.result = 864;
-      CalcCore.digitsOf(864, CalcCore.RESULT_DIGITS)
-        .forEach((d, i) => resultDrums[i].pos = d);
-      renderAllDrums(null);
-      setSettingValue(24, true);
-    },
-    steps: [
-      { text: "結果の窓に割られる数 <b>864</b>、レバーに割る数 <b>24</b> を用意し、回数の向きを「割り算」に切り替えました。まず<b>キャリッジを左へ1つ</b>ずらしてください（24×10＝240 の桁で引くためです）。",
-        hl: "carriageFrame", check: () => state.shift === 1 },
-      { text: "ハンドルを<b>反時計回り</b>に回して 240 ずつ引いていきます。引けるのは3回まで（864→624→384→144）。<b>3回転</b>してください。引きすぎたら時計回りに1回戻せば直せます。",
-        hl: "crankDial", check: () => state.result === 144 && state.counter === 30 },
-      { text: "144 は 240 ではもう引けません。<b>キャリッジを右へ戻して</b>一の位にしてください。",
-        hl: "carriageFrame", check: () => state.shift === 0 },
-      { text: "今度は 24 ずつ引けます。<b>反時計回りに6回転</b>してください。",
-        hl: "crankDial", check: () => state.result === 0 },
-      { text: "<span class='done'>864÷24＝36、余り 0 完成です。</span>回数の窓の 36 が商、結果の窓が余りです。",
-        hl: null, check: () => false },
-    ],
-  },
+  add: { steps: [
+    clearStep,
+    dirStep(1, "足し算では、回すたびに回数が1ずつ増えるのが正しい向きです。"),
+    leverStep(123, "百の位を1、十の位を2、一の位を3にします。"),
+    crankStep(1, 1, "結果の窓に123が入り、回数が1になります。",
+      () => state.result === 123 && state.counter === 1),
+    leverStep(456, "今度は足す数456に合わせ直します。結果の窓の123は残ったままです。"),
+    crankStep(1, 1, "繰り上がりのドラムが下の桁から順に回るのを見てください。",
+      () => state.result === 579 && state.counter === 2),
+    doneStep("<span class='done'>123＋456＝579 完成です。</span>回数の窓の2は、足し算を2回行った記録です。"),
+  ]},
+  sub: { steps: [
+    clearStep,
+    dirStep(1, "まず足し算の向きで、引かれる数を結果の窓に入れます。"),
+    leverStep(864),
+    crankStep(1, 1, "結果の窓に864が入ります。",
+      () => state.result === 864 && state.counter === 1),
+    clearCounterStep("入れた回数の記録は消しておきます。"),
+    dirStep(-1, "引き算ではハンドルを逆に回すので、回数が増えるよう「割り算」の向きにしておきます。"),
+    leverStep(279, "引く数279に合わせ直します。"),
+    crankStep(-1, 1, "繰り下がりが伝わって、864−279が計算されます。",
+      () => state.result === 585 && state.counter === 1),
+    doneStep("<span class='done'>864−279＝585 完成です。</span>引き算は「結果の窓に入れてから、逆回しで引く」のが基本の手つきです。"),
+  ]},
+  mul: { steps: [
+    clearStep,
+    dirStep(1, "掛け算では、回した回数がそのまま掛ける数として回数の窓に残ります。"),
+    leverStep(123, "掛けられる数123を合わせます。"),
+    crankStep(1, 5, "掛ける数45の一の位は5なので、まず5回転。123×5＝615になります。",
+      () => state.result === 615 && state.counter === 5),
+    shiftStep(1, "これで設定レバーの123が十の桁に効くようになります（123×10＝1,230ずつ増えます）。"),
+    crankStep(1, 4, "十の位は4なので4回転。1,230×4＝4,920が加わります。",
+      () => state.result === 5535 && state.counter === 45),
+    doneStep("<span class='done'>123×45＝5,535 完成です。</span>回数の窓には掛ける数の45が残っています。掛け算は「一の位の回数だけ回す→ずらす→十の位の回数だけ回す」の繰り返しです。"),
+  ]},
+  mul2: { steps: [
+    clearStep,
+    dirStep(1, "掛け算の向きにしておきます。"),
+    leverStep(256, "掛けられる数256を合わせます。"),
+    crankStep(1, 7, "掛ける数37の一の位は7なので7回転。256×7＝1,792です。",
+      () => state.result === 1792 && state.counter === 7),
+    shiftStep(1, "十の桁に効くようキャリッジを左へずらします（2,560ずつ増えます）。"),
+    crankStep(1, 3, "十の位は3なので3回転。2,560×3＝7,680が加わります。",
+      () => state.result === 9472 && state.counter === 37),
+    doneStep("<span class='done'>256×37＝9,472 完成です。</span>回数の窓の37が、掛ける数をそのまま記録しています。桁が増えても、ずらして回す回数が増えるだけです。"),
+  ]},
+  div: { steps: [
+    clearStep,
+    dirStep(1, "まず足し算の向きで、割られる数を結果の窓に入れます。"),
+    leverStep(864, "割られる数864を合わせます。"),
+    crankStep(1, 1, "結果の窓に864が入ります。",
+      () => state.result === 864 && state.counter === 1),
+    clearCounterStep("商を数える前に、回数を0に戻しておきます。"),
+    dirStep(-1, "割り算ではハンドルを逆回しして引いていくので、回数が増える「割り算」の向きに切り替えます。"),
+    leverStep(24, "割る数24に合わせ直します。"),
+    shiftStep(1, "24×10＝240の桁で引くためです。いきなり一の位で引くと36回転も必要になります。"),
+    crankStep(-1, 3, "240ずつ引いていきます。864→624→384→144。144は240ではもう引けないので3回で止めます。引きすぎたら時計回りに1回戻せば直せます。",
+      () => state.result === 144 && state.counter === 30),
+    shiftStep(0, "残りの144を24ずつ引くためです。"),
+    crankStep(-1, 6, "144÷24＝6回引けます。",
+      () => state.result === 0 && state.counter === 36),
+    doneStep("<span class='done'>864÷24＝36、余り0 完成です。</span>回数の窓の36が商、結果の窓が余りです。割り算は「引けなくなるまで引く→ずらして戻す→また引く」の繰り返しです。"),
+  ]},
+  divrem: { steps: [
+    clearStep,
+    dirStep(1, "まず足し算の向きで、割られる数を結果の窓に入れます。"),
+    leverStep(1000, "割られる数1,000を合わせます。"),
+    crankStep(1, 1, "結果の窓に1,000が入ります。",
+      () => state.result === 1000 && state.counter === 1),
+    clearCounterStep("商を数える前に、回数を0に戻しておきます。"),
+    dirStep(-1, "逆回しで引く回数が商になるよう「割り算」の向きに切り替えます。"),
+    leverStep(37, "割る数37に合わせ直します。"),
+    shiftStep(1, "37×10＝370の桁で引くためです。"),
+    crankStep(-1, 2, "370ずつ引くと1,000→630→260。260は370では引けないので2回で止めます。",
+      () => state.result === 260 && state.counter === 20),
+    shiftStep(0, "残りの260を37ずつ引くためです。"),
+    crankStep(-1, 7, "37×7＝259まで引けて、1だけ残ります。",
+      () => state.result === 1 && state.counter === 27),
+    doneStep("<span class='done'>1,000÷37＝27、余り1 完成です。</span>回数の窓の27が商、結果の窓の1が余りです。余りが割る数より小さくなったら終わりです。"),
+  ]},
+  neg: { steps: [
+    clearStep,
+    dirStep(1, "まず足し算の向きで、引かれる数を結果の窓に入れます。"),
+    leverStep(123),
+    crankStep(1, 1, "結果の窓に123が入ります。",
+      () => state.result === 123 && state.counter === 1),
+    clearCounterStep(),
+    dirStep(-1, "引き算の回数が増えるよう「割り算」の向きにしておきます。"),
+    leverStep(456, "123より大きい456を引いてみます。"),
+    crankStep(-1, 1, "ベルが鳴って赤いランプが点くはずです。結果の窓は999…と回り込みます。",
+      () => state.resultOverflow),
+    { text: "結果の窓は <b>9,999,999,999,667</b> のような表示になっています。これは負の数の姿で、下3桁の667から「1,000−667＝333」、つまり <b>−333</b> と読みます。実機でも同じ表示になります。読み取れたら次へ進んでください。",
+      hl: "carriageFrame", confirm: true, check: () => false },
+    crankStep(1, 1, "456を足し戻すと123に戻り、赤いランプも消えます。割り算で引きすぎたときの直し方もこれと同じです。",
+      () => state.result === 123 && !state.resultOverflow),
+    doneStep("<span class='done'>123−456＝−333 でした。</span>ベルと赤ランプは「負になった／桁があふれた」合図です。割り算でこの合図が出たら、1回転戻して引きすぎを直します。"),
+  ]},
 };
 let activeGuide = null, guideStep = 0, guideNoteTimer = null;
 function resetMachine(){
@@ -958,14 +1129,19 @@ function showGuideStep(){
   document.querySelectorAll(".pulse").forEach(el => el.classList.remove("pulse"));
   if (!activeGuide) return;
   const step = GUIDES[activeGuide].steps[guideStep];
-  $("guideText").innerHTML = step.text;
+  const total = GUIDES[activeGuide].steps.length;
+  $("guideText").innerHTML =
+    `<span style="color:#8a744c;font-size:12px;letter-spacing:.15em;">ステップ ${guideStep + 1} / ${total}</span><br>` + step.text;
   if (step.hl) $(step.hl).classList.add("pulse");
+  const next = $("guideNext");
+  next.style.display = step.confirm ? "" : "none";
+  next.textContent = step.confirmLabel || "できた、次へ";
 }
 function guideCheck(){
   if (!activeGuide) return;
   const steps = GUIDES[activeGuide].steps;
   let advanced = false;
-  while (guideStep < steps.length - 1 && steps[guideStep].check()){
+  while (guideStep < steps.length - 1 && !steps[guideStep].confirm && steps[guideStep].check()){
     guideStep++; advanced = true;
   }
   if (advanced){ sndDetent(); showGuideStep(); }
@@ -976,20 +1152,43 @@ function setGuideNote(msg){
   clearTimeout(guideNoteTimer);
   guideNoteTimer = setTimeout(() => { if (activeGuide) showGuideStep(); else el.innerHTML = prev; }, 2600);
 }
-document.querySelectorAll(".guide-btn").forEach(btn => {
+$("guideNext").addEventListener("click", () => {
+  if (!activeGuide) return;
+  ensureAudio(); sndDetent();
+  const steps = GUIDES[activeGuide].steps;
+  const step = steps[guideStep];
+  if (step.requireCheck && !step.check()){
+    const btn = $("guideNext"), label = btn.textContent;
+    btn.textContent = "向きがまだ違います";
+    setTimeout(() => btn.textContent = label, 1400);
+    return;
+  }
+  if (guideStep >= steps.length - 1){
+    activeGuide = null;
+    document.querySelectorAll(".pulse").forEach(el => el.classList.remove("pulse"));
+    document.querySelectorAll(".guide-btn").forEach(b => b.classList.remove("active"));
+    $("guideNext").style.display = "none";
+    $("guideText").innerHTML += "<br>デモはここまでです。他のデモもどうぞ。";
+    return;
+  }
+  guideStep++;
+  showGuideStep();
+  guideCheck();
+});
+document.querySelectorAll(".guide-btn[data-guide]").forEach(btn => {
   btn.addEventListener("click", () => {
     ensureAudio();
     document.querySelectorAll(".guide-btn").forEach(b => b.classList.toggle("active", b === btn));
     const key = btn.dataset.guide;
     if (key === "free"){
       activeGuide = null;
+      $("guideNext").style.display = "none";
       document.querySelectorAll(".pulse").forEach(el => el.classList.remove("pulse"));
       $("guideText").textContent = "自由にどうぞ。レバーで数を合わせ、ハンドルを回し、キャリッジをずらして桁を変えてください。";
       return;
     }
     activeGuide = key; guideStep = 0;
-    GUIDES[key].setup();
-    setTimeout(() => { guideCheck(); showGuideStep(); }, 560);
+    Object.keys(guideEvents).forEach(k => delete guideEvents[k]);
     showGuideStep();
   });
 });
