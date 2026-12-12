@@ -29,7 +29,8 @@
   .bpm small { font-size: 13px; font-weight: 400; color: #aab4dd; }
   .detail { font-size: 12px; color: #aab4dd; line-height: 1.5; min-height: 36px; overflow-wrap: anywhere; }
   .adj { display: flex; justify-content: center; gap: 4px; margin-top: 4px; }
-  .adj button { flex: 1 1 0; min-width: 0; padding: 4px 0; font-size: 15px; border-radius: 8px; }
+  .adj button { flex: 1 1 0; min-width: 0; padding: 4px 0; font-size: 15px; border-radius: 8px;
+                user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
   .adj button.off { opacity: 0.45; background: #3a3f55; border-color: #555b75; }
   .hint { color: #aab4dd; font-size: 13px; line-height: 1.7; margin-top: 6px; }
   @media (max-width: 560px) {
@@ -66,7 +67,7 @@
     高いほど周期は長く（テンポは遅く）、低いほど短く（速く）なります。跳ねる音の高さもテンポに比例します（テンポが2倍で1オクターブ上）。<br>
     ・ボールをつかんで上下に動かすと、その高さから落としたときのテンポが数字で表示されます。離すと落下開始。<br>
     ・跳ねている途中のボールもつかんで高さを変えられます。<br>
-    ・「−／＋」でテンポを1ずつ正確に合わせられます（例：120と180で3:2のリズム）。高さが4倍になるとテンポは半分になります。<br>
+    ・「−／＋」でテンポを1ずつ正確に合わせられます（押し続けると5ずつ動きます。例：120と180で3:2のリズム）。高さが4倍になるとテンポは半分になります。<br>
     ・「最初のバウンドをそろえる」は、落とすタイミングをずらして全ボールの最初の着地を同時にします（オフのボールは除く）。<br>
     ・カード真ん中の「⏸／▶」で、そのボールだけ止めたり落としたりできます。個別に止めたボールはオフ状態（薄く表示）になり、触って離しても「そろえて落とす」を押しても落ちません。自分の「▶」を押したときだけ再開します（高さの調整はできます）。<br>
     ・周期 T ＝ 2√(2h/g)（g＝9.8 m/s²）で計算しています。テンポの範囲は25〜500。画面の表示範囲は4つのボールの最大高さに合わせて自動調整されます（ドラッグで低くする間は縮まず、離したときに調整。高くするときは画面の上の方へ持っていくと表示範囲が伸びていきます）。「スケール」の自動チェックを外すと、横のスライダーで表示範囲を手動で固定できます（スライダーを触ると自動的に手動へ切り替わります）。<br>
@@ -172,8 +173,20 @@ const cards = balls.map(b => {
     // バウンド中は次の跳ね返りから新しい高さになる
     updateCard(b);
   };
-  card.querySelector('.minus').addEventListener('click', () => adj(-1));
-  card.querySelector('.plus').addEventListener('click', () => adj(1));
+  // タップで±1、押し続けると±5ずつ連続で動く
+  const holdBtn = (el, dir) => {
+    let delayTimer = null, repeatTimer = null;
+    const stop = () => { clearTimeout(delayTimer); clearInterval(repeatTimer); delayTimer = repeatTimer = null; };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      adj(dir);
+      delayTimer = setTimeout(() => { repeatTimer = setInterval(() => adj(dir * 5), 130); }, 420);
+    });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, stop);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+  holdBtn(card.querySelector('.minus'), -1);
+  holdBtn(card.querySelector('.plus'), 1);
   const stopBtn = card.querySelector('.stopBtn');
   stopBtn.addEventListener('click', () => {
     audio();
