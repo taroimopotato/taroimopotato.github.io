@@ -1,0 +1,1120 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>クローラ地形走行シミュレーション 3D</title>
+<style>
+:root{color-scheme:dark;--text:#edf3f8;--muted:#b8c7d6;--line:rgba(150,180,210,.38);--accent:#ffb340;--blue:#55b7ff;--green:#63d68a;--red:#ff6b6b;--hud:rgba(10,18,28,.62);--hud2:rgba(10,18,28,.78)}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;overflow:hidden;background:#87a9c4;color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+#view3d{position:fixed;inset:0;width:100%;height:100%;display:block;background:#87a9c4;touch-action:none}
+.hud{position:fixed;z-index:5;background:var(--hud);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);box-shadow:0 4px 18px rgba(0,0,0,.25)}
+#titleHud{top:calc(8px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));padding:8px 11px;max-width:min(430px,calc(100vw - 16px));pointer-events:none}
+#titleHud h1{font-size:17px;margin:0;line-height:1.25}#titleHud .build{font-size:11px;color:var(--muted);margin-top:2px}
+#statsHud{top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:6px;padding:6px;pointer-events:none}
+.stat{min-width:92px;background:rgba(255,255,255,.07);border-radius:8px;padding:4px 8px}.stat span{display:block;font-size:10px;color:var(--muted);white-space:nowrap}.stat b{font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#settingsHud{top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));width:min(292px,calc(100vw - 16px));max-width:calc(100vw - 16px);padding:8px 10px;background:var(--hud2);overflow:hidden}
+#settingsHud summary{cursor:pointer;font-weight:700;font-size:13px;list-style:none}#settingsHud summary::-webkit-details-marker{display:none}
+.controls{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;margin-top:8px;min-width:0}.row{display:flex;align-items:center;gap:7px;min-width:0}.row label{flex:0 1 92px;min-width:0;font-size:11.5px;color:var(--muted)}.row output{flex:0 1 82px;min-width:0;text-align:right;font-variant-numeric:tabular-nums;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,button{min-width:0;max-width:100%;background:#26364a;color:var(--text);border:1px solid #415a75;border-radius:8px;padding:6px 8px;font:inherit;font-size:12.5px}select{flex:1 1 0;width:100%}button{cursor:pointer}button:active{background:#8a5a13;border-color:var(--accent)}
+.powerbar{height:11px;background:rgba(0,0,0,.55);border:1px solid var(--line);border-radius:99px;overflow:hidden}.powerfill{height:100%;width:0;background:linear-gradient(90deg,var(--green),var(--accent),var(--red));transition:width .08s linear}
+.note{font-size:11px;line-height:1.5;color:var(--muted)}#checkResult{white-space:pre-wrap;font-size:11px;line-height:1.5;color:#cfe3f5;background:rgba(0,0,0,.35);border-radius:8px;padding:7px;display:none;max-height:150px;overflow:auto}
+#graphsHud{left:calc(8px + env(safe-area-inset-left));top:104px;width:286px;padding:7px;display:grid;gap:6px;pointer-events:none}
+.graph{background:rgba(4,10,17,.48);border-radius:8px;padding:3px 4px 2px}.graph canvas{display:block;width:100%;height:66px}.legend{font-size:9.5px;color:var(--muted);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 2px 0 6px}.dot:first-child{margin-left:0}
+.lever{position:fixed;z-index:8;bottom:calc(14px + env(safe-area-inset-bottom));width:118px;height:218px;border-radius:24px;background:linear-gradient(180deg,rgba(20,35,52,.58),rgba(8,15,24,.72));border:1.5px solid rgba(190,215,240,.5);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:grab}
+.lever:active{cursor:grabbing;border-color:var(--accent)}#leverLeft{left:calc(16px + env(safe-area-inset-left))}#leverRight{right:calc(16px + env(safe-area-inset-right))}
+.lever .track{position:absolute;left:50%;top:28px;bottom:28px;width:12px;transform:translateX(-50%);border-radius:99px;background:linear-gradient(180deg,#63d68a 0%,#31465c 48%,#31465c 52%,#ff6b6b 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.lever .centerMark{position:absolute;left:18px;right:18px;top:50%;height:2px;background:rgba(255,255,255,.75)}
+.lever .knob{position:absolute;left:50%;top:50%;width:76px;height:54px;transform:translate(-50%,-50%);border-radius:16px;background:linear-gradient(180deg,#f7c65c,#c47d16);border:2px solid #ffe0a0;box-shadow:0 5px 14px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#251703;font-weight:900;font-size:20px;pointer-events:none}
+.lever .lab{position:absolute;left:0;right:0;text-align:center;font-size:11px;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none}.lever .fwd{top:6px;color:#b9f4c9}.lever .rev{bottom:6px;color:#ffc1c1}
+.lever .val{position:absolute;left:0;right:0;bottom:-24px;text-align:center;font-size:12px;font-weight:700;text-shadow:0 1px 4px #000;font-variant-numeric:tabular-nums}
+.isoStick{position:fixed;z-index:9;bottom:calc(18px + env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;background:radial-gradient(circle,rgba(20,35,52,.42) 0 34%,rgba(8,15,24,.66) 35% 100%);border:1.5px solid rgba(190,215,240,.55);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:grab}
+.isoStick:active{cursor:grabbing;border-color:var(--accent)}
+#isoLeft{left:calc(152px + env(safe-area-inset-left))}#isoRight{right:calc(152px + env(safe-area-inset-right))}
+.isoStick .crossX,.isoStick .crossY{position:absolute;background:rgba(255,255,255,.28);pointer-events:none}
+.isoStick .crossX{left:12px;right:12px;top:50%;height:1px}.isoStick .crossY{top:12px;bottom:12px;left:50%;width:1px}
+.isoStick .isoKnob{position:absolute;left:50%;top:50%;width:52px;height:52px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffe0a0,#f7c65c 45%,#b96f10);border:2px solid #ffe0a0;box-shadow:0 5px 14px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#251703;font-weight:900;font-size:13px;pointer-events:none}
+.isoStick .isoLab{position:absolute;left:0;right:0;top:-22px;text-align:center;font-size:11px;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none;white-space:nowrap}
+.isoStick .isoDir{position:absolute;font-size:9.5px;color:#dcebf7;text-shadow:0 1px 3px #000;pointer-events:none;white-space:nowrap}
+#hintHud{left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:6px 10px;font-size:11.5px;color:#e7f0f8;pointer-events:none;white-space:nowrap}
+@media(max-width:1100px){#statsHud{display:none}#graphsHud{width:248px}.graph canvas{height:58px}}
+@media(max-width:760px){
+ #titleHud{padding:6px 8px;max-width:calc(100vw - 118px)}#titleHud h1{font-size:14px}#titleHud .build{font-size:10px}
+ #settingsHud{width:min(238px,calc(100vw - 16px));padding:6px 8px}.row label{flex-basis:78px}.row output{flex-basis:68px}
+ #graphsHud{top:calc(64px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));right:auto;transform:none;width:min(252px,62vw);padding:5px;gap:4px}.graph canvas{height:43px}.legend{font-size:8.5px}
+ .lever{width:96px;height:188px;bottom:calc(30px + env(safe-area-inset-bottom))}#leverLeft{left:calc(10px + env(safe-area-inset-left))}#leverRight{right:calc(10px + env(safe-area-inset-right))}.lever .knob{width:64px;height:48px}
+ .isoStick{width:104px;height:104px;bottom:calc(42px + env(safe-area-inset-bottom))}#isoLeft{left:calc(114px + env(safe-area-inset-left))}#isoRight{right:calc(114px + env(safe-area-inset-right))}.isoStick .isoKnob{width:44px;height:44px}
+ #hintHud{bottom:calc(6px + env(safe-area-inset-bottom));font-size:10.5px;max-width:calc(100vw - 16px);overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:560px){.lever{width:78px}#leverLeft{left:calc(8px + env(safe-area-inset-left))}#leverRight{right:calc(8px + env(safe-area-inset-right))}.lever .knob{width:56px}.isoStick{width:84px;height:84px}#isoLeft{left:calc(92px + env(safe-area-inset-left))}#isoRight{right:calc(92px + env(safe-area-inset-right))}.isoStick .isoKnob{width:38px;height:38px;font-size:11px}.isoStick .isoLab{font-size:9.5px}.isoStick .isoDir{display:none}}
+@media(max-height:520px){#graphsHud{top:56px;transform:none}.graph canvas{height:42px}.lever{height:164px}.note{display:none}}
+</style>
+</head>
+<body>
+<canvas id="view3d" aria-label="3D走行ビュー"></canvas>
+
+<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-16（CAT 320注釈画像合わせ込み版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 46° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
+
+<div class="hud" id="statsHud">
+<div class="stat"><span>走行速度 Vx / Vy</span><b id="stSpeed">0.00 / 0.00 m/s</b></div>
+<div class="stat"><span>旋回速度</span><b id="stYaw">0.0 °/s</b></div>
+<div class="stat"><span>ピッチ / ロール</span><b id="stAtt">0.0° / 0.0°</b></div>
+<div class="stat"><span>現在パワー / 上限</span><b id="stPower">0 / 75 kW</b></div>
+</div>
+
+<details class="hud" id="settingsHud" open>
+<summary>⚙ 設定・地形・馬力</summary>
+<div class="controls">
+<div class="row"><label>地形</label><select id="terrain" style="flex:1">
+<option value="hills">うねり丘陵</option>
+<option value="slopeHills">斜面＋うねり</option>
+<option value="steps">段差・小山</option>
+<option value="steep">急な山（滑って登れない）</option>
+<option value="slope15">一様斜面 15°（検証用）</option>
+<option value="flat">平坦（検証用）</option>
+</select></div>
+<div class="row"><button id="resetBtn" style="flex:1">リセット (R)</button><button id="pauseBtn" style="flex:1">一時停止</button><button id="stopBtn" style="flex:1">停止</button></div>
+<div class="row"><label>最大馬力</label><input id="powerMax" type="range" min="10" max="160" step="1" value="75"><output id="powerOut">75 kW</output></div>
+<div class="powerbar"><div id="powerFill" class="powerfill"></div></div>
+<div class="row"><label>トルク上限/側</label><input id="torqueMax" type="range" min="6" max="32" step="0.5" value="20"><output id="torqueOut">20.0 kN·m</output></div>
+<div class="row"><label>カメラ距離</label><input id="camDist" type="range" min="7" max="18" step="0.5" value="13"><output id="camDistOut">13.0 m</output></div>
+<div class="row"><label>カメラ高さ</label><input id="camHeight" type="range" min="2.5" max="10" step="0.5" value="5.5"><output id="camHeightOut">5.5 m</output></div>
+<div class="row"><label>追従の遅れ</label><input id="camLag" type="range" min="0.05" max="1.2" step="0.05" value="0.45"><output id="camLagOut">0.45 s</output></div>
+<div class="note">左右レバーは前ドラッグで前進、後ドラッグで後進。指を離すとばねで中立へ戻ります。キー：W/S 前後、A/D 旋回、Q/E ピボット、Space 停止、R リセット。<br>ゲームパッド：LT＝左前進（アナログ）、LB＝左後進（−0.75 m/s固定）、RT＝右前進（アナログ）、RB＝右後進（−0.75 m/s固定）。入力優先順位は左右ごとにゲームパッド＞ドラッグレバーで、キーボードは加算、Q/Eは最優先です。<br>フロントはISOパターン：左スティック前後＝アーム押し出し／引き込み、左右＝旋回。右スティック前後＝ブーム下げ／上げ、左右＝バケット巻き込み／開き。画面の丸い左右ジョイスティック、ゲームパッド左右スティックで操作できます。キー代替は左＝T/G（アーム）・F/H（旋回）、右＝矢印キー（↑ブーム下げ、↓上げ、←巻き込み、→開き）。視点はゲームパッド十字キー押しっぱなしで連続変更（←→でカメラ方位、↑↓でカメラ高さ）、キーボードはJ/Lで方位、I/Kで高さ。カメラは走行体基準です。</div>
+<div class="note" id="padInfo">ゲームパッド：未接続（走行LB/LT/RB/RT、フロント左右スティック）</div>
+<div class="row"><button id="checkBtn" style="flex:1">物理チェックを実行</button></div>
+<div id="checkResult"></div>
+<div class="note">モデル：CAT 320級20.6t、接地長3.56m、ゲージ2.2m、シュー幅0.6m。フロントはブーム弦長5.74m（諸元5.7m）・アーム2.9m・バケット幅0.96m/0.80m³。接地パッチ216個、Winkler地盤、楕円降伏τ、状態ベクトルm。履帯側面の色は接地圧です。掘削：地形は0.25m格子の可変高さ場（±64m範囲）で、バケット底面が食い込んだ分を削って土量（容量0.80m³）に移し、開くと落として盛ります。掘削抵抗は食い込み深さで増え、深いほどフロントが遅くなります。土は1種類のみで圧密・含水・粒状流動は簡易モデルです。</div>
+</div>
+</details>
+
+<div class="hud" id="graphsHud">
+<div class="graph"><canvas id="gSpeed"></canvas><div class="legend"><span class="dot" style="background:#55b7ff"></span>走行速度 Vx [m/s]<span class="dot" style="background:#ffb340"></span>旋回速度 [°/s ÷10]</div></div>
+<div class="graph"><canvas id="gBelt"></canvas><div class="legend"><span class="dot" style="background:#55b7ff"></span>左ベルト<span class="dot" style="background:#63d68a"></span>左対地<span class="dot" style="background:#ff6b6b"></span>右ベルト<span class="dot" style="background:#ffb340"></span>右対地 [m/s]</div></div>
+<div class="graph"><canvas id="gTorque"></canvas><div class="legend"><span class="dot" style="background:#55b7ff"></span>左トルク<span class="dot" style="background:#ff6b6b"></span>右トルク [kN·m]</div></div>
+<div class="graph"><canvas id="gSlip"></canvas><div class="legend"><span class="dot" style="background:#55b7ff"></span>左スリップ率<span class="dot" style="background:#ff6b6b"></span>右スリップ率 [%]</div></div>
+</div>
+
+<div class="lever" id="leverLeft" role="slider" aria-label="左クローラレバー" aria-valuemin="-1.5" aria-valuemax="1.5" aria-valuenow="0">
+<div class="lab fwd">▲ 前進</div><div class="track"></div><div class="centerMark"></div><div class="knob" id="knobLeft">L</div><div class="lab rev">後進 ▼</div><div class="val" id="valLeft">0.00 m/s</div></div>
+<div class="lever" id="leverRight" role="slider" aria-label="右クローラレバー" aria-valuemin="-1.5" aria-valuemax="1.5" aria-valuenow="0">
+<div class="lab fwd">▲ 前進</div><div class="track"></div><div class="centerMark"></div><div class="knob" id="knobRight">R</div><div class="lab rev">後進 ▼</div><div class="val" id="valRight">0.00 m/s</div></div>
+
+<div class="isoStick" id="isoLeft" role="slider" aria-label="左ジョイスティック ISO アームと旋回">
+<div class="isoLab">左 ISO：アーム／旋回</div><div class="crossX"></div><div class="crossY"></div>
+<div class="isoDir" style="top:5px;left:50%;transform:translateX(-50%)">アーム出</div>
+<div class="isoDir" style="bottom:5px;left:50%;transform:translateX(-50%)">アーム引</div>
+<div class="isoDir" style="left:5px;top:50%;transform:translateY(-50%)">左旋回</div>
+<div class="isoDir" style="right:5px;top:50%;transform:translateY(-50%)">右旋回</div>
+<div class="isoKnob" id="isoKnobLeft">L</div></div>
+<div class="isoStick" id="isoRight" role="slider" aria-label="右ジョイスティック ISO ブームとバケット">
+<div class="isoLab">右 ISO：ブーム／バケット</div><div class="crossX"></div><div class="crossY"></div>
+<div class="isoDir" style="top:5px;left:50%;transform:translateX(-50%)">ブーム下</div>
+<div class="isoDir" style="bottom:5px;left:50%;transform:translateX(-50%)">ブーム上</div>
+<div class="isoDir" style="left:5px;top:50%;transform:translateY(-50%)">巻込</div>
+<div class="isoDir" style="right:5px;top:50%;transform:translateY(-50%)">開き</div>
+<div class="isoKnob" id="isoKnobRight">R</div></div>
+
+<div class="hud" id="hintHud">外側レバー＝走行、内側丸スティック＝フロント（ISO）</div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const smoothstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+const P={mass:20600,L:3.56,gauge:2.2,shoe:0.6,cgH:1.0,rEff:0.318,kw:400000,ca:4900,mu:0.20,longRatio:1.07,v0:0.02,Lc:0.55,Gmag:0.24,Gpar:0.24,tauDecay:20,inertiaYaw:42000,ns:36,nx:3};
+const NP=2*P.ns*P.nx,dA=(P.L/P.ns)*(P.shoe/P.nx),W=P.mass*9.81;
+const patchS=new Float64Array(NP),patchY=new Float64Array(NP),patchLeft=new Uint8Array(NP);
+for(let tr=0;tr<2;tr++){const yc=(tr===0?-P.gauge/2:P.gauge/2);for(let i=0;i<P.ns;i++)for(let j=0;j<P.nx;j++){const k=(tr*P.ns+i)*P.nx+j;patchS[k]=(i+.5)*P.L/P.ns-P.L/2;patchY[k]=yc+(j+.5)*P.shoe/P.nx-P.shoe/2;patchLeft[k]=tr;}}
+
+const Terrains={
+ flat:{name:"平坦",h:(x,y)=>0},
+ slope15:{name:"一様斜面15°",h:(x,y)=>Math.tan(15*Math.PI/180)*y},
+ hills:{name:"うねり丘陵",h:(x,y)=>0.55*Math.sin(x*0.16+1.3)*Math.cos(y*0.13-0.4)+0.34*Math.sin((x+y)*0.21)+0.18*Math.sin(x*0.43-y*0.31)},
+ slopeHills:{name:"斜面＋うねり",h:(x,y)=>2.8*Math.tanh(y/16)+0.38*Math.sin(x*0.22+0.7)*Math.cos(y*0.18)+0.16*Math.sin((x-y)*0.38)},
+ steep:{name:"急な山",h:(x,y)=>{
+   // 麓は緩く、登るほど急になる山。中心線の斜面角は約4°→22°(y=14m)→30°(y=20m)→最大約32°で、
+   // DEM最大登坂約21°・実用20°を超えるため上部では滑って登れない。横へ回ると緩くなる。
+   const soft=(yy)=>0.85*6*Math.log1p(Math.exp((yy-14)/6));
+   const ridge=soft(y)-0.85*6*Math.log1p(Math.exp((y-36)/6))-soft(0)+0.85*6*Math.log1p(Math.exp(-36/6));
+   const envelope=Math.exp(-((x/20)**2));
+   return ridge*envelope+0.12*Math.sin(x*0.35)*Math.sin(y*0.28)*envelope;
+ }},
+ steps:{name:"段差・小山",h:(x,y)=>0.25*smoothstep(5.8,6.5,y)+0.25*smoothstep(13.8,14.5,y)-0.2*smoothstep(21.8,22.5,y)
+   +0.38*Math.exp(-(((x-4)**2)+((y-10)**2))/7)+0.45*Math.exp(-(((x+5)**2)+((y-18)**2))/9)+0.3*Math.exp(-(((x-7)**2)+((y-25)**2))/6)+0.10*Math.sin(x*0.35)*Math.sin(y*0.3)}
+};
+// 可変高さ場グリッド: 解析関数地形を初期値として格子に焼き込み、掘削/ダンプで書き換える。
+// 範囲±64m、格子0.25m(513x513)。範囲外は解析関数をそのまま使う(掘削不可)。
+const GRID={min:-64,max:64,cell:0.25,n:513,data:null,terrain:null,version:0};
+function analyticTerrainH(x,y){return Terrains[sim.terrain].h(x,y)}
+function bakeTerrain(){
+ const n=GRID.n,data=new Float32Array(n*n);
+ for(let iy=0;iy<n;iy++){const y=GRID.min+iy*GRID.cell;
+  for(let ix=0;ix<n;ix++)data[iy*n+ix]=analyticTerrainH(GRID.min+ix*GRID.cell,y);}
+ GRID.data=data;GRID.terrain=sim.terrain;GRID.version++;
+}
+function gridNode(ix,iy){return GRID.data[iy*GRID.n+ix]}
+function terrainH(x,y){
+ if(!GRID.data||GRID.terrain!==sim.terrain||x<GRID.min||x>GRID.max||y<GRID.min||y>GRID.max)
+  return analyticTerrainH(x,y);
+ const gx=(x-GRID.min)/GRID.cell,gy=(y-GRID.min)/GRID.cell;
+ const ix=Math.min(GRID.n-2,Math.floor(gx)),iy=Math.min(GRID.n-2,Math.floor(gy));
+ const fx=gx-ix,fy=gy-iy,n=GRID.n,d=GRID.data;
+ return (d[iy*n+ix]*(1-fx)+d[iy*n+ix+1]*fx)*(1-fy)+(d[(iy+1)*n+ix]*(1-fx)+d[(iy+1)*n+ix+1]*fx)*fy;
+}
+function terrainGrad(x,y){const e=0.08;return [(terrainH(x+e,y)-terrainH(x-e,y))/(2*e),(terrainH(x,y+e)-terrainH(x,y-e))/(2*e)]}
+function terrainVolume(){ // 格子節点高さの総和×セル面積(土量保存の検証用)
+ if(!GRID.data)return 0;let sum=0;for(let i=0;i<GRID.data.length;i++)sum+=GRID.data[i];
+ return sum*GRID.cell*GRID.cell;
+}
+// 土を地形へ配分する(ダンプ/こぼれ)。重み正規化により体積は厳密に保存される(範囲内)。
+function depositSoil(cx,cy,vol,radius=0.55){
+ if(!(vol>0))return 0;
+ if(!GRID.data||cx<GRID.min+1||cx>GRID.max-1||cy<GRID.min+1||cy>GRID.max-1)return 0;
+ const cell=GRID.cell,sigma=radius*0.62,R=radius*1.9;
+ const ix0=Math.max(0,Math.floor((cx-R-GRID.min)/cell)),ix1=Math.min(GRID.n-1,Math.ceil((cx+R-GRID.min)/cell));
+ const iy0=Math.max(0,Math.floor((cy-R-GRID.min)/cell)),iy1=Math.min(GRID.n-1,Math.ceil((cy+R-GRID.min)/cell));
+ let wSum=0;const ws=[];
+ for(let iy=iy0;iy<=iy1;iy++)for(let ix=ix0;ix<=ix1;ix++){
+  const dx=GRID.min+ix*cell-cx,dy=GRID.min+iy*cell-cy;
+  const w=Math.exp(-(dx*dx+dy*dy)/(2*sigma*sigma));ws.push([ix,iy,w]);wSum+=w;}
+ if(wSum<=0)return 0;
+ for(const [ix,iy,w] of ws)GRID.data[iy*GRID.n+ix]+=vol*(w/wSum)/(cell*cell);
+ GRID.version++;
+ reposeSmooth(cx,cy,R+0.6);
+ return vol;
+}
+// 安息角35°を超える勾配を隣接格子間で均す(体積保存)。
+function reposeSmooth(cx,cy,radius){
+ const cell=GRID.cell,limit=cell*Math.tan(35*Math.PI/180),n=GRID.n;
+ const ix0=Math.max(1,Math.floor((cx-radius-GRID.min)/cell)),ix1=Math.min(n-2,Math.ceil((cx+radius-GRID.min)/cell));
+ const iy0=Math.max(1,Math.floor((cy-radius-GRID.min)/cell)),iy1=Math.min(n-2,Math.ceil((cy+radius-GRID.min)/cell));
+ for(let it=0;it<14;it++){
+  let moved=0;
+  for(let iy=iy0;iy<=iy1;iy++)for(let ix=ix0;ix<=ix1;ix++){
+   const i=iy*n+ix;
+   for(const j of[i+1,i+n]){
+    const diff=GRID.data[i]-GRID.data[j];
+    if(Math.abs(diff)>limit){const tr=(Math.abs(diff)-limit)*0.22*Math.sign(diff);
+     GRID.data[i]-=tr;GRID.data[j]+=tr;moved+=Math.abs(tr);}
+   }
+  }
+  if(moved<1e-7)break;
+ }
+}
+
+const sim={terrain:"hills",mode:"combined",paused:false,t:0,X:0,Y:0,psi:Math.PI/2,Vx:0,Vy:0,omega:0,uL:0,uR:0,cmdL:0,cmdR:0,lambda:1,
+ plane:[0,0,0],p:new Float64Array(NP),m:new Float64Array(NP*2),last:null,history:[],trail:[],testCmd:null,powerMaxKW:75,torqueMax:20,lastHist:-1,dragL:0,dragR:0,camDist:13,camHeight:5.5,camLag:0.45,camPsi:Math.PI/2,camPos:null,camSnap:true,camYawOffset:0,camHeightOffset:0,padDpad:{up:false,down:false,left:false,right:false},beltPhaseL:0,beltPhaseR:0,padL:0,padR:0,padConnected:false,padId:"",
+ // フロント状態。swing:+左旋回[rad]、boom:ブーム起伏角[deg,+上げ]、
+ // arm:ブーム先端とアームの内角[deg,大きいほど押し出し]、bucket:巻き込み角[deg,大きいほど巻き込み]
+ front:{swing:0,boom:46,arm:112,bucket:85},frontGroundClamp:false,bucketSoil:0,digCut:0,digSpill:0,digDump:0,digResistance:0,digFactor:1,digPen:0,lastTeethWorld:null,testFrontCmd:null,padFront:{swing:0,boom:0,arm:0,bucket:0},screenFront:{swing:0,boom:0,arm:0,bucket:0}};
+function resetSim(keepTerrain=true){bakeTerrain();sim.t=0;sim.X=0;sim.Y=0;sim.psi=Math.PI/2;sim.Vx=sim.Vy=sim.omega=sim.uL=sim.uR=0;sim.beltPhaseL=sim.beltPhaseR=0;sim.front={swing:0,boom:46,arm:112,bucket:85};sim.bucketSoil=0;sim.digCut=0;sim.digSpill=0;sim.digDump=0;sim.digResistance=0;sim.digFactor=1;sim.digPen=0;sim.lastTeethWorld=null;sim.m.fill(0);sim.history.length=0;sim.trail.length=0;sim.lastHist=-1;
+ sim.plane=[terrainH(0,0)-47000/P.kw,0,0];sim.camPsi=sim.psi;sim.camSnap=true;sim.camYawOffset=0;sim.camHeightOffset=0;sim.last=computeForces(0,0,true);}
+function solve3(A,b){const M=A.map((r,i)=>[...r,b[i]]);for(let c=0;c<3;c++){let piv=c;for(let r=c+1;r<3;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;[M[c],M[piv]]=[M[piv],M[c]];const d=M[c][c]||1e-12;for(let j=c;j<4;j++)M[c][j]/=d;for(let r=0;r<3;r++){if(r===c)continue;const f=M[r][c];for(let j=c;j<4;j++)M[r][j]-=f*M[c][j];}}return [M[0][3],M[1][3],M[2][3]]}
+function updatePressure(){
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ const hs=new Float64Array(NP),gxs=new Float64Array(NP),gys=new Float64Array(NP);let meanGF=0,meanGL=0;
+ for(let k=0;k<NP;k++){const wx=sim.X+patchS[k]*fx+patchY[k]*lx,wy=sim.Y+patchS[k]*fy+patchY[k]*ly;hs[k]=terrainH(wx,wy);const g=terrainGrad(wx,wy);gxs[k]=g[0];gys[k]=g[1];meanGF+=g[0]*fx+g[1]*fy;meanGL+=g[0]*lx+g[1]*ly;}
+ meanGF/=NP;meanGL/=NP;
+ const sT=-P.cgH*meanGF,yT=-P.cgH*meanGL,target=[W,W*sT,W*yT];let z=[...sim.plane];
+ for(let it=0;it<24;it++){let sums=[0,0,0],act=0;const J=[[0,0,0],[0,0,0],[0,0,0]];
+  for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);if(pen<=0)continue;act++;const p=P.kw*pen,a=[1,patchS[k],patchY[k]];for(let r=0;r<3;r++){sums[r]+=a[r]*p*dA;for(let c=0;c<3;c++)J[r][c]-=P.kw*dA*a[r]*a[c];}}
+  if(act<3){let mh=0;for(const h of hs)mh+=h;z[0]=mh/NP-W/(P.kw*NP*dA);continue;}
+  const res=sums.map((v,i)=>v-target[i]);if(Math.abs(res[0])<1e-5*W&&Math.abs(res[1])<1e-5*W&&Math.abs(res[2])<1e-5*W)break;
+  const dz=solve3(J,res.map(v=>-v));z[0]+=clamp(dz[0],-0.2,0.2);z[1]+=clamp(dz[1],-0.2,0.2);z[2]+=clamp(dz[2],-0.2,0.2);}
+ sim.plane=z;let pMax=0,contact=0,penSum=0,wSum=0,mgx=0,mgy=0;
+ for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);const p=pen>0?P.kw*pen:0;sim.p[k]=p;if(p>0){contact++;penSum+=pen;pMax=Math.max(pMax,p);const w=p*dA;wSum+=w;mgx+=w*gxs[k];mgy+=w*gys[k];}}
+ if(wSum>0){mgx/=wSum;mgy/=wSum;}
+ const gf=mgx*fx+mgy*fy,gl=mgx*lx+mgy*ly,den=Math.sqrt(1+mgx*mgx+mgy*mgy);
+ return {pitch:Math.atan(z[1]),roll:Math.atan(z[2]),pMax:pMax/1000,contactFrac:contact/NP,sinkage:contact?penSum/contact:0,gFwd:-9.81*gf/den,gLeft:-9.81*gl/den};
+}
+function computeForces(uL,uR,updatePlane=false){
+ const terr=updatePlane?updatePressure():(sim.terr||updatePressure());sim.terr=terr;
+ let FxL=0,FxR=0,FyL=0,FyR=0,Mz=0,gSum=0,gN=0;const slipX=new Float64Array(NP),slipY=new Float64Array(NP);
+ for(let k=0;k<NP;k++){const u=patchLeft[k]?uL:uR,vx=sim.Vx-sim.omega*patchY[k]-u,vy=sim.Vy+sim.omega*patchS[k];slipX[k]=vx;slipY[k]=vy;const p=sim.p[k];if(p<=0)continue;
+  const sp=Math.hypot(vx,vy),ux=sp>0?vx/sp:0,uy=sp>0?vy/sp:0;
+  const Alat=P.ca+P.mu*p,Along=P.longRatio*Alat,den=Math.sqrt((Along*ux)**2+(Alat*uy)**2);if(den<=0)continue;
+  const q=sp>1e-9?(sim.m[2*k]*vx+sim.m[2*k+1]*vy)/sp:0;
+  const g=Math.max(0.5,1+P.Gmag*Math.hypot(sim.m[2*k],sim.m[2*k+1])+P.Gpar*q);gSum+=g;gN++;
+  const scale=Math.tanh(sp/P.v0)*g,tx=-(Along*Along*ux/den)*scale,ty=-(Alat*Alat*uy/den)*scale;
+  if(patchLeft[k]){FxL+=tx*dA;FyL+=ty*dA;}else{FxR+=tx*dA;FyR+=ty*dA;}
+  Mz+=(patchS[k]*ty-patchY[k]*tx)*dA;}
+ const TL=FxL*P.rEff/1000,TR=FxR*P.rEff/1000;
+ const powerKW=(Math.max(0,TL*1000*uL/P.rEff)+Math.max(0,TR*1000*uR/P.rEff))/1000;
+ return {FxL:FxL/1000,FxR:FxR/1000,FyL:FyL/1000,FyR:FyR/1000,Fx:(FxL+FxR)/1000,Fy:(FyL+FyR)/1000,Mz:Mz/1000,TL,TR,powerKW,
+  pitch:terr.pitch,roll:terr.roll,pMax:terr.pMax,contactFrac:terr.contactFrac,sinkage:terr.sinkage,gFwd:terr.gFwd,gLeft:terr.gLeft,gMean:gN?gSum/gN:1,slipX,slipY};
+}
+function feasible(f,uL,uR){return f.powerKW<=sim.powerMaxKW+1e-9&&Math.abs(f.TL)<=sim.torqueMax+1e-9&&Math.abs(f.TR)<=sim.torqueMax+1e-9}
+function limitLambda(cmdL,cmdR){
+ const f1=computeForces(cmdL,cmdR,false);sim.demand=f1;if(feasible(f1,cmdL,cmdR))return 1;
+ let lo=0,hi=1;for(let i=0;i<12;i++){const mid=(lo+hi)/2,f=computeForces(cmdL*mid,cmdR*mid,false);if(feasible(f,cmdL*mid,cmdR*mid))lo=mid;else hi=mid;}
+ return lo;
+}
+function advectState(dt){
+ const old=Float64Array.from(sim.m),ds=P.L/P.ns;
+ const a=[-(sim.Vx+sim.omega*P.gauge/2),-(sim.Vx-sim.omega*P.gauge/2)]; // right,left
+ for(let tr=0;tr<2;tr++)for(let i=0;i<P.ns;i++){const pos=i-a[tr]*dt/ds,i0=Math.floor(pos),fr=pos-i0;
+  for(let j=0;j<P.nx;j++){const dst=((tr*P.ns+i)*P.nx+j)*2;
+   for(let c=0;c<2;c++){const v0=(i0>=0&&i0<P.ns)?old[((tr*P.ns+i0)*P.nx+j)*2+c]:0;
+    const v1=(i0+1>=0&&i0+1<P.ns)?old[((tr*P.ns+i0+1)*P.nx+j)*2+c]:0;sim.m[dst+c]=v0*(1-fr)+v1*fr;}}}
+}
+// ---------- front linkage (swing / boom / arm / bucket), ISO pattern ----------
+const FRONT_LIMITS={boom:[-20,87],arm:[36,156],bucket:[-24,150]}; // CAT 320作業範囲に合わせた関節リミット
+const FRONT_SPEED={swing:35,boom:22,arm:28,bucket:38}; // deg/s at full lever, machine-like
+function frontKinematics(front=sim.front){
+ const D=Math.PI/180,y=-0.18;
+ // CAT 320側面写真との重ね合わせ(overlay/)で合わせ込んだ寸法:
+ // ブームフットピン(s=0.30,z=1.55)、ブームはくの字2区間2.45m+3.60m・曲がり41°で
+ // 弦長5.72m(諸元5.7m)、アーム(スティック)2.9m。
+ const foot=[0.20,y,1.55]; // 注釈画像: 履帯中心から前方0.17m・地面から1.57m
+ const a1=front.boom*D,bend=[foot[0]+2.45*Math.cos(a1),y,foot[2]+2.45*Math.sin(a1)];
+ const a2=(front.boom-41)*D,tip=[bend[0]+3.60*Math.cos(a2),y,bend[2]+3.60*Math.sin(a2)];
+ const armAbs=(front.boom-41-(180-front.arm))*D;
+ const pin=[tip[0]+2.9*Math.cos(armAbs),y,tip[2]+2.9*Math.sin(armAbs)];
+ // バックホウ: bucketAbs はピン→刃先方向の絶対角。初期姿勢(boom46/arm112/bucket85)で
+ // armAbs=-64°、bucketAbs=-147°となり、刃先はピンより車体側(s小)かつ下、開口部法線は
+ // 車体側〜上を向く。巻き込み(bucket増)で bucketAbs が減り、刃先は車体側・上側へ回り込む。
+ // 開き(bucket減)で刃先は前方・下側へ回ってダンプ姿勢になる。
+ const bucketAbs=armAbs-(front.bucket-2)*D;
+ const teeth=[pin[0]+1.52*Math.cos(bucketAbs),y,pin[2]+1.52*Math.sin(bucketAbs)]; // ピン→刃先1.52m
+ // 開口部法線(s,z): バケット局所v軸。初期姿勢では車体側(-s)かつ上(+z)。
+ const openingNormal=[Math.sin(bucketAbs),-Math.cos(bucketAbs)];
+ return {foot,bend,tip,pin,teeth,boomSeg2Deg:front.boom-41,armAbsDeg:armAbs/D,bucketAbsDeg:bucketAbs/D,openingNormal};
+}
+function upperToWorld(s,y,z){
+ const c=Math.cos(sim.front.swing),sn=Math.sin(sim.front.swing);
+ return localToWorld(s*c-y*sn,s*sn+y*c,z);
+}
+function frontAngles(){
+ const f=sim.front;let swing=f.swing*180/Math.PI;
+ swing=((swing+180)%360+360)%360-180;
+ return {swingDeg:swing,boomDeg:f.boom,armDeg:f.arm,bucketDeg:f.bucket};
+}
+// ISO: 左スティック前後=アーム(前=押し出し),左右=旋回 / 右スティック前後=ブーム(前=下げ),左右=バケット(左=巻き込み)
+// 入力は画面/パッド座標(x:右+, y:下+)。出力は swing+左, boom+上げ, arm+押し出し, bucket+巻き込み。
+function isoCommandFromSticks(lx,ly,rx,ry){
+ const dz=v=>{v=clamp(v||0,-1,1);return Math.abs(v)<=0.12?0:Math.sign(v)*(Math.abs(v)-0.12)/0.88;};
+ return {swing:-dz(lx),arm:-dz(ly),boom:dz(ry),bucket:-dz(rx)};
+}
+function gamepadFrontFromAxes(axes){
+ if(!axes||axes.length<4)return {swing:0,boom:0,arm:0,bucket:0};
+ return isoCommandFromSticks(axes[0],axes[1],axes[2],axes[3]);
+}
+function readFrontCommand(){
+ const c={swing:0,boom:0,arm:0,bucket:0};
+ for(const src of[sim.padFront,sim.screenFront])for(const k in c)c[k]+=src[k]||0;
+ if(keys.KeyT)c.arm+=1;if(keys.KeyG)c.arm-=1;          // 左スティック前後代替
+ if(keys.KeyF)c.swing+=1;if(keys.KeyH)c.swing-=1;      // 左スティック左右代替
+ if(keys.ArrowUp)c.boom-=1;if(keys.ArrowDown)c.boom+=1; // 右スティック前後代替(前=下げ)
+ if(keys.ArrowLeft)c.bucket+=1;if(keys.ArrowRight)c.bucket-=1;
+ for(const k in c)c[k]=clamp(c[k],-1,1);
+ return sim.testFrontCmd?{...c,...sim.testFrontCmd}:c;
+}
+// ---------- bucket excavation / terrain deformation ----------
+// バケット幅0.96m、容量0.80m3(CAT 320標準級)。ピン→刃先1.52m。
+// 掘削抵抗 F = digK * 幅 * 食い込み深さ^1.5 [kN] (digK=180)。
+// フロント速度係数 = clamp(1 - F/160, 0.06, 1)。深く食い込むほど遅くなり、
+// 実効的に固い地面では掘れずに止まる感じになる。旋回は係数を緩める。
+const BUCKET={width:0.96,capacity:0.80,digK:180,forceLimit:160};
+// バケット底面(外側プロファイル)の v 座標。u=ピン→刃先方向(初期姿勢では車体側・下向き)、
+// v=開口部側(初期姿勢では車体側・上向き)。背面は v<0 側で前方へ凸になる。
+const BUCKET_OUTER=[[-0.14,-0.55],[0.00,-0.58],[0.14,-0.59],[0.28,-0.90],[0.42,-0.94],[0.56,-1.00],[0.70,-1.01],[0.84,-1.01],[0.98,-0.96],[1.12,-0.83],[1.26,-0.60],[1.40,-0.36],[1.52,0.00]]; // 注釈画像の赤輪郭トレース(背面弧、深さ約1.0m)
+function bucketUndersideV(u){
+ const pr=BUCKET_OUTER;
+ if(u<=pr[0][0])return pr[0][1];
+ for(let i=0;i+1<pr.length;i++){
+  if(u<=pr[i+1][0]){const t=(u-pr[i][0])/(pr[i+1][0]-pr[i][0]);return pr[i][1]+(pr[i+1][1]-pr[i][1])*t;}
+ }
+ return pr[pr.length-1][1];
+}
+function bucketPointWorld(kin,u,v,yOff){
+ // 局所軸: u=(cos a,sin a) ピン→刃先、v=(sin a,-cos a) 開口部側。
+ const a=kin.bucketAbsDeg*Math.PI/180;
+ return upperToWorld(kin.pin[0]+u*Math.cos(a)+v*Math.sin(a),kin.pin[1]+yOff,
+                     kin.pin[2]+u*Math.sin(a)-v*Math.cos(a));
+}
+function bucketPenetration(){
+ const kin=frontKinematics();let penMax=0,penSum=0,cnt=0;
+ for(let iu=0;iu<=12;iu++){const u=-0.36+iu*0.155,v=bucketUndersideV(u);
+  for(let iy=0;iy<=4;iy++){const yOff=-BUCKET.width/2+iy*BUCKET.width/4;
+   const w=bucketPointWorld(kin,u,v,yOff);
+   const pen=terrainH(w[0],w[1])-w[2];
+   if(pen>0){penSum+=pen;cnt++;penMax=Math.max(penMax,pen);}
+  }
+ }
+ return {max:penMax,mean:cnt?penSum/cnt:0,kin};
+}
+// バケット底面より上にある格子節点を底面まで削り、削れた体積を返す。
+// 節点高さの低下量×セル面積の総和がそのまま掘削体積になる。
+let lastCarveChanges=[];
+function carveBucket(){
+ lastCarveChanges=[];
+ if(!GRID.data)return 0;
+ const kin=frontKinematics(),a=kin.bucketAbsDeg*Math.PI/180;
+ const corners=[];
+ for(const u of[-0.46,1.56])for(const yo of[-BUCKET.width/2,BUCKET.width/2])
+  corners.push(bucketPointWorld(kin,u,bucketUndersideV(clamp(u,-0.42,1.52)),yo));
+ const xs=corners.map(q=>q[0]),ys=corners.map(q=>q[1]),cell=GRID.cell;
+ const ix0=Math.max(0,Math.floor((Math.min(...xs)-cell-GRID.min)/cell));
+ const ix1=Math.min(GRID.n-1,Math.ceil((Math.max(...xs)+cell-GRID.min)/cell));
+ const iy0=Math.max(0,Math.floor((Math.min(...ys)-cell-GRID.min)/cell));
+ const iy1=Math.min(GRID.n-1,Math.ceil((Math.max(...ys)+cell-GRID.min)/cell));
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ const cs=Math.cos(sim.front.swing),sn=Math.sin(sim.front.swing);
+ let vol=0;
+ for(let iy=iy0;iy<=iy1;iy++)for(let ix=ix0;ix<=ix1;ix++){
+  const wx=GRID.min+ix*cell,wy=GRID.min+iy*cell;
+  const dx=wx-sim.X,dy=wy-sim.Y;
+  const sLoc=dx*fx+dy*fy,yLoc=dx*lx+dy*ly;              // 車体ローカル
+  const sUp=cs*sLoc+sn*yLoc,yUp=-sn*sLoc+cs*yLoc;        // 旋回体ローカル
+  if(Math.abs(yUp-kin.pin[1])>BUCKET.width/2)continue;
+  const ds=sUp-kin.pin[0];
+  // 節点の真下にあるバケット底面高さを求める(uを反復で合わせる)
+  let u=ds*Math.cos(a);
+  if(Math.abs(Math.cos(a))>0.25)for(let it=0;it<3;it++){const v=bucketUndersideV(u);u=clamp((ds-v*Math.sin(a))/Math.cos(a),-1,2.5);}
+  if(u<-0.44||u>1.54)continue;
+  const v=bucketUndersideV(u);
+  const zLocal=kin.pin[2]+u*Math.sin(a)-v*Math.cos(a);
+  const zWorld=sim.plane[0]+sLoc*sim.plane[1]+yLoc*sim.plane[2]+zLocal;
+  const idx=iy*GRID.n+ix,old=GRID.data[idx];
+  if(old>zWorld+0.004){GRID.data[idx]=zWorld;vol+=(old-zWorld)*cell*cell;lastCarveChanges.push([idx,old,zWorld]);}
+ }
+ if(vol>0)GRID.version++;
+ return vol;
+}
+function applyDigging(dt,teethMoved){
+ // 掘削: 刃先が動いているときだけ削る(静止したまま無限に削れない)。
+ if(teethMoved>0.002){
+  let vol=carveBucket();
+  // 満杯後はこぼれ分(0.18m3/sまで)しか掘り進めない。超過分は地形を戻す。
+  // これがないと、こぼれた土を再掘削して土量が増殖してしまう。
+  const room0=Math.max(0,BUCKET.capacity-sim.bucketSoil);
+  const allowed=room0+0.18*dt;
+  if(vol>allowed&&vol>0){
+   const frac=(vol-allowed)/vol;
+   for(const [idx,oldV,newV] of lastCarveChanges)GRID.data[idx]+=(oldV-newV)*frac;
+   vol=allowed;
+  }
+  if(vol>0){
+   sim.digCut+=vol;
+   const room=Math.max(0,BUCKET.capacity-sim.bucketSoil);
+   const add=Math.min(room,vol),spill=vol-add;
+   sim.bucketSoil+=add;
+   if(spill>0){
+    sim.digSpill+=spill;
+    // こぼれはバケット横へ落として盛る(掘削範囲へ戻さない)
+    const kin=frontKinematics();
+    const side=bucketPointWorld(kin,0.2,0.1,BUCKET.width/2+0.55);
+    depositSoil(side[0],side[1],spill,0.45);
+   }
+  }
+ }
+ // ダンプ: バケットが開いて開口部法線が下を向くと土が流れ落ちる。
+ // 開口部法線 z 成分 = -cos(bucketAbs)。初期姿勢(-130°)では+0.64(上向き)で保持、
+ // 開いて bucketAbs が -80°付近を超えると法線が下向き成分を持ち始め、-25°でほぼ真下。
+ const kin=frontKinematics();
+ const pour=clamp((Math.cos(kin.bucketAbsDeg*Math.PI/180)-0.17)/0.74,0,1);
+ if(sim.bucketSoil>0&&pour>0){
+  const rate=(0.10+0.60*pour)*(0.35+0.65*sim.bucketSoil/BUCKET.capacity); // m3/s
+  const vol=Math.min(sim.bucketSoil,rate*dt);
+  if(vol>0){
+   sim.bucketSoil-=vol;sim.digDump+=vol;
+   const teeth=bucketPointWorld(kin,1.52,-0.02,0);
+   depositSoil(teeth[0],teeth[1],vol,0.55);
+  }
+ }
+}
+function bucketSoilState(){
+ return {soil:sim.bucketSoil,capacity:BUCKET.capacity,fill:sim.bucketSoil/BUCKET.capacity,
+  cut:sim.digCut,spill:sim.digSpill,dump:sim.digDump,
+  resistance:sim.digResistance,factor:sim.digFactor,pen:sim.digPen};
+}
+function updateFront(dt,cmd=null){
+ const c=cmd||readFrontCommand(),D=Math.PI/180;
+ // 掘削抵抗: 現在の食い込み深さからフロント速度係数を決める
+ const pen=bucketPenetration();
+ const force=BUCKET.digK*BUCKET.width*Math.pow(Math.max(0,pen.max),1.5);
+ let factor=pen.max<0.02?1:clamp(1-force/BUCKET.forceLimit,0.06,1);
+ if(sim.bucketSoil>BUCKET.capacity*0.98&&pen.max>0.05)factor*=0.35; // 満杯では土が入らず重くなる
+ sim.digPen=pen.max;sim.digResistance=force;sim.digFactor=factor;
+ const swingFactor=0.35+0.65*factor;
+ sim.front.swing+=clamp(c.swing||0,-1,1)*FRONT_SPEED.swing*swingFactor*D*dt;
+ sim.front.boom=clamp(sim.front.boom+clamp(c.boom||0,-1,1)*FRONT_SPEED.boom*factor*dt,...FRONT_LIMITS.boom);
+ sim.front.arm=clamp(sim.front.arm+clamp(c.arm||0,-1,1)*FRONT_SPEED.arm*factor*dt,...FRONT_LIMITS.arm);
+ sim.front.bucket=clamp(sim.front.bucket+clamp(c.bucket||0,-1,1)*FRONT_SPEED.bucket*factor*dt,...FRONT_LIMITS.bucket);
+ const kin=frontKinematics();
+ const teethW=bucketPointWorld(kin,1.52,-0.02,0);
+ const moved=sim.lastTeethWorld?Math.hypot(teethW[0]-sim.lastTeethWorld[0],
+   teethW[1]-sim.lastTeethWorld[1],teethW[2]-sim.lastTeethWorld[2]):0;
+ sim.lastTeethWorld=teethW;
+ applyDigging(dt,moved);
+ return c;
+}
+function step(dt){
+ sim.terr=updatePressure();
+ const cmd=sim.testCmd||readCommand();sim.cmdL=cmd[0];sim.cmdR=cmd[1];
+ sim.lambda=limitLambda(cmd[0],cmd[1]);
+ const targetL=cmd[0]*sim.lambda,targetR=cmd[1]*sim.lambda,rate=1.4;
+ sim.uL+=clamp(targetL-sim.uL,-rate*dt,rate*dt);sim.uR+=clamp(targetR-sim.uR,-rate*dt,rate*dt);
+ sim.beltPhaseL+=sim.uL*dt;sim.beltPhaseR+=sim.uR*dt; // ベルト回転位相[m]。縞表示は対地速度でなくこちらで進む
+ updateFront(dt);
+ const f=computeForces(sim.uL,sim.uR,false);sim.last=f;
+ const ax=f.Fx*1000/P.mass+sim.omega*sim.Vy+f.gFwd;
+ const ay=f.Fy*1000/P.mass-sim.omega*sim.Vx+f.gLeft;
+ const al=f.Mz*1000/P.inertiaYaw;
+ sim.Vx+=ax*dt;sim.Vy+=ay*dt;sim.omega+=al*dt;sim.psi+=sim.omega*dt;
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ sim.X+=(sim.Vx*fx+sim.Vy*lx)*dt;sim.Y+=(sim.Vx*fy+sim.Vy*ly)*dt;sim.t+=dt;
+ for(let k=0;k<NP;k++){const vx=f.slipX[k],vy=f.slipY[k],sp=Math.hypot(vx,vy);
+  sim.m[2*k]+=((vx-sp*sim.m[2*k])/P.Lc-sim.m[2*k]/P.tauDecay)*dt;
+  sim.m[2*k+1]+=((vy-sp*sim.m[2*k+1])/P.Lc-sim.m[2*k+1]/P.tauDecay)*dt;}
+ advectState(dt);
+ if(sim.t-sim.lastHist>=0.05){sim.lastHist=sim.t;sim.history.push(snapshot());while(sim.history.length&&sim.history[0].t<sim.t-30)sim.history.shift();
+  sim.trail.push([sim.X,sim.Y]);if(sim.trail.length>3000)sim.trail.shift();}
+}
+function snapshot(){const f=sim.last||computeForces(sim.uL,sim.uR,false);
+ const groundL=sim.Vx-sim.omega*P.gauge/2,groundR=sim.Vx+sim.omega*P.gauge/2;
+ const slip=(u,g)=>Math.abs(u)<0.03?0:(u-g)/Math.max(Math.abs(u),0.05)*100;
+ return {t:sim.t,Vx:sim.Vx,Vy:sim.Vy,yawDeg:sim.omega*180/Math.PI,uL:sim.uL,uR:sim.uR,groundL,groundR,TL:f.TL,TR:f.TR,
+  slipL:slip(sim.uL,groundL),slipR:slip(sim.uR,groundR),powerKW:f.powerKW,demandKW:sim.demand?sim.demand.powerKW:f.powerKW,lambda:sim.lambda,
+  pitchDeg:f.pitch*180/Math.PI,rollDeg:f.roll*180/Math.PI,pMax:f.pMax,contactFrac:f.contactFrac,X:sim.X,Y:sim.Y,psi:sim.psi,
+  beltPhaseL:sim.beltPhaseL,beltPhaseR:sim.beltPhaseR,bucketSoil:sim.bucketSoil,bucketFill:sim.bucketSoil/BUCKET.capacity,digCut:sim.digCut,digSpill:sim.digSpill,digDump:sim.digDump,digResistance:sim.digResistance,digFactor:sim.digFactor,...frontAngles(),height:terrainH(sim.X,sim.Y),slopeDeg:Math.atan(Math.hypot(...terrainGrad(sim.X,sim.Y)))*180/Math.PI};}
+const keys={};
+// ゲームパッド標準マッピング: LB=4, RB=5, LT=6, RT=7。
+// LT/RTはアナログvalueで前進指令(最大1.5m/s)、LB/RBはデジタルで後進-0.75m/s固定。
+// 前後同時入力は合算。デッドゾーン0.08。
+function gamepadCommandFromButtons(buttons){
+ const dz=v=>{v=clamp(v||0,0,1);return v<=0.08?0:(v-0.08)/0.92;};
+ const val=i=>{const b=buttons&&buttons[i];if(!b)return 0;return b.value>0?b.value:(b.pressed?1:0);}; // アナログvalue優先(pressedは閾値超えで立つため)
+ return [clamp(dz(val(6))*1.5-(buttons&&buttons[4]&&buttons[4].pressed?0.75:0),-1.5,1.5),
+         clamp(dz(val(7))*1.5-(buttons&&buttons[5]&&buttons[5].pressed?0.75:0),-1.5,1.5)];
+}
+function gamepadDpadFromButtons(buttons){
+ const pr=i=>!!(buttons&&buttons[i]&&(buttons[i].pressed||buttons[i].value>0.5));
+ return {up:pr(12),down:pr(13),left:pr(14),right:pr(15)};
+}
+function pollGamepad(){
+ let pad=null;
+ try{const pads=navigator.getGamepads?navigator.getGamepads():[];for(const q of pads)if(q&&q.connected!==false){pad=q;break;}}catch(_){}
+ if(pad){sim.padConnected=true;sim.padId=pad.id||"gamepad";const c=gamepadCommandFromButtons(pad.buttons);sim.padL=c[0];sim.padR=c[1];sim.padFront=gamepadFrontFromAxes(pad.axes);sim.padDpad=gamepadDpadFromButtons(pad.buttons);}
+ else{sim.padConnected=false;sim.padId="";sim.padL=0;sim.padR=0;sim.padFront={swing:0,boom:0,arm:0,bucket:0};sim.padDpad={up:false,down:false,left:false,right:false};}
+ return [sim.padL,sim.padR];
+}
+window.addEventListener("gamepadconnected",e=>{sim.padConnected=true;sim.padId=e.gamepad.id||"gamepad";});
+window.addEventListener("gamepaddisconnected",()=>{sim.padConnected=false;sim.padId="";sim.padL=sim.padR=0;sim.padFront={swing:0,boom:0,arm:0,bucket:0};sim.padDpad={up:false,down:false,left:false,right:false};});
+function readCommand(){
+ pollGamepad();
+ // 優先順位: 左右ごとにゲームパッド入力があればレバーより優先。キーボードは加算、Q/Eは最優先。
+ let cmdL=Math.abs(sim.padL)>0.001?sim.padL:sim.dragL;
+ let cmdR=Math.abs(sim.padR)>0.001?sim.padR:sim.dragR;
+ const add=(keys.KeyW?1.0:0)+(keys.KeyS?-0.75:0);
+ cmdL=clamp(cmdL+add+(keys.KeyA?-0.55:0)+(keys.KeyD?0.55:0),-1.5,1.5);
+ cmdR=clamp(cmdR+add+(keys.KeyA?0.55:0)+(keys.KeyD?-0.55:0),-1.5,1.5);
+ if(keys.KeyQ){cmdL=-0.45;cmdR=0.45;}if(keys.KeyE){cmdL=0.45;cmdR=-0.45;}
+ return [cmdL,cmdR];
+}
+// ---------- drawing: self-contained Canvas2D 3D ----------
+function fitCanvas(c){const r=c.getBoundingClientRect(),d=Math.min(2,window.devicePixelRatio||1);const w=Math.max(50,Math.round(r.width*d)),h=Math.max(50,Math.round(r.height*d));
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h;}const ctx=c.getContext("2d");ctx.setTransform(d,0,0,d,0,0);return [ctx,r.width,r.height];}
+function pressureColor(p){const t=clamp(p/130000,0,1);const hue=220-220*t;return `hsl(${hue} 85% ${38+18*t}%)`}
+const V3={
+ sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],
+ add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+ scale:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],
+ dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+ cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+ norm:a=>{const n=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/n,a[1]/n,a[2]/n];}
+};
+function wrapAngle(a){while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a;}
+function applyCameraInput(dt,input={}){
+ // 十字キー/IJKL押しっぱなしで連続変更。左右=カメラ方位、上下=カメラ高さ。
+ const yawRate=0.9,heightRate=2.5;
+ if(input.left)sim.camYawOffset+=yawRate*dt;
+ if(input.right)sim.camYawOffset-=yawRate*dt;
+ if(input.up)sim.camHeightOffset=clamp(sim.camHeightOffset+heightRate*dt,-3.5,6.0);
+ if(input.down)sim.camHeightOffset=clamp(sim.camHeightOffset-heightRate*dt,-3.5,6.0);
+ return {yawOffset:sim.camYawOffset,heightOffset:sim.camHeightOffset};
+}
+function cameraState(){return {yawOffset:sim.camYawOffset,heightOffset:sim.camHeightOffset,
+ height:clamp(sim.camHeight+sim.camHeightOffset,1.8,14)};}
+function updateCamera(dt){
+ pollGamepad();
+ applyCameraInput(dt,{up:sim.padDpad.up||keys.KeyI,down:sim.padDpad.down||keys.KeyK,
+  left:sim.padDpad.left||keys.KeyJ,right:sim.padDpad.right||keys.KeyL});
+ const tau=Math.max(0.03,sim.camLag);
+ if(sim.camSnap||!sim.camPos){sim.camPsi=sim.psi;}
+ else{const k=1-Math.exp(-dt/tau);sim.camPsi+=wrapAngle(sim.psi-sim.camPsi)*k;}
+ const camAng=sim.camPsi+sim.camYawOffset,fx=Math.cos(camAng),fy=Math.sin(camAng);
+ const baseZ=sim.plane[0];
+ const target=[sim.X+Math.cos(sim.psi)*1.2,sim.Y+Math.sin(sim.psi)*1.2,baseZ+1.55];
+ let desired=[sim.X-fx*sim.camDist,sim.Y-fy*sim.camDist,baseZ+clamp(sim.camHeight+sim.camHeightOffset,1.8,14)];
+ desired[2]=Math.max(desired[2],terrainH(desired[0],desired[1])+1.0);
+ if(sim.camSnap||!sim.camPos){sim.camPos=desired;sim.camSnap=false;}
+ else{const k=1-Math.exp(-dt/Math.max(0.05,tau*0.75));
+  sim.camPos=sim.camPos.map((v,i)=>v+(desired[i]-v)*k);
+  sim.camPos[2]=Math.max(sim.camPos[2],terrainH(sim.camPos[0],sim.camPos[1])+0.8);}
+ const fwd=V3.norm(V3.sub(target,sim.camPos));
+ let right=V3.norm(V3.cross(fwd,[0,0,1]));
+ if(!isFinite(right[0]))right=[1,0,0];
+ const up=V3.cross(right,fwd);
+ return {pos:sim.camPos,target,fwd,right,up};
+}
+function makeProjector(cam,w,h){
+ const focal=h*0.92,cx=w/2,cy=h*0.52;
+ return p=>{
+  const d=V3.sub(p,cam.pos),z=V3.dot(d,cam.fwd);
+  if(z<0.35)return null;
+  return [cx+focal*V3.dot(d,cam.right)/z,cy-focal*V3.dot(d,cam.up)/z,z];
+ };
+}
+function poly(ctx,pts,fill,stroke,lw=1){
+ if(pts.some(p=>!p))return false;
+ ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+ if(fill){ctx.fillStyle=fill;ctx.fill();}
+ if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+ return true;
+}
+
+// ---------- global depth-sorted scene queue (painter's algorithm) ----------
+// 地形・車体・フロントの全ポリゴン/線/円を1つのキューに入れ、
+// カメラ深度の降順(遠い順)に描く。オブジェクト単位の描画順に依存しない。
+let sceneQueue=null,sceneProj=null,sceneCtx=null,sceneW=0,sceneH=0,lastSceneDepths=[];
+function beginScene(ctx,proj,w=0,h=0){sceneCtx=ctx;sceneProj=proj;sceneW=w;sceneH=h;sceneQueue=[];}
+function clipPolyToView(pts){
+ // 近平面付近で投影が暴れるポリゴンを画面矩形でクリップ(Sutherland-Hodgman)
+ if(!sceneW||!sceneH)return pts;
+ const M=120;let out=pts;
+ const edges=[p=>p[0]>=-M,p=>p[0]<=sceneW+M,p=>p[1]>=-M,p=>p[1]<=sceneH+M];
+ const inter=(a,b,e)=>{
+  let t=0.5;
+  if(e===0)t=(-M-a[0])/(b[0]-a[0]);else if(e===1)t=(sceneW+M-a[0])/(b[0]-a[0]);
+  else if(e===2)t=(-M-a[1])/(b[1]-a[1]);else t=(sceneH+M-a[1])/(b[1]-a[1]);
+  t=clamp(t,0,1);return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+ };
+ for(let e=0;e<4;e++){
+  const inp=out;out=[];
+  for(let i=0;i<inp.length;i++){
+   const cur=inp[i],prev=inp[(i+inp.length-1)%inp.length];
+   const curIn=edges[e](cur),prevIn=edges[e](prev);
+   if(curIn){if(!prevIn)out.push(inter(prev,cur,e));out.push(cur);}
+   else if(prevIn)out.push(inter(prev,cur,e));
+  }
+  if(!out.length)break;
+ }
+ return out;
+}
+function queueFace(worldPts,fill,stroke,lw=1,bias=0){
+ const pts=worldPts.map(sceneProj);if(pts.some(q=>!q))return;
+ const depth=pts.reduce((a,q)=>a+q[2],0)/pts.length+bias;
+ sceneQueue.push({kind:"face",pts,fill,stroke,lw,depth});
+}
+function queueLine(worldA,worldB,color,lw=1,bias=0,lwFn=null){
+ const pa=sceneProj(worldA),pb=sceneProj(worldB);if(!pa||!pb)return;
+ sceneQueue.push({kind:"line",pts:[pa,pb],color,lw,lwFn,depth:(pa[2]+pb[2])/2+bias});
+}
+function queueDisc(worldCenter,rFn,fill,stroke=null,bias=0){
+ const pt=sceneProj(worldCenter);if(!pt)return;
+ sceneQueue.push({kind:"disc",pt,rFn,fill,stroke,depth:pt[2]+bias});
+}
+function queuePolyline(worldPts,color,lw=1,bias=0){
+ for(let i=0;i+1<worldPts.length;i++)queueLine(worldPts[i],worldPts[i+1],color,lw,bias);
+}
+function flushScene(){
+ const ctx=sceneCtx;
+ sceneQueue.sort((a,b)=>b.depth-a.depth);
+ lastSceneDepths=sceneQueue.map(q=>q.depth);
+ for(const q of sceneQueue){
+  if(q.kind==="face"){const cp=clipPolyToView(q.pts);if(cp.length>=3)poly(ctx,cp,q.fill,q.stroke,q.lw);}
+  else if(q.kind==="line"){
+   ctx.strokeStyle=q.color;ctx.lineWidth=q.lwFn?q.lwFn(q.depth):q.lw;ctx.lineCap="round";
+   const cp=clipPolyToView(q.pts);if(cp.length<2){ctx.lineCap="butt";continue;}
+   ctx.beginPath();ctx.moveTo(cp[0][0],cp[0][1]);ctx.lineTo(cp[1][0],cp[1][1]);ctx.stroke();ctx.lineCap="butt";
+  }else if(q.kind==="disc"){
+   const r=q.rFn(q.depth);
+   if(q.fill){ctx.fillStyle=q.fill;ctx.beginPath();ctx.arc(q.pt[0],q.pt[1],r,0,7);ctx.fill();}
+   if(q.stroke){ctx.strokeStyle=q.stroke;ctx.lineWidth=1.2;ctx.beginPath();ctx.arc(q.pt[0],q.pt[1],r,0,7);ctx.stroke();}
+  }
+ }
+ sceneQueue=null;sceneCtx=null;sceneProj=null;
+}
+function localToWorld(s,y,z){
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ return [sim.X+s*fx+y*lx,sim.Y+s*fy+y*ly,sim.plane[0]+s*sim.plane[1]+y*sim.plane[2]+z];
+}
+function drawBox(ctx,proj,center,size,colors,transform=localToWorld){
+ const [cs,cy,cz]=center,[ls,ly,lz]=size;
+ const c=[];
+ for(const ds of[-ls/2,ls/2])for(const dy of[-ly/2,ly/2])for(const dz of[-lz/2,lz/2])c.push(transform(cs+ds,cy+dy,cz+dz));
+ const faces=[
+  {idx:[1,3,7,5],col:colors.top},{idx:[0,4,6,2],col:colors.bottom},
+  {idx:[4,5,7,6],col:colors.front},{idx:[0,2,3,1],col:colors.back},
+  {idx:[2,6,7,3],col:colors.left},{idx:[0,1,5,4],col:colors.right}
+ ];
+ for(const f of faces)queueFace(f.idx.map(i=>c[i]),f.col,"rgba(20,24,30,.55)",1);
+}
+// 履帯ループ形状: 半円+長方形+半円(スタジアム形断面)の押し出し。
+// 周長方向の弧長arcは前進時のベルト移動方向(下面:前→後、上面:後→前)に取る。
+const TRACK_R=0.43,TRACK_HALF=1.605,TRACK_STRAIGHT=2*TRACK_HALF,TRACK_SEMI=Math.PI*TRACK_R;
+const TRACK_PERIM=2*TRACK_STRAIGHT+2*TRACK_SEMI,SHOE_PITCH=TRACK_PERIM/32;
+function stadiumPoint(arc){
+ let a=((arc%TRACK_PERIM)+TRACK_PERIM)%TRACK_PERIM;
+ if(a<TRACK_STRAIGHT)return{s:TRACK_HALF-a,z:0,ns:0,nz:-1};
+ a-=TRACK_STRAIGHT;
+ if(a<TRACK_SEMI){const th=-Math.PI/2-a/TRACK_R;return{s:-TRACK_HALF+TRACK_R*Math.cos(th),z:TRACK_R+TRACK_R*Math.sin(th),ns:Math.cos(th),nz:Math.sin(th)};}
+ a-=TRACK_SEMI;
+ if(a<TRACK_STRAIGHT)return{s:-TRACK_HALF+a,z:2*TRACK_R,ns:0,nz:1};
+ a-=TRACK_STRAIGHT;
+ const th=Math.PI/2-a/TRACK_R;
+ return{s:TRACK_HALF+TRACK_R*Math.cos(th),z:TRACK_R+TRACK_R*Math.sin(th),ns:Math.cos(th),nz:Math.sin(th)};
+}
+function drawTrack(ctx,proj,sideSign){
+ const yC=sideSign*P.gauge/2,yIn=yC-sideSign*P.shoe/2,yOut=yC+sideSign*P.shoe/2;
+ const phase=sideSign>0?sim.beltPhaseL:sim.beltPhaseR;
+ const N=72,per=[];
+ for(let i=0;i<N;i++)per.push(stadiumPoint(TRACK_PERIM*i/N));
+ // 内側面・外側面は区画に分割して深度ソートの粒度を上げる
+ const segN=24;
+ for(let k=0;k<segN;k++){
+  const idx=[];for(let i=0;i<=N/segN;i++)idx.push((k*(N/segN)+i)%N);
+  queueFace(idx.map(i=>localToWorld(per[i].s,yIn,per[i].z)),"#191c20",null);
+  queueFace(idx.map(i=>localToWorld(per[i].s,yOut,per[i].z)),"#22262d","rgba(0,0,0,.5)",1);
+ }
+ for(let i=0;i<N;i++){
+  const q0=per[i],q1=per[(i+1)%N],arcMid=TRACK_PERIM*(i+0.5)/N;
+  const shoeIdx=Math.floor((arcMid-phase)/SHOE_PITCH);
+  const isMarker=((shoeIdx%32)+32)%32===0;
+  let base=q0.nz>0.5?"#3a414b":q0.nz<-0.5?"#14161a":"#272d35";
+  if(((shoeIdx%2)+2)%2===0)base=q0.nz>0.5?"#4a525e":q0.nz<-0.5?"#1d2026":"#333a44";
+  if(isMarker)base="#e8762b";
+  queueFace([[q0.s,yIn,q0.z],[q1.s,yIn,q1.z],[q1.s,yOut,q1.z],[q0.s,yOut,q0.z]]
+    .map(q=>localToWorld(q[0],q[1],q[2])),base,"rgba(0,0,0,.28)",0.5);
+ }
+ const seg=18,yFace=yOut+sideSign*0.012;
+ for(let i=0;i<seg;i++){
+  const s0=-2.02+4.04*i/seg,s1=-2.02+4.04*(i+1)/seg;
+  let pSum=0,pN=0;
+  for(let k=0;k<NP;k++){
+   const isLeft=patchLeft[k]===1;
+   if((sideSign>0)!==isLeft)continue;
+   if(patchS[k]>=s0&&patchS[k]<s1){pSum+=sim.p[k];pN++;}
+  }
+  const p=pN?pSum/pN:0;
+  const zRange=s=>{const d=Math.abs(s)-TRACK_HALF;if(d<=0)return[0.04,2*TRACK_R-0.04];
+   const dz=Math.sqrt(Math.max(0,TRACK_R*TRACK_R-d*d));return[TRACK_R-dz+0.03,TRACK_R+dz-0.03];};
+  const[a0,b0]=zRange(s0),[a1,b1]=zRange(s1);
+  queueFace([[s0,yFace,a0],[s1,yFace,a1],[s1,yFace,b1],[s0,yFace,b0]]
+    .map(q=>localToWorld(q[0],q[1],q[2])),p>0?pressureColor(p):"rgba(35,38,42,.55)",null,1,-0.02);
+ }
+ for(let k=0;k<32;k++){
+  const q=stadiumPoint(phase+k*SHOE_PITCH);
+  queueLine(localToWorld(q.s,yFace+sideSign*0.006,q.z),
+            localToWorld(q.s-q.ns*0.20,yFace+sideSign*0.006,q.z-q.nz*0.20),
+            k===0?"#ffb340":"rgba(225,235,245,.75)",k===0?3.2:1.6,-0.03);
+ }
+ for(const s of[-TRACK_HALF,TRACK_HALF]){
+  queueDisc(localToWorld(s,yFace+sideSign*0.01,TRACK_R),d=>clamp(120/d,4,22),"#101216","rgba(210,220,230,.55)",-0.04);
+  queueDisc(localToWorld(s,yFace+sideSign*0.012,TRACK_R),d=>Math.max(1.5,clamp(120/d,4,22)*0.18),"#c8d2dc",null,-0.05);
+ }
+}
+function drawBeam(ctx,proj,a,b,w0,w1,d0,d1,colors){
+ const ds=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(ds,dz)||1,ns=-dz/len,nz=ds/len;
+ const corner=(q,w,d,sgnN,sgnY)=>upperToWorld(q[0]+sgnN*ns*d/2,q[1]+sgnY*w/2,q[2]+sgnN*nz*d/2);
+ const c=[corner(a,w0,d0,-1,-1),corner(a,w0,d0,-1,1),corner(a,w0,d0,1,1),corner(a,w0,d0,1,-1),
+          corner(b,w1,d1,-1,-1),corner(b,w1,d1,-1,1),corner(b,w1,d1,1,1),corner(b,w1,d1,1,-1)];
+ const faces=[{idx:[3,2,6,7],col:colors.top},{idx:[0,4,5,1],col:colors.bottom},
+  {idx:[1,5,6,2],col:colors.left},{idx:[0,3,7,4],col:colors.right},
+  {idx:[4,7,6,5],col:colors.end},{idx:[0,1,2,3],col:colors.end}];
+ for(const f of faces)queueFace(f.idx.map(i=>c[i]),f.col,"rgba(20,24,30,.55)",1);
+}
+function drawCylinder(ctx,proj,a,b,r){
+ // a=筒側(基部), b=ロッド側(先端)。実機同様、基部から55%が筒、残りがロッド。
+ const wa=upperToWorld(a[0],a[1],a[2]),wb=upperToWorld(b[0],b[1],b[2]);
+ const mid=[wa[0]+(wb[0]-wa[0])*0.55,wa[1]+(wb[1]-wa[1])*0.55,wa[2]+(wb[2]-wa[2])*0.55];
+ queueLine(wa,mid,"#2c3540",4,0,d=>clamp(r*2*95/d,3,26));
+ queueLine(mid,wb,"#d7e2ec",2.5,0,d=>clamp(r*1.15*95/d,2,15));
+ queueDisc(wa,d=>clamp(55/d,2,7),"#14181e",null,-0.01);
+ queueDisc(wb,d=>clamp(55/d,2,7),"#14181e",null,-0.01);
+}
+function bucketLocalPoint(kin,q,y){
+ // u=ピン→刃先(車体側・下向き)、v=開口部側(車体側・上向き)。bucketPointWorldと同一座標系。
+ const a=kin.bucketAbsDeg*Math.PI/180,u=[Math.cos(a),Math.sin(a)],v=[Math.sin(a),-Math.cos(a)];
+ return upperToWorld(kin.pin[0]+q[0]*u[0]+q[1]*v[0],y,kin.pin[2]+q[0]*u[1]+q[1]*v[1]);
+}
+function drawBucket(ctx,proj,kin){
+ // 側面プロファイル: u=ピン→刃先, v=開口部側。
+ // 内側(開口面)は暗い鋼色、外側(背面)は黄色、側板は黄色+暗縁で前後が一目で分かるようにする。
+ // 実機側面形状: 開口縁は耳板から刃先への直線、背面は大きく凸の弧で側板は扇形。
+ // 注釈画像(ユーザーの赤輪郭)を画像処理でトレースした側面プロファイル。
+ // 開口縁は耳板から刃先へ凹に湾曲し、背面は深さ約1.0mの大きな凸弧。耳板リンクピンは(-0.09,-0.34)。
+ const inner=[[-0.10,-0.45],[0.14,-0.49],[0.42,-0.84],[0.70,-0.91],[0.98,-0.86],[1.26,-0.50],[1.44,-0.10]];
+ const outer=[[1.52,0.00],[1.40,-0.36],[1.26,-0.60],[1.12,-0.83],[0.98,-0.96],[0.84,-1.01],[0.70,-1.01],[0.56,-1.00],[0.42,-0.94],[0.28,-0.90],[0.14,-0.59],[0.00,-0.58],[-0.14,-0.55]];
+ const opening=[[-0.14,0.08],[0.00,0.11],[0.14,0.05],[0.28,-0.15],[0.42,-0.19],[0.56,-0.24],[0.70,-0.25],[0.84,-0.25],[0.98,-0.24],[1.12,-0.19],[1.26,-0.03],[1.40,0.06],[1.52,0.00]];
+ const prof=[...opening,...outer.slice(1)];
+ const pt=(q,y)=>bucketLocalPoint(kin,q,y);
+ const y0=kin.pin[1]-BUCKET.width/2,y1=kin.pin[1]+BUCKET.width/2;
+ // 内側面(暗い摩耗鋼)
+ for(let i=0;i+1<inner.length;i++)
+  queueFace([pt(inner[i],y0),pt(inner[i+1],y0),pt(inner[i+1],y1),pt(inner[i],y1)],
+            i%2?"#3a3f45":"#2e3339","rgba(10,12,14,.7)",1);
+ // 背面(黄色)
+ for(let i=0;i+1<outer.length;i++)
+  queueFace([pt(outer[i],y0),pt(outer[i+1],y0),pt(outer[i+1],y1),pt(outer[i],y1)],
+            i%2?"#e8a91f":"#d99a18","rgba(60,40,5,.6)",1);
+ // 背面上端〜開口縁上端の縁(耳板側の帯)
+ queueFace([pt(outer[outer.length-1],y0),pt(opening[0],y0),pt(opening[0],y1),pt(outer[outer.length-1],y1)],
+           "#c98d14","rgba(60,40,5,.6)",1);
+ // 刃先の帯(明るい鋼)
+ queueFace([pt(inner[inner.length-1],y0),pt(outer[0],y0),pt(outer[0],y1),pt(inner[inner.length-1],y1)],
+           "#9aa6b2","rgba(20,24,30,.7)",1);
+ // 側板(黄色)。開口部の輪郭が側面からも読めるよう暗い縁取り。
+ queueFace(prof.map(q=>pt(q,y0)),"#dfa01e","rgba(40,26,4,.85)",1.6);
+ queueFace(prof.map(q=>pt(q,y1)),"#f2b63e","rgba(40,26,4,.85)",1.6);
+ // 耳板(ピン周り、左右2枚)
+ const earProf=[[-0.30,0.14],[0.12,0.10],[0.10,-0.30],[-0.09,-0.48],[-0.32,-0.28]]; // ピン(0,0)とリンクピン(-0.09,-0.34)を含む耳板(注釈画像)
+ for(const ey of[kin.pin[1]-0.30,kin.pin[1]+0.22])
+  queueFace(earProf.map(q=>pt(q,ey)),"#c98d14","rgba(40,26,4,.85)",1.4);
+ // バケット内の土(量に応じて山が高くなる)
+ if(sim.bucketSoil>0.005){
+  const fill=clamp(sim.bucketSoil/BUCKET.capacity,0,1);
+  const lift=0.04+0.34*fill;
+  const soilTop=[[-0.10,0.06],[0.30,-0.13],[0.70,-0.23],[1.10,-0.17],[1.35,0.02]].map(q=>[q[0],q[1]+lift*(1-Math.abs(q[0]-0.2)*0.6)]);
+  const sy0=y0+0.05,sy1=y1-0.05;
+  for(let i=0;i+1<soilTop.length;i++)
+   queueFace([pt(soilTop[i],sy0),pt(soilTop[i+1],sy0),pt(soilTop[i+1],sy1),pt(soilTop[i],sy1)],
+             i%2?"#6d5636":"#7d6440","rgba(40,28,12,.6)",1);
+  queueFace(soilTop.map(q=>pt(q,sy0)),"#5d4a2e","rgba(40,28,12,.7)",1);
+  queueFace(soilTop.map(q=>pt(q,sy1)),"#866c46","rgba(40,28,12,.7)",1);
+ }
+ // 歯(刃先から前方へ突出する明色の三角形)
+ for(let i=0;i<5;i++){
+  const y=y0+0.08+i*0.19;
+  queueFace([pt([1.15,0.03],y),pt([1.58,-0.01],y),pt([1.15,-0.10],y)],
+            "#d7e2ec","rgba(20,24,30,.7)",1,-0.01);
+  queueFace([pt([1.15,0.03],y+0.10),pt([1.58,-0.01],y+0.10),pt([1.15,-0.10],y+0.10)],
+            "#aeb9c6","rgba(20,24,30,.7)",1,-0.01);
+ }
+}
+function lerpPt(a,b,t){return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];}
+function offsetNormal(a,b,q,dist){
+ const ds=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(ds,dz)||1;
+ return [q[0]-dz/len*dist,q[1],q[2]+ds/len*dist];
+}
+function drawVehicle(ctx,proj){
+ // soft shadow on ground plane
+ for(let i=0;i<9;i++)for(let j=0;j<7;j++){
+  const s0=-2.25+0.5*i,s1=s0+0.5,y0=-1.75+0.5*j,y1=y0+0.5;
+  queueFace([[s0,y0],[s1,y0],[s1,y1],[s0,y1]].map(q=>localToWorld(q[0],q[1],0.03)),
+            "rgba(0,0,0,.28)",null,1,-0.03);
+ }
+ drawTrack(ctx,proj,-1);
+ drawTrack(ctx,proj, 1);
+ // undercarriage (non-rotating) + rotating upper body
+ drawBox(ctx,proj,[0,0,0.98],[2.9,1.9,0.28],{top:"#4a515b",bottom:"#2c3138",front:"#3c434d",back:"#3c434d",left:"#424a54",right:"#424a54"});
+ const upperCols={top:"#f6bd45",bottom:"#9a6a14",front:"#e8a91f",back:"#d99a18",left:"#efb12e",right:"#e3a41e"};
+ drawBox(ctx,proj,[-0.25,0,1.62],[3.0,2.25,1.05],upperCols,upperToWorld);
+ drawBox(ctx,proj,[0.55,0.58,2.55],[1.25,1.05,0.95],{top:"#f6bd45",bottom:"#9a6a14",front:"#24384c",back:"#d99a18",left:"#2d465e",right:"#24384c"},upperToWorld);
+ drawBox(ctx,proj,[-1.72,0,1.62],[0.45,2.05,1.0],{top:"#d99a18",bottom:"#8a5f10",front:"#c98d14",back:"#b57f10",left:"#cf9418",right:"#c98d14"},upperToWorld);
+ // front linkage: boom (bent) / arm / bucket, joint-angle driven
+ const kin=frontKinematics();
+ const boomCols={top:"#f2b63e",bottom:"#a87414",left:"#e8a91f",right:"#d99a18",end:"#c98d14"};
+ const armCols={top:"#eeb23a",bottom:"#9a6a14",left:"#dfa01e",right:"#cf9418",end:"#b57f10"};
+ drawBeam(ctx,proj,kin.foot,kin.bend,0.46,0.42,0.72,0.58,boomCols);
+ drawBeam(ctx,proj,kin.bend,kin.tip,0.42,0.32,0.58,0.36,boomCols);
+ drawBeam(ctx,proj,kin.tip,kin.pin,0.32,0.24,0.55,0.30,armCols);
+ drawBucket(ctx,proj,kin);
+ // cylinders (実機配置): ブームシリンダ=旋回体前部下側→ブーム中腹下面(左右ペア)、
+ // アームシリンダ=ブーム上面→アーム後端ラグ、バケットシリンダ=アーム上面→リンク経由でバケット耳。
+ for(const sy of[kin.foot[1]-0.36,kin.foot[1]+0.36]){
+  const rodEnd=offsetNormal(kin.foot,kin.bend,lerpPt(kin.foot,kin.bend,1.0),0.05);
+  drawCylinder(ctx,proj,[0.80,sy,1.18],[rodEnd[0],sy,rodEnd[2]],0.09);
+ }
+ const armA=kin.armAbsDeg*Math.PI/180;
+ const armRear=[kin.tip[0]-0.73*Math.cos(armA)-0.29*Math.sin(armA),kin.pin[1],
+                kin.tip[2]-0.73*Math.sin(armA)+0.29*Math.cos(armA)]; // 注釈: 先端ピンから後方0.73m・前面側0.29m
+ drawCylinder(ctx,proj,offsetNormal(kin.bend,kin.tip,lerpPt(kin.bend,kin.tip,0.22),0.35),
+   armRear,0.08); // arm cylinder
+ // バケットシリンダ+リンク(実機構造、側面図重ね合わせで取付位置を合わせ込み):
+ // 筒基部=アーム上端前面のラグ、ロッド先端ジョイントJはアイドラリンク(アーム下部ピンA→J,
+ // 長さ0.65m)とパワーリンク(J→バケット耳板ピンE,長さ0.58m)で決まる。
+ const bA=kin.bucketAbsDeg*Math.PI/180;
+ const earE=[kin.pin[0]+(-0.09)*Math.cos(bA)+(-0.34)*Math.sin(bA),kin.pin[1],
+             kin.pin[2]+(-0.09)*Math.sin(bA)-(-0.34)*Math.cos(bA)]; // 注釈: 耳板リンクピン局所(-0.09,-0.34)
+ const idlerA=offsetNormal(kin.tip,kin.pin,lerpPt(kin.tip,kin.pin,0.84),0.03);
+ const cylBase=offsetNormal(kin.tip,kin.pin,lerpPt(kin.tip,kin.pin,0.11),0.62);
+ let rodJ=earE;
+ {const dx=earE[0]-idlerA[0],dz=earE[2]-idlerA[2],d=Math.hypot(dx,dz)||1e-6;
+  const r0=0.65,r1=0.58,aa=(r0*r0-r1*r1+d*d)/(2*d),hh=Math.sqrt(Math.max(0,r0*r0-aa*aa));
+  const xm=idlerA[0]+aa*dx/d,zm=idlerA[2]+aa*dz/d,rx=-dz*hh/d,rz=dx*hh/d;
+  const j1=[xm+rx,kin.pin[1],zm+rz],j2=[xm-rx,kin.pin[1],zm-rz];
+  rodJ=j1[2]>j2[2]?j1:j2;}
+ drawCylinder(ctx,proj,cylBase,rodJ,0.065); // bucket cylinder
+ for(const dy of[-0.14,0.14]){
+  queueLine(upperToWorld(idlerA[0],idlerA[1]+dy,idlerA[2]),upperToWorld(rodJ[0],rodJ[1]+dy,rodJ[2]),"#8a6a20",3,0,d=>clamp(110/d,2,10));
+  queueLine(upperToWorld(rodJ[0],rodJ[1]+dy,rodJ[2]),upperToWorld(earE[0],earE[1]+dy,earE[2]),"#8a6a20",3,0,d=>clamp(110/d,2,10));
+ }
+ // joint pins
+ for(const q of[kin.foot,kin.bend,kin.tip,kin.pin]){
+  queueDisc(upperToWorld(q[0],q[1]-0.24,q[2]),d=>clamp(70/d,2.5,9),"#14181e",null,-0.02);
+  queueDisc(upperToWorld(q[0],q[1]-0.25,q[2]),d=>clamp(28/d,1.2,3.5),"#d7e2ec",null,-0.03);
+ }
+ queueDisc(localToWorld(2.45,0,1.05),()=>4,"#fff3c4",null,-0.02);
+}
+function draw3D(dt){
+ const [ctx,w,h]=fitCanvas($("view3d"));
+ const sky=ctx.createLinearGradient(0,0,0,h);
+ sky.addColorStop(0,"#7fb0d8");sky.addColorStop(0.48,"#b9d2e6");sky.addColorStop(0.62,"#d8e4dc");sky.addColorStop(1,"#6d7f5e");
+ ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
+ const cam=updateCamera(Math.max(dt,1/240));
+ const proj=makeProjector(cam,w,h);
+ beginScene(ctx,proj,w,h);
+ // terrain mesh, world-aligned grid around vehicle。
+ // 車体近傍は細分して深度ソートの粒度を上げ、地形と車体の前後関係を正しくする。
+ const extent=42,step=2.0;
+ const x0=Math.floor((sim.X-extent)/step)*step,y0=Math.floor((sim.Y-extent)/step)*step;
+ const n=Math.round(extent*2/step);
+ const sun=V3.norm([-0.45,0.35,0.82]);
+ const queueTerrainCell=(x,y,st)=>{
+  const corners=[[x,y],[x+st,y],[x+st,y+st],[x,y+st]].map(q=>[q[0],q[1],terrainH(q[0],q[1])]);
+  const pts=corners.map(proj);if(pts.some(q=>!q))return;
+  const depth=pts.reduce((a,q)=>a+q[2],0)/4;
+  if(depth>95)return;
+  const xs=pts.map(q=>q[0]),ys=pts.map(q=>q[1]);
+  if(Math.max(...xs)<-80||Math.min(...xs)>w+80||Math.max(...ys)<-80||Math.min(...ys)>h+80)return;
+  const cx=x+st/2,cy=y+st/2,g=terrainGrad(cx,cy),hh=terrainH(cx,cy);
+  const normal=V3.norm([-g[0],-g[1],1]);
+  const diffuse=clamp(V3.dot(normal,sun),0,1);
+  const slope=Math.hypot(g[0],g[1]);
+  const checker=((Math.floor(cx/2)+Math.floor(cy/2))%2===0)?3:-3;
+  const light=clamp(20+diffuse*34+hh*2.2-slope*17+checker,8,68);
+  const hue=clamp(112-slope*62,38,118);
+  const fog=clamp((depth-38)/55,0,0.72);
+  const dh=hh-analyticTerrainH(cx,cy); // 掘削(-)/盛土(+)した場所は茶色く表示
+  const dug=clamp(Math.abs(dh)*2.2,0,1);
+  const hue2=hue+(34-hue)*dug,sat2=(34-fog*12)+(38-(34-fog*12))*dug;
+  queueFace(corners,`hsl(${hue2} ${sat2}% ${light+fog*18-dug*4}%)`,"rgba(35,55,35,.16)",0.6);
+ };
+ for(let i=0;i<n;i++)for(let j=0;j<n;j++){
+  const x=x0+i*step,y=y0+j*step;
+  const distC=Math.hypot(x+step/2-sim.X,y+step/2-sim.Y);
+  const sub=distC<9?4:distC<18?2:1,st=step/sub;
+  for(let a=0;a<sub;a++)for(let b=0;b<sub;b++)queueTerrainCell(x+a*st,y+b*st,st);
+ }
+ // 地面の目印格子(4m間隔)。ベルト縞との相対運動で滑りが見える。
+ const gridLine=pts=>queuePolyline(pts.map(q=>[q[0],q[1],terrainH(q[0],q[1])+0.04]),
+                                    "rgba(255,255,255,.20)",1,-0.03);
+ for(let gx=Math.ceil((sim.X-40)/4)*4;gx<=sim.X+40;gx+=4){
+  const pts=[];for(let y=sim.Y-40;y<=sim.Y+40;y+=2)pts.push([gx,y]);gridLine(pts);}
+ for(let gy=Math.ceil((sim.Y-40)/4)*4;gy<=sim.Y+40;gy+=4){
+  const pts=[];for(let x=sim.X-40;x<=sim.X+40;x+=2)pts.push([x,gy]);gridLine(pts);}
+ // trail
+ if(sim.trail.length>1)
+  queuePolyline(sim.trail.map(q=>[q[0],q[1],terrainH(q[0],q[1])+0.06]),
+                "rgba(255,226,130,.9)",2.5,-0.04);
+ drawVehicle(ctx,proj);
+ flushScene();
+ // compass / position mini readout on 3D canvas (also in HUD)
+ ctx.fillStyle="rgba(5,12,20,.48)";ctx.beginPath();ctx.roundRect(w/2-112,h-34,224,24,8);ctx.fill();
+ ctx.fillStyle="#fff";ctx.font="11.5px system-ui";ctx.textAlign="center";
+ ctx.fillText(`${Terrains[sim.terrain].name}　位置 ${sim.X.toFixed(1)}, ${sim.Y.toFixed(1)} m　接地率 ${((sim.last?.contactFrac||0)*100).toFixed(0)}%`,w/2,h-18);
+ ctx.textAlign="left";
+}
+function drawGraph(id,series,ymin,ymax){const [ctx,w,h]=fitCanvas($(id));ctx.clearRect(0,0,w,h);
+ const padL=25,padR=4,padT=4,padB=10,pw=w-padL-padR,ph=h-padT-padB;
+ ctx.strokeStyle="rgba(255,255,255,.16)";ctx.fillStyle="rgba(220,235,248,.82)";ctx.font="8.5px system-ui";
+ for(let i=0;i<=2;i++){const v=ymin+(ymax-ymin)*i/2,y=padT+ph-(v-ymin)/(ymax-ymin)*ph;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(w-padR,y);ctx.stroke();ctx.fillText(v.toFixed(Math.abs(ymax)<=2?1:0),1,y+3);}
+ if(ymin<0&&ymax>0){const y=padT+ph-(0-ymin)/(ymax-ymin)*ph;ctx.strokeStyle="rgba(255,255,255,.42)";ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(w-padR,y);ctx.stroke();}
+ const hist=sim.history;if(hist.length<2)return;const t1=sim.t,t0=t1-30;
+ for(const s of series){ctx.strokeStyle=s.color;ctx.lineWidth=1.6;ctx.beginPath();let started=false;
+  for(const r of hist){const x=padL+(r.t-t0)/30*pw,y=padT+ph-(clamp(s.get(r),ymin,ymax)-ymin)/(ymax-ymin)*ph;started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true;}ctx.stroke();}
+}
+function drawAll(dt=1/60){
+ draw3D(dt);
+ drawGraph("gSpeed",[{color:"#55b7ff",get:r=>r.Vx},{color:"#ffb340",get:r=>r.yawDeg/10}],-1.6,1.6);
+ drawGraph("gBelt",[{color:"#55b7ff",get:r=>r.uL},{color:"#63d68a",get:r=>r.groundL},{color:"#ff6b6b",get:r=>r.uR},{color:"#ffb340",get:r=>r.groundR}],-1.6,1.6);
+ drawGraph("gTorque",[{color:"#55b7ff",get:r=>r.TL},{color:"#ff6b6b",get:r=>r.TR}],-16,16);
+ drawGraph("gSlip",[{color:"#55b7ff",get:r=>r.slipL},{color:"#ff6b6b",get:r=>r.slipR}],-60,60);
+ const s=snapshot();
+ $("stSpeed").textContent=`${s.Vx.toFixed(2)} / ${s.Vy.toFixed(2)} m/s`;
+ $("stYaw").textContent=`${s.yawDeg.toFixed(1)} °/s`;
+ $("stAtt").textContent=`${s.pitchDeg.toFixed(1)}° / ${s.rollDeg.toFixed(1)}°`;
+ $("stPower").textContent=`${s.powerKW.toFixed(0)} / ${sim.powerMaxKW.toFixed(0)} kW`;
+ $("powerFill").style.width=clamp(s.powerKW/sim.powerMaxKW*100,0,100)+"%";
+ $("terrainInfo").textContent=`${Terrains[sim.terrain].name}　${s.Vx.toFixed(2)} m/s　${s.yawDeg.toFixed(1)} °/s　${s.powerKW.toFixed(0)}/${sim.powerMaxKW.toFixed(0)} kW`;
+ const fa=frontAngles();
+ $("frontInfo").textContent=`旋回 ${fa.swingDeg.toFixed(0)}° / ブーム ${fa.boomDeg.toFixed(0)}° / アーム ${fa.armDeg.toFixed(0)}° / バケット ${fa.bucketDeg.toFixed(0)}°`;
+ $("bucketInfo").textContent=`バケット土量 ${sim.bucketSoil.toFixed(2)} / ${BUCKET.capacity.toFixed(2)} m³（${(sim.bucketSoil/BUCKET.capacity*100).toFixed(0)}%）　掘削抵抗 ${sim.digResistance.toFixed(0)} kN`;
+ $("padInfo").textContent=sim.padConnected?
+  `ゲームパッド接続中: ${sim.padId.slice(0,36)}　走行 左 ${sim.padL.toFixed(2)} / 右 ${sim.padR.toFixed(2)} m/s　フロント 旋回 ${sim.padFront.swing.toFixed(2)} ブーム ${sim.padFront.boom.toFixed(2)} アーム ${sim.padFront.arm.toFixed(2)} バケット ${sim.padFront.bucket.toFixed(2)}`:
+  "ゲームパッド：未接続（走行LT/RT・LB/RB、フロント左右スティックISO）";
+ updateLeverVisuals();
+}
+// ---------- UI ----------
+const leverState={
+ left:{el:$("leverLeft"),knob:$("knobLeft"),val:$("valLeft"),pointerId:null,value:0},
+ right:{el:$("leverRight"),knob:$("knobRight"),val:$("valRight"),pointerId:null,value:0}
+};
+function leverValueFromClientY(el,clientY){
+ const r=el.getBoundingClientRect();
+ const top=r.top+34,bottom=r.bottom-34;
+ const t=clamp((clientY-top)/Math.max(1,bottom-top),0,1); // 0 top, 1 bottom
+ let v=(0.5-t)*3.0; // top +1.5, center 0, bottom -1.5
+ if(Math.abs(v)<0.07)v=0;
+ return clamp(v,-1.5,1.5);
+}
+function setLever(side,value){
+ const st=leverState[side];st.value=clamp(value,-1.5,1.5);
+ if(side==="left")sim.dragL=st.value;else sim.dragR=st.value;
+ st.el.setAttribute("aria-valuenow",st.value.toFixed(2));
+ updateLeverVisuals();
+}
+function updateLeverVisuals(){
+ for(const side of["left","right"]){
+  const st=leverState[side],r=st.el.getBoundingClientRect();
+  const travel=Math.max(40,r.height/2-34);
+  const y=-st.value/1.5*travel;
+  st.knob.style.transform=`translate(-50%,calc(-50% + ${y.toFixed(1)}px))`;
+  st.val.textContent=`${st.value.toFixed(2)} m/s`;
+ }
+}
+function bindLever(side){
+ const st=leverState[side],el=st.el;
+ const move=e=>{
+  if(st.pointerId!==e.pointerId)return;
+  e.preventDefault();
+  setLever(side,leverValueFromClientY(el,e.clientY));
+ };
+ const end=e=>{
+  if(st.pointerId!==e.pointerId)return;
+  st.pointerId=null; // spring return handled in updateLevers()
+ };
+ el.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  st.pointerId=e.pointerId;
+  try{el.setPointerCapture(e.pointerId);}catch(_){}
+  setLever(side,leverValueFromClientY(el,e.clientY));
+ });
+ el.addEventListener("pointermove",move);
+ el.addEventListener("pointerup",end);
+ el.addEventListener("pointercancel",end);
+}
+bindLever("left");bindLever("right");
+function updateLevers(dt){
+ // Spring return to neutral when released.
+ for(const side of["left","right"]){
+  const st=leverState[side];
+  if(st.pointerId===null&&st.value!==0){
+   const k=1-Math.exp(-dt/0.11);
+   let v=st.value*(1-k);
+   if(Math.abs(v)<0.015)v=0;
+   setLever(side,v);
+  }
+ }
+}
+// ---------- screen ISO joysticks ----------
+const isoStickState={
+ left:{el:$("isoLeft"),knob:$("isoKnobLeft"),pointerId:null,x:0,y:0},
+ right:{el:$("isoRight"),knob:$("isoKnobRight"),pointerId:null,x:0,y:0}
+};
+function isoStickValueFromClient(el,clientX,clientY){
+ const r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+ const rad=Math.max(24,r.width/2-18);
+ let x=(clientX-cx)/rad,y=(clientY-cy)/rad;
+ const m=Math.hypot(x,y);if(m>1){x/=m;y/=m;}
+ if(Math.hypot(x,y)<0.10){x=0;y=0;}
+ return [x,y];
+}
+function refreshScreenFront(){
+ sim.screenFront=isoCommandFromSticks(isoStickState.left.x,isoStickState.left.y,
+                                      isoStickState.right.x,isoStickState.right.y);
+}
+function setIsoStick(side,x,y){
+ const st=isoStickState[side];st.x=clamp(x,-1,1);st.y=clamp(y,-1,1);
+ const r=st.el.getBoundingClientRect(),travel=Math.max(20,r.width/2-28);
+ st.knob.style.transform=`translate(calc(-50% + ${(st.x*travel).toFixed(1)}px),calc(-50% + ${(st.y*travel).toFixed(1)}px))`;
+ refreshScreenFront();
+}
+function bindIsoStick(side){
+ const st=isoStickState[side],el=st.el;
+ el.addEventListener("pointerdown",e=>{
+  e.preventDefault();st.pointerId=e.pointerId;
+  try{el.setPointerCapture(e.pointerId);}catch(_){}
+  const [x,y]=isoStickValueFromClient(el,e.clientX,e.clientY);setIsoStick(side,x,y);
+ });
+ el.addEventListener("pointermove",e=>{
+  if(st.pointerId!==e.pointerId)return;e.preventDefault();
+  const [x,y]=isoStickValueFromClient(el,e.clientX,e.clientY);setIsoStick(side,x,y);
+ });
+ const end=e=>{if(st.pointerId===e.pointerId)st.pointerId=null;}; // spring return in updateIsoSticks
+ el.addEventListener("pointerup",end);el.addEventListener("pointercancel",end);
+}
+bindIsoStick("left");bindIsoStick("right");
+function updateIsoSticks(dt){
+ for(const side of["left","right"]){
+  const st=isoStickState[side];
+  if(st.pointerId===null&&(st.x!==0||st.y!==0)){
+   const k=Math.exp(-dt/0.11);let x=st.x*k,y=st.y*k;
+   if(Math.hypot(x,y)<0.02){x=0;y=0;}
+   setIsoStick(side,x,y);
+  }
+ }
+}
+function zeroCommands(){setLever("left",0);setLever("right",0);}
+function syncOutputs(){
+ sim.powerMaxKW=parseFloat($("powerMax").value);sim.torqueMax=parseFloat($("torqueMax").value);
+ sim.camDist=parseFloat($("camDist").value);sim.camHeight=parseFloat($("camHeight").value);sim.camLag=parseFloat($("camLag").value);
+ $("powerOut").textContent=`${sim.powerMaxKW.toFixed(0)} kW (${(sim.powerMaxKW*1.3596).toFixed(0)} PS)`;
+ $("torqueOut").textContent=sim.torqueMax.toFixed(1)+" kN·m";
+ $("camDistOut").textContent=sim.camDist.toFixed(1)+" m";
+ $("camHeightOut").textContent=sim.camHeight.toFixed(1)+" m";
+ $("camLagOut").textContent=sim.camLag.toFixed(2)+" s";
+}
+for(const id of["powerMax","torqueMax","camDist","camHeight","camLag"])$(id).addEventListener("input",syncOutputs);
+$("terrain").addEventListener("change",e=>{sim.terrain=e.target.value;zeroCommands();resetSim();});
+$("stopBtn").onclick=zeroCommands;
+$("resetBtn").onclick=()=>{zeroCommands();resetSim();};
+$("pauseBtn").onclick=e=>{sim.paused=!sim.paused;e.target.textContent=sim.paused?"再開":"一時停止";};
+if(window.innerWidth<760)$("settingsHud").removeAttribute("open");
+window.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"||e.target.tagName==="SELECT"||e.target.tagName==="TEXTAREA")return;
+ if(["KeyW","KeyA","KeyS","KeyD","KeyQ","KeyE","Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.code))e.preventDefault();
+ if(e.code==="Space")zeroCommands();else if(e.code==="KeyR"){zeroCommands();resetSim();}else keys[e.code]=true;});
+window.addEventListener("keyup",e=>{keys[e.code]=false;});
+window.addEventListener("blur",()=>{for(const k in keys)keys[k]=false;});
+
+// deterministic validation, also exposed for headless checks
+function runScenario(terrain,cmd,seconds,powerKW=1000,torqueMax=1000){
+ const saved={terrain:sim.terrain,powerMaxKW:sim.powerMaxKW,torqueMax:sim.torqueMax};
+ sim.terrain=terrain;sim.powerMaxKW=powerKW;sim.torqueMax=torqueMax;sim.testCmd=cmd;resetSim();
+ const dt=1/120,n=Math.round(seconds/dt);let acc=null,cnt=0;
+ for(let i=0;i<n;i++){step(dt);if(sim.t>=seconds-1){const s=snapshot();if(!acc){acc={...s};}else for(const k in acc)if(typeof acc[k]==="number")acc[k]+=s[k];cnt++;}}
+ for(const k in acc)if(typeof acc[k]==="number")acc[k]/=cnt;
+ sim.testCmd=null;sim.terrain=saved.terrain;sim.powerMaxKW=saved.powerMaxKW;sim.torqueMax=saved.torqueMax;resetSim();
+ return acc;
+}
+function runValidation(){
+ const flat=runScenario("flat",[0.5,0.5],5);
+ const slope=runScenario("slope15",[0.5,0.5],6);
+ const spin=runScenario("flat",[-0.3,0.3],5);
+ const powerHigh=runScenario("slope15",[1.2,1.2],6,160,32);
+ const powerLow=runScenario("slope15",[1.2,1.2],6,15,32);
+ const out={flat,slope15:slope,spin,powerHigh,powerLow};
+ const el=$("checkResult");el.style.display="block";
+ el.textContent=
+`平坦直進 指令0.50: Vx=${flat.Vx.toFixed(3)} m/s, T=${flat.TL.toFixed(2)}/${flat.TR.toFixed(2)} kN·m
+15°登坂 指令0.50: Vx=${slope.Vx.toFixed(3)} m/s, T=${slope.TL.toFixed(2)}/${slope.TR.toFixed(2)} kN·m, スリップ=${slope.slipL.toFixed(1)}%
+スピン 指令±0.30: ω=${spin.yawDeg.toFixed(1)} °/s, T=${spin.TL.toFixed(2)}/${spin.TR.toFixed(2)} kN·m
+15°登坂 指令1.20・上限160kW: Vx=${powerHigh.Vx.toFixed(3)}, ベルト=${powerHigh.uL.toFixed(3)} m/s, P=${powerHigh.powerKW.toFixed(1)} kW
+15°登坂 指令1.20・上限15kW: Vx=${powerLow.Vx.toFixed(3)}, ベルト=${powerLow.uL.toFixed(3)} m/s, P=${powerLow.powerKW.toFixed(1)} kW, 制限率=${powerLow.lambda.toFixed(2)}`;
+ return out;
+}
+$("checkBtn").onclick=()=>runValidation();
+window.__crawlerSim={sim,step,resetSim,runScenario,runValidation,snapshot,setTerrain:t=>{sim.terrain=t;$("terrain").value=t;resetSim();},
+ setCommand:(l,r)=>{sim.testCmd=[l,r]},clearCommand:()=>sim.testCmd=null,leverState,setLever,leverValueFromClientY,updateLevers,updateCamera,drawAll,readCommand,pollGamepad,gamepadCommandFromButtons,gamepadFrontFromAxes,isoCommandFromSticks,readFrontCommand,updateFront,frontAngles,frontKinematics,FRONT_LIMITS,FRONT_SPEED,isoStickState,setIsoStick,isoStickValueFromClient,updateIsoSticks,gamepadDpadFromButtons,applyCameraInput,cameraState,bucketLocalPoint,sceneDepths:()=>lastSceneDepths,keys,stadiumPoint,TRACK_PERIM,SHOE_PITCH,Terrains,terrainH,GRID,terrainVolume,depositSoil,bucketSoilState,bucketPenetration,carveBucket,BUCKET,setFront:f=>{Object.assign(sim.front,f);sim.lastTeethWorld=null;}};
+syncOutputs();resetSim();
+let lastMs=performance.now(),acc=0;
+function frame(ms){requestAnimationFrame(frame);let elapsed=Math.min(0.05,(ms-lastMs)/1000);lastMs=ms;
+ if(!sim.paused){acc+=elapsed;const dt=1/120;let guard=0;while(acc>=dt&&guard<12){step(dt);acc-=dt;guard++;}if(guard>=12)acc=0;}
+ updateLevers(elapsed);updateIsoSticks(elapsed);drawAll(elapsed);}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
