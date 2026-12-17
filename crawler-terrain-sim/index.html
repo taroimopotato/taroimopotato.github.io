@@ -54,7 +54,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <body>
 <canvas id="view3d" aria-label="3D走行ビュー"></canvas>
 
-<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-17（キー割当・アンカー引き込み版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 46° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
+<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-17（掘削跡走行修正版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 46° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
 
 <div class="hud" id="statsHud">
 <div class="stat"><span>走行速度 Vx / Vy</span><b id="stSpeed">0.00 / 0.00 m/s</b></div>
@@ -88,7 +88,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <div class="note" id="padInfo">ゲームパッド：未接続（走行LB/LT/RB/RT、フロント左右スティック）</div>
 <div class="row"><button id="checkBtn" style="flex:1">物理チェックを実行</button></div>
 <div id="checkResult"></div>
-<div class="note">モデル：CAT 320級20.6t、接地長3.56m、ゲージ2.2m、シュー幅0.6m。フロントはブーム弦長5.74m（諸元5.7m）・アーム2.9m・バケット幅0.96m/0.80m³。接地パッチ216個、Winkler地盤、楕円降伏τ、状態ベクトルm。履帯側面の色は接地圧です。掘削：地形は0.25m格子の可変高さ場（±64m範囲）で、バケット底面が食い込んだ分を削って土量（容量0.80m³）に移し、開くと落として盛ります。掘削抵抗は食い込み深さで増え、深いほどフロントが遅くなります。接地・近接中は排土せず、持ち上げて開くと速く落ちます。深い食い込みでは旋回が止まり、ブーム押し付け反力は接地圧分布へ伝わります。押し付け時はバケット接地摩擦（μ=0.55、深い食い込みでは刃先のかみ合い込みで実効0.90まで）が車体の滑りを止めます。バケットを土に挿してアーム引き込み／バケット巻き込みをすると、土のアンカー耐力・シリンダ力・配分馬力の最小値で頭打ちになる引き込み力が車体を前方へ引きます（土が崩れるとアンカー耐力は低下します）。油圧はCAT 320諸元のブーム2本120/85mm・アーム140/100mm・バケット120/85mm（内径/ロッド径）、圧力35MPa、ポンプ流量429L/minを既定とし、F=pA、v=Q/A（シリンダ速度上限400mm/s）、関節トルクは力×リンクのモーメントアームで計算します。全馬力上限は走行・旋回・フロント合計で、バケット・左右クローラ・旋回は各々全馬力の半分までです。土は1種類のみで圧密・含水・粒状流動は簡易モデルです。</div>
+<div class="note">モデル：CAT 320級20.6t、接地長3.56m、ゲージ2.2m、シュー幅0.6m。フロントはブーム弦長5.74m（諸元5.7m）・アーム2.9m・バケット幅0.96m/0.80m³。接地パッチ216個、Winkler地盤（支持圧は130kPaで飽和し、掘削跡の壁際で圧力が発散しない）、楕円降伏τ、状態ベクトルm。履帯側面の色は接地圧です。掘削：地形は0.25m格子の可変高さ場（±64m範囲）で、バケット底面が食い込んだ分を削って土量（容量0.80m³）に移し、開くと落として盛ります。掘削抵抗は食い込み深さで増え、深いほどフロントが遅くなります。接地・近接中は排土せず、持ち上げて開くと速く落ちます。深い食い込みでは旋回が止まり、ブーム押し付け反力は接地圧分布へ伝わります。押し付け時はバケット接地摩擦（μ=0.55、深い食い込みでは刃先のかみ合い込みで実効0.90まで）が車体の滑りを止めます。バケットを土に挿してアーム引き込み／バケット巻き込みをすると、土のアンカー耐力・シリンダ力・配分馬力の最小値で頭打ちになる引き込み力が車体を前方へ引きます（土が崩れるとアンカー耐力は低下します）。油圧はCAT 320諸元のブーム2本120/85mm・アーム140/100mm・バケット120/85mm（内径/ロッド径）、圧力35MPa、ポンプ流量429L/minを既定とし、F=pA、v=Q/A（シリンダ速度上限400mm/s）、関節トルクは力×リンクのモーメントアームで計算します。全馬力上限は走行・旋回・フロント合計で、バケット・左右クローラ・旋回は各々全馬力の半分までです。土は1種類のみで圧密・含水・粒状流動は簡易モデルです。</div>
 </div>
 </details>
 
@@ -125,7 +125,12 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
-const P={mass:20600,L:3.56,gauge:2.2,shoe:0.6,cgH:1.0,rEff:0.318,kw:400000,ca:4900,mu:0.20,longRatio:1.07,v0:0.02,Lc:0.55,Gmag:0.24,Gpar:0.24,tauDecay:20,inertiaYaw:42000,ns:36,nx:3};
+const P={mass:20600,L:3.56,gauge:2.2,shoe:0.6,cgH:1.0,rEff:0.318,kw:400000,pCap:130000,ca:4900,mu:0.20,longRatio:1.07,v0:0.02,Lc:0.55,Gmag:0.24,Gpar:0.24,tauDecay:20,inertiaYaw:42000,ns:36,nx:3};
+// 地盤支持圧の飽和: 掘削跡の壁際などでWinkler圧が際限なく集中しないよう、
+// p=pCap*tanh(kw*pen/pCap) とする。平均接地圧47kPaの約2.8倍を上限目安とし、
+// 壁際の土が降伏・崩れて圧力が頭打ちになる効果を表す。平坦地ではほぼ従来通り。
+function bearingP(pen){return pen>0?P.pCap*Math.tanh(P.kw*pen/P.pCap):0}
+function bearingDP(pen){if(pen<=0)return 0;const t=Math.tanh(P.kw*pen/P.pCap);return P.kw*(1-t*t)}
 const NP=2*P.ns*P.nx,dA=(P.L/P.ns)*(P.shoe/P.nx),W=P.mass*9.81;
 const patchS=new Float64Array(NP),patchY=new Float64Array(NP),patchLeft=new Uint8Array(NP);
 for(let tr=0;tr<2;tr++){const yc=(tr===0?-P.gauge/2:P.gauge/2);for(let i=0;i<P.ns;i++)for(let j=0;j<P.nx;j++){const k=(tr*P.ns+i)*P.nx+j;patchS[k]=(i+.5)*P.L/P.ns-P.L/2;patchY[k]=yc+(j+.5)*P.shoe/P.nx-P.shoe/2;patchLeft[k]=tr;}}
@@ -165,7 +170,9 @@ function terrainH(x,y){
  const fx=gx-ix,fy=gy-iy,n=GRID.n,d=GRID.data;
  return (d[iy*n+ix]*(1-fx)+d[iy*n+ix+1]*fx)*(1-fy)+(d[(iy+1)*n+ix]*(1-fx)+d[(iy+1)*n+ix+1]*fx)*fy;
 }
-function terrainGrad(x,y){const e=0.08;return [(terrainH(x+e,y)-terrainH(x-e,y))/(2*e),(terrainH(x,y+e)-terrainH(x,y-e))/(2*e)]}
+// 勾配は履帯長スケール(±0.30m)で平滑化する。掘削跡のほぼ垂直な壁を
+// ±0.08mで微分すると重力成分が発散し、穴から出られなくなるため。
+function terrainGrad(x,y){const e=0.30;return [(terrainH(x+e,y)-terrainH(x-e,y))/(2*e),(terrainH(x,y+e)-terrainH(x,y-e))/(2*e)]}
 function terrainVolume(){ // 格子節点高さの総和×セル面積(土量保存の検証用)
  if(!GRID.data)return 0;let sum=0;for(let i=0;i<GRID.data.length;i++)sum+=GRID.data[i];
  return sum*GRID.cell*GRID.cell;
@@ -233,15 +240,17 @@ function updatePressure(){
  const centroidY=clamp((W*yT-Fz*yBucket)/trackForce,-1.20,1.20);
  const target=[trackForce,trackForce*centroidS,trackForce*centroidY];let z=[...sim.plane];
  for(let it=0;it<24;it++){let sums=[0,0,0],act=0;const J=[[0,0,0],[0,0,0],[0,0,0]];
-  for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);if(pen<=0)continue;act++;const p=P.kw*pen,a=[1,patchS[k],patchY[k]];for(let r=0;r<3;r++){sums[r]+=a[r]*p*dA;for(let c=0;c<3;c++)J[r][c]-=P.kw*dA*a[r]*a[c];}}
+  for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);if(pen<=0)continue;act++;const p=bearingP(pen),dp=bearingDP(pen),a=[1,patchS[k],patchY[k]];for(let r=0;r<3;r++){sums[r]+=a[r]*p*dA;for(let c=0;c<3;c++)J[r][c]-=dp*dA*a[r]*a[c];}}
   if(act<3){let mh=0;for(const h of hs)mh+=h;z[0]=mh/NP-target[0]/(P.kw*NP*dA);continue;}
   const res=sums.map((v,i)=>v-target[i]);if(Math.abs(res[0])<1e-5*W&&Math.abs(res[1])<1e-5*W&&Math.abs(res[2])<1e-5*W)break;
   const dz=solve3(J,res.map(v=>-v));z[0]+=clamp(dz[0],-0.2,0.2);z[1]+=clamp(dz[1],-0.2,0.2);z[2]+=clamp(dz[2],-0.2,0.2);
   // Winkler沈下量が大きいため、そのままでは反力でピッチが過大になる。
-  // 地形勾配からの姿勢変化は±4.3°程度に抑え、剛な履帯が後端を支点に浮く形に近づける。
-  z[1]=clamp(z[1],meanGF-0.075,meanGF+0.075);z[2]=clamp(z[2],meanGL-0.075,meanGL+0.075);}
+  // 地形勾配からの姿勢変化はピッチ±4.3°・ロール±9°程度に抑える。
+  // ロールが以前の±4.3°では片側履帯が掘削溝に入ったときに車体が傾けず、
+  // 反対側へ圧力が集中して動けなくなったため、ロールだけ緩めた。
+  z[1]=clamp(z[1],meanGF-0.075,meanGF+0.075);z[2]=clamp(z[2],meanGL-0.16,meanGL+0.16);}
  sim.plane=z;let pMax=0,contact=0,penSum=0,wSum=0,mgx=0,mgy=0,momS=0,momY=0,frontForce=0,rearForce=0;
- for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);const p=pen>0?P.kw*pen:0;sim.p[k]=p;if(p>0){contact++;penSum+=pen;pMax=Math.max(pMax,p);const w=p*dA;wSum+=w;mgx+=w*gxs[k];mgy+=w*gys[k];momS+=w*patchS[k];momY+=w*patchY[k];if(patchS[k]>0)frontForce+=w;else rearForce+=w;}}
+ for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);const p=bearingP(pen);sim.p[k]=p;if(p>0){contact++;penSum+=Math.min(pen,0.35);pMax=Math.max(pMax,p);const w=p*dA;wSum+=w;mgx+=w*gxs[k];mgy+=w*gys[k];momS+=w*patchS[k];momY+=w*patchY[k];if(patchS[k]>0)frontForce+=w;else rearForce+=w;}}
  if(wSum>0){mgx/=wSum;mgy/=wSum;}
  const gf=mgx*fx+mgy*fy,gl=mgx*lx+mgy*ly,den=Math.sqrt(1+mgx*mgx+mgy*mgy);
  const halfArea=NP*dA/2;
