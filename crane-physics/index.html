@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>クレーン物理シミュレータ｜てこ・滑車・剛体物理</title>
+<meta name="description" content="2D剛体物理で遊ぶクレーン・てこ・滑車シミュレータ。ロープの張力、荷物の振り子、摩擦、積み上げまで再現します。">
+<style>
+:root{color-scheme:light dark}*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;margin:0;padding:10px;background:#e8f0f7;color:#1c2b3a}
+@media(prefers-color-scheme:dark){body{background:#10161e;color:#e6edf5}}
+main{max-width:980px;margin:auto}
+h1{font-size:clamp(20px,4vw,30px);margin:4px 0 2px}
+.build{font-size:12px;opacity:.65;margin-bottom:8px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+button{font:inherit;font-weight:700;border:2px solid #7d99b5;background:#fff;color:#1c2b3a;border-radius:10px;padding:8px 12px;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+@media(prefers-color-scheme:dark){button{background:#1d2836;color:#e6edf5}}
+button.on{background:#ffcf4d;border-color:#d99a00;color:#332400}
+button:active{transform:translateY(1px)}
+#mission{background:#fff8dd;border:2px solid #e5b93c;border-radius:12px;padding:9px 12px;font-weight:700;margin:8px 0}
+@media(prefers-color-scheme:dark){#mission{background:#332b12}}
+canvas{display:block;width:100%;height:auto;aspect-ratio:3/2;background:#bfe3f7;border:2px solid #7d99b5;border-radius:14px;touch-action:none}
+.panel{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+label{font-size:13px;font-weight:700}
+input[type=range]{width:120px}
+#readout{font-variant-numeric:tabular-nums;background:rgba(127,160,190,.18);border-radius:10px;padding:8px 12px;font-size:14px;line-height:1.6}
+.note{font-size:13px;opacity:.8;line-height:1.7}
+</style></head><body><main>
+<h1>🏗️ クレーン物理シミュレータ</h1>
+<div class="build">ビルド：2026-12-17 物理演算版（剛体・衝突・摩擦・ロープ張力）</div>
+<div class="tabs" id="tabs">
+<button data-mode="crane" class="on">🏗️ クレーン</button>
+<button data-mode="lever">⚖️ てこ</button>
+<button data-mode="pulley">🪢 滑車</button>
+</div>
+<div id="mission"></div>
+<canvas id="cv" width="1200" height="800"></canvas>
+<div class="panel" id="craneCtl">
+<span class="group"><label>トロリー</label><button id="trolleyL">◀ 左</button><button id="trolleyR">右 ▶</button></span>
+<span class="group"><label>ウインチ</label><button id="winchUp">▲ 巻く</button><button id="winchDn">▼ 伸ばす</button></span>
+<button id="grab">🪝 つかむ／はなす（Space）</button>
+</div>
+<div class="panel" id="leverCtl" hidden>
+<span class="group"><label>支点の位置</label><input type="range" id="fulcrum" min="-1.6" max="1.6" step="0.1" value="0"><span id="fulcrumVal"></span></span>
+<span class="note">おもりをドラッグして板の右側に乗せよう。支点を動かすと板は置き直しになるよ。</span>
+</div>
+<div class="panel" id="pulleyCtl" hidden>
+<span class="group"><label>ロープの本数</label>
+<button data-rig="1">1本</button><button data-rig="2">2本</button><button data-rig="4" class="on">4本</button></span>
+<button id="pull">💪 引く（長押し・最大500N）</button>
+<span class="note">右の取っ手を下にドラッグしても引けるよ（力は500Nまで）。</span>
+</div>
+<div class="panel">
+<span class="group"><label>重力</label><input type="range" id="gravity" min="0" max="20" step="0.1" value="9.8"><span id="gravityVal"></span></span>
+<span class="group"><label>風</label><input type="range" id="wind" min="-3" max="3" step="0.1" value="0"><span id="windVal"></span></span>
+<span class="group"><label>追加</label>
+<button data-spawn="crate">📦 箱</button><button data-spawn="barrel">🛢️ たる</button>
+<button data-spawn="ball">⚪ ボール</button><button data-spawn="plank">🪵 板</button>
+<button id="undoSpawn">↩ 消す</button></span>
+<span class="group"><button id="pause">⏸ 一時停止</button><button id="slow">🐢 スロー</button><button id="reset">↺ リセット</button></span>
+</div>
+<div id="readout"></div>
+<p class="note">操作：物体はドラッグでつかんで投げられる。クレーンは A/D でトロリー、W/S でウインチ、Space で荷物をつかむ／はなす。
+物理は自前の2D剛体エンジンで、衝突・摩擦・回転・ロープの張力・荷物の振り子運動を計算しているよ。
+ロープは「伸びない」拘束として解いているので、滑車の本数を増やすと引く力が小さくなる代わりに、引く距離が長くなるのがそのまま出てくる。</p>
+</main>
+<script>
+"use strict";
+/*PURE-PHYSICS*/
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const cross=(ax,ay,bx,by)=>ax*by-ay*bx;
+let nextId=1;
+function makeBody(o){
+  const m=o.static?0:(o.m||10);
+  const I=o.static?0:(o.type==="circle"?0.5*m*o.r*o.r:m*((o.w||1)**2+(o.h||1)**2)/12);
+  return {id:nextId++,type:o.type||"box",x:o.x,y:o.y,vx:o.vx||0,vy:o.vy||0,ang:o.ang||0,av:o.av||0,
+    w:o.w||1,h:o.h||1,r:o.r||0.3,m,invM:m?1/m:0,I,invI:I?1/I:0,
+    friction:o.friction??0.6,rest:o.rest??0.05,static:!!o.static,
+    color:o.color||"#c98a4b",label:o.label||"",kind:o.kind||"",dragCap:o.dragCap||0,spawned:!!o.spawned};
+}
+function localToWorld(b,lx,ly){const c=Math.cos(b.ang),s=Math.sin(b.ang);return{x:b.x+lx*c-ly*s,y:b.y+lx*s+ly*c};}
+function worldToLocal(b,px,py){const c=Math.cos(b.ang),s=Math.sin(b.ang),dx=px-b.x,dy=py-b.y;return{x:dx*c+dy*s,y:-dx*s+dy*c};}
+function pointVel(b,p){if(!b||b.static)return{x:0,y:0};const rx=p.x-b.x,ry=p.y-b.y;return{x:b.vx-b.av*ry,y:b.vy+b.av*rx};}
+function applyImpulse(b,p,jx,jy){if(!b||b.static)return;b.vx+=jx*b.invM;b.vy+=jy*b.invM;b.av+=b.invI*cross(p.x-b.x,p.y-b.y,jx,jy);}
+function polyVerts(b){const hw=b.w/2,hh=b.h/2;return[[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([x,y])=>localToWorld(b,x,y));}
+function project(verts,ax,ay){let mn=1e9,mx=-1e9;for(const v of verts){const d=v.x*ax+v.y*ay;if(d<mn)mn=d;if(d>mx)mx=d;}return[mn,mx];}
+function clipSegment(pts,nx,ny,offset){ // keep dot(n,p)<=offset, pts is a segment
+  if(pts.length<2)return pts.filter(p=>p.x*nx+p.y*ny<=offset);
+  const a=pts[0],b=pts[pts.length-1];
+  const da=a.x*nx+a.y*ny-offset,db=b.x*nx+b.y*ny-offset;
+  const out=[];
+  if(da<=0)out.push(a);
+  if((da<0&&db>0)||(da>0&&db<0)){const t=da/(da-db);out.push({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});}
+  if(db<=0)out.push(b);
+  return out;
+}
+function boxBox(a,b){
+  const va=polyVerts(a),vb=polyVerts(b);let best=null;
+  for(const [verts,owner,other] of [[va,a,b],[vb,b,a]]){
+    for(let i=0;i<4;i++){const p=verts[i],q=verts[(i+1)%4];let ex=q.x-p.x,ey=q.y-p.y;const el=Math.hypot(ex,ey);ex/=el;ey/=el;
+      let nx=ey,ny=-ex,face=i; // outward for CCW winding
+      if(nx*(other.x-owner.x)+ny*(other.y-owner.y)<0){nx=-nx;ny=-ny;face=(i+2)%4;}
+      const [mna,mxa]=project(va,nx,ny),[mnb,mxb]=project(vb,nx,ny);
+      const overlap=Math.min(mxa,mxb)-Math.max(mna,mnb);
+      if(overlap<-0.01)return[];
+      if(!best||overlap<best.overlap)best={overlap,nx,ny,ref:owner,inc:other,refVerts:owner===a?va:vb,incVerts:owner===a?vb:va,face};
+    }
+  }
+  const {nx,ny,ref,inc,refVerts,incVerts,face}=best;
+  // incident face: most anti-parallel to ref normal
+  let incFace=0,worst=1e9;
+  for(let i=0;i<4;i++){const p=incVerts[i],q=incVerts[(i+1)%4];let ex=q.x-p.x,ey=q.y-p.y;const el=Math.hypot(ex,ey);
+    const d=(ey/el)*nx+(-ex/el)*ny;if(d<worst){worst=d;incFace=i;}}
+  let pts=[incVerts[incFace],incVerts[(incFace+1)%4]];
+  const r1=refVerts[face],r2=refVerts[(face+1)%4];
+  let tx=r2.x-r1.x,ty=r2.y-r1.y;const tl=Math.hypot(tx,ty);tx/=tl;ty/=tl;
+  pts=clipSegment(pts,-tx,-ty,-(tx*r1.x+ty*r1.y));
+  pts=clipSegment(pts,tx,ty,tx*r2.x+ty*r2.y);
+  const contacts=[];
+  for(const p of pts){const sep=(p.x-r1.x)*nx+(p.y-r1.y)*ny;
+    if(sep<=0.01)contacts.push({a:ref,b:inc,point:p,nx,ny,pen:-sep});}
+  return contacts;
+}
+function circleBox(circ,box,flip){
+  const l=worldToLocal(box,circ.x,circ.y),hw=box.w/2,hh=box.h/2;
+  const qx=clamp(l.x,-hw,hw),qy=clamp(l.y,-hh,hh);
+  let nlx,nly,pen,pl;
+  if(qx===l.x&&qy===l.y){ // center inside
+    const dx=hw-Math.abs(l.x),dy=hh-Math.abs(l.y);
+    if(dx<dy){nlx=Math.sign(l.x)||1;nly=0;pen=dx+circ.r;pl={x:nlx*hw,y:l.y};}
+    else{nlx=0;nly=Math.sign(l.y)||1;pen=dy+circ.r;pl={x:l.x,y:nly*hh};}
+  }else{
+    const dx=l.x-qx,dy=l.y-qy,d=Math.hypot(dx,dy);
+    if(d>circ.r)return[];
+    nlx=dx/(d||1);nly=dy/(d||1);pen=circ.r-d;pl={x:qx,y:qy};
+  }
+  const co=Math.cos(box.ang),si=Math.sin(box.ang);
+  let nx=nlx*co-nly*si,ny=nlx*si+nly*co; // from box toward circle
+  const point=localToWorld(box,pl.x,pl.y);
+  if(flip){nx=-nx;ny=-ny;return[{a:circ,b:box,point,nx,ny,pen}];}
+  return[{a:box,b:circ,point,nx,ny,pen}];
+}
+function collide(a,b){
+  if(a.static&&b.static)return[];
+  if(a.type==="circle"&&b.type==="circle"){
+    const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),rr=a.r+b.r;
+    if(d>=rr)return[];
+    const nx=d?dx/d:1,ny=d?dy/d:0;
+    return[{a,b,point:{x:a.x+nx*(a.r-(rr-d)/2),y:a.y+ny*(a.r-(rr-d)/2)},nx,ny,pen:rr-d}];
+  }
+  if(a.type==="circle")return circleBox(a,b,true);
+  if(b.type==="circle")return circleBox(b,a,false);
+  return boxBox(a,b);
+}
+function effMass(a,b,p,nx,ny){
+  let k=(a?a.invM:0)+(b?b.invM:0);
+  if(a&&!a.static){const rn=cross(p.x-a.x,p.y-a.y,nx,ny);k+=rn*rn*a.invI;}
+  if(b&&!b.static){const rn=cross(p.x-b.x,p.y-b.y,nx,ny);k+=rn*rn*b.invI;}
+  return k;
+}
+function solveContact(c,dt){
+  const va=pointVel(c.a,c.point),vb=pointVel(c.b,c.point);
+  const rvx=vb.x-va.x,rvy=vb.y-va.y,vn=rvx*c.nx+rvy*c.ny;
+  const bias=0.18/dt*Math.max(c.pen-0.004,0);
+  const target=Math.max(bias,c.restTarget||0);
+  const kn=effMass(c.a,c.b,c.point,c.nx,c.ny);if(kn<=0)return;
+  let lambda=-(vn-target)/kn;
+  const old=c.nImp||0;c.nImp=Math.max(0,old+lambda);lambda=c.nImp-old;
+  applyImpulse(c.a,c.point,-lambda*c.nx,-lambda*c.ny);
+  applyImpulse(c.b,c.point,lambda*c.nx,lambda*c.ny);
+  // friction
+  const tx=-c.ny,ty=c.nx;
+  const va2=pointVel(c.a,c.point),vb2=pointVel(c.b,c.point);
+  const vt=(vb2.x-va2.x)*tx+(vb2.y-va2.y)*ty;
+  const kt=effMass(c.a,c.b,c.point,tx,ty);if(kt<=0)return;
+  let lt=-vt/kt;const maxF=c.mu*c.nImp;
+  const oldT=c.tImp||0;c.tImp=clamp(oldT+lt,-maxF,maxF);lt=c.tImp-oldT;
+  applyImpulse(c.a,c.point,-lt*tx,-lt*ty);
+  applyImpulse(c.b,c.point,lt*tx,lt*ty);
+}
+function constraintPoint(cp){
+  if(!cp.body)return{x:cp.x,y:cp.y};
+  return localToWorld(cp.body,cp.lx||0,cp.ly||0);
+}
+function solveConstraint(con,dt){
+  if(con.type==="pin"){
+    const b=con.body;if(!b||b.static)return;
+    const p=localToWorld(b,con.lx,con.ly);
+    const v=pointVel(b,p);
+    const rx=p.x-b.x,ry=p.y-b.y;
+    const ex=con.x-p.x,ey=con.y-p.y;
+    const tx=v.x-0.25/dt*ex,ty=v.y-0.25/dt*ey;
+    const kxx=b.invM+b.invI*ry*ry,kyy=b.invM+b.invI*rx*rx,kxy=-b.invI*rx*ry;
+    const det=kxx*kyy-kxy*kxy;if(Math.abs(det)<1e-12)return;
+    const jx=-(kyy*tx-kxy*ty)/det,jy=-(-kxy*tx+kxx*ty)/det;
+    applyImpulse(b,p,jx,jy);
+    con.tension=(con.tension||0)+Math.hypot(jx,jy)/dt;
+  }else if(con.type==="distance"){
+    const pa=constraintPoint(con.a),pb=constraintPoint(con.b);
+    let dx=pb.x-pa.x,dy=pb.y-pa.y;const d=Math.hypot(dx,dy)||1e-9;dx/=d;dy/=d;
+    const C=d-con.length;if(C<-0.02)return;
+    const va=pointVel(con.a.body,pa),vb=pointVel(con.b.body,pb);
+    const vn=(vb.x-va.x)*dx+(vb.y-va.y)*dy;
+    const bias=0.2/dt*Math.max(C,0);
+    const k=effMass(con.a.body,con.b.body,pa,dx,dy)+0; // approx: use pa for a, pb separately below
+    let kk=(con.a.body?con.a.body.invM:0)+(con.b.body?con.b.body.invM:0);
+    if(con.a.body&&!con.a.body.static){const rn=cross(pa.x-con.a.body.x,pa.y-con.a.body.y,dx,dy);kk+=rn*rn*con.a.body.invI;}
+    if(con.b.body&&!con.b.body.static){const rn=cross(pb.x-con.b.body.x,pb.y-con.b.body.y,dx,dy);kk+=rn*rn*con.b.body.invI;}
+    if(kk<=0)return;
+    const lambda=Math.max(0,(vn+bias)/kk);
+    applyImpulse(con.a.body,pa,lambda*dx,lambda*dy);
+    applyImpulse(con.b.body,pb,-lambda*dx,-lambda*dy);
+    con.tension=(con.tension||0)+lambda/dt;
+  }else if(con.type==="rope"){
+    const pts=con.points.map(constraintPoint);
+    let total=0;const dirs=[];
+    for(let i=0;i<pts.length-1;i++){const dx=pts[i+1].x-pts[i].x,dy=pts[i+1].y-pts[i].y;
+      const d=Math.hypot(dx,dy)||1e-9;total+=d;dirs.push({x:dx/d,y:dy/d});}
+    const C=total-con.length;
+    if(C<-0.02)return;
+    const grads=pts.map((p,i)=>{
+      let gx=0,gy=0;
+      if(i>0){gx+=dirs[i-1].x;gy+=dirs[i-1].y;}
+      if(i<dirs.length){gx-=dirs[i].x;gy-=dirs[i].y;}
+      return{x:gx,y:gy};
+    });
+    let jv=0,k=0;
+    pts.forEach((p,i)=>{const b=con.points[i].body,g=grads[i];
+      const v=pointVel(b,p);jv+=g.x*v.x+g.y*v.y;
+      if(b&&!b.static){k+=b.invM*(g.x*g.x+g.y*g.y);
+        const rn=cross(p.x-b.x,p.y-b.y,g.x,g.y);k+=rn*rn*b.invI;}});
+    if(k<=0)return;
+    const bias=0.2/dt*Math.max(C,0);
+    const lambda=Math.max(0,(jv+bias)/k);
+    pts.forEach((p,i)=>{const g=grads[i];
+      applyImpulse(con.points[i].body,p,-lambda*g.x,-lambda*g.y);});
+    con.tension=(con.tension||0)+lambda/dt;
+  }
+}
+function positionalFix(world){
+  for(const con of world.constraints){
+    if(con.type==="pin"&&con.body&&!con.body.static){
+      const p=localToWorld(con.body,con.lx,con.ly);
+      con.body.x+=con.x-p.x;con.body.y+=con.y-p.y;
+    }else if(con.type==="distance"){
+      const pa=constraintPoint(con.a),pb=constraintPoint(con.b);
+      let dx=pb.x-pa.x,dy=pb.y-pa.y;const d=Math.hypot(dx,dy)||1e-9;
+      const C=d-con.length;if(C<=0)continue;dx/=d;dy/=d;
+      const ima=con.a.body?con.a.body.invM:0,imb=con.b.body?con.b.body.invM:0;
+      const s=ima+imb;if(!s)continue;
+      if(con.a.body&&!con.a.body.static){con.a.body.x+=dx*C*ima/s;con.a.body.y+=dy*C*ima/s;}
+      if(con.b.body&&!con.b.body.static){con.b.body.x-=dx*C*imb/s;con.b.body.y-=dy*C*imb/s;}
+    }else if(con.type==="rope"){
+      const pts=con.points.map(constraintPoint);
+      let total=0;const dirs=[];
+      for(let i=0;i<pts.length-1;i++){const dx=pts[i+1].x-pts[i].x,dy=pts[i+1].y-pts[i].y;
+        const d=Math.hypot(dx,dy)||1e-9;total+=d;dirs.push({x:dx/d,y:dy/d});}
+      const C=total-con.length;if(C<=0)continue;
+      const grads=pts.map((p,i)=>{let gx=0,gy=0;
+        if(i>0){gx+=dirs[i-1].x;gy+=dirs[i-1].y;}
+        if(i<dirs.length){gx-=dirs[i].x;gy-=dirs[i].y;}
+        return{x:gx,y:gy};});
+      let k=0;grads.forEach((g,i)=>{const b=con.points[i].body;
+        if(b&&!b.static)k+=b.invM*(g.x*g.x+g.y*g.y);});
+      if(k<=0)continue;
+      pts.forEach((p,i)=>{const b=con.points[i].body,g=grads[i];
+        if(b&&!b.static){b.x-=C*g.x*b.invM/k;b.y-=C*g.y*b.invM/k;}});
+    }
+  }
+}
+function stepWorld(world,dt,forces){
+  // forces: [{body,fx,fy,px,py}] applied this step
+  for(const b of world.bodies){
+    if(b.static)continue;
+    b.vy-=world.gravity*dt;
+    if(world.wind){const area=b.type==="circle"?Math.PI*b.r*b.r:b.w*b.h;
+      b.vx+=world.wind*area/Math.max(b.m,1)*18*dt;}
+    const damp=Math.exp(-0.06*dt);b.vx*=damp;b.vy*=damp;b.av*=Math.exp(-0.2*dt);
+  }
+  if(forces)for(const f of forces){
+    if(!f.body||f.body.static)continue;
+    f.body.vx+=f.fx*f.body.invM*dt;f.body.vy+=f.fy*f.body.invM*dt;
+    if(f.px!==undefined)f.body.av+=f.body.invI*cross(f.px-f.body.x,f.py-f.body.y,f.fx,f.fy)*dt;
+  }
+  for(const con of world.constraints)con.tension=0;
+  const contacts=[];
+  for(let i=0;i<world.bodies.length;i++)for(let j=i+1;j<world.bodies.length;j++){
+    const a=world.bodies[i],b=world.bodies[j];
+    if(a.static&&b.static)continue;
+    const dx=b.x-a.x,dy=b.y-a.y;
+    const ra=a.type==="circle"?a.r:Math.hypot(a.w,a.h)/2;
+    const rb=b.type==="circle"?b.r:Math.hypot(b.w,b.h)/2;
+    if(dx*dx+dy*dy>(ra+rb+0.05)**2)continue;
+    for(const c of collide(a,b)){
+      c.mu=Math.sqrt(a.friction*b.friction);
+      const va=pointVel(c.a,c.point),vb=pointVel(c.b,c.point);
+      const vn=(vb.x-va.x)*c.nx+(vb.y-va.y)*c.ny;
+      c.restTarget=vn<-1.2?-Math.min(a.rest,b.rest)*vn:0;
+      contacts.push(c);
+    }
+  }
+  for(let iter=0;iter<12;iter++){
+    for(const con of world.constraints)solveConstraint(con,dt);
+    for(const c of contacts)solveContact(c,dt);
+  }
+  for(const b of world.bodies){
+    if(b.static)continue;
+    const sp=Math.hypot(b.vx,b.vy);
+    if(sp>14){b.vx*=14/sp;b.vy*=14/sp;}
+    b.av=clamp(b.av,-12,12);
+    b.x+=b.vx*dt;b.y+=b.vy*dt;b.ang+=b.av*dt;
+    if(Math.abs(b.vx)<0.005)b.vx=0;if(Math.abs(b.vy)<0.005)b.vy=0;if(Math.abs(b.av)<0.005)b.av=0;
+  }
+  positionalFix(world);
+  world.time+=dt;
+  return contacts;
+}
+function makeWorld(){return{bodies:[],constraints:[],gravity:9.8,wind:0,time:0};}
+function addGround(w){
+  w.bodies.push(makeBody({static:true,x:6,y:-0.5,w:13,h:1,kind:"ground",friction:0.9}));
+  w.bodies.push(makeBody({static:true,x:-0.25,y:4,w:0.5,h:9,kind:"wall",friction:0.4}));
+  w.bodies.push(makeBody({static:true,x:12.25,y:4,w:0.5,h:9,kind:"wall",friction:0.4}));
+}
+function ropeLengthOf(points){
+  const pts=points.map(constraintPoint);let t=0;
+  for(let i=0;i<pts.length-1;i++)t+=Math.hypot(pts[i+1].x-pts[i].x,pts[i+1].y-pts[i].y);
+  return t;
+}
+/*PURE-PHYSICS-END*/
+/*PURE-SCENES*/
+function buildCrane(){
+  const w=makeWorld();addGround(w);
+  const platform=makeBody({static:true,x:10.1,y:0.5,w:2.6,h:1,kind:"platform",color:"#8a97a5",friction:0.8});
+  const wall=makeBody({static:true,x:8.15,y:1.1,w:0.35,h:2.2,kind:"obstacle",color:"#b08968",friction:0.7});
+  w.bodies.push(platform,wall);
+  const crate1=makeBody({x:2.3,y:0.46,w:0.9,h:0.9,m:30,kind:"crate",label:"30kg",color:"#d9a05b"});
+  const crate2=makeBody({x:3.35,y:0.46,w:0.9,h:0.9,m:30,kind:"crate",label:"30kg",color:"#d9a05b"});
+  const safe=makeBody({x:4.75,y:0.56,w:1.1,h:1.1,m:120,kind:"safe",label:"120kg",color:"#5b6b7a",friction:0.7});
+  const beam=makeBody({x:6.65,y:0.16,w:2.6,h:0.28,m:40,kind:"beam",label:"40kg",color:"#a9743f"});
+  const hook=makeBody({type:"circle",x:2.3,y:5.6,r:0.18,m:8,kind:"hook",color:"#333",friction:0.3});
+  w.bodies.push(crate1,crate2,safe,beam,hook);
+  const st={mode:"crane",world:w,trolleyX:2.3,jibY:7.35,winchLen:1.75,hook,
+    loads:[crate1,crate2,safe,beam],crates:[crate1,crate2],attached:null,slings:[],
+    missionDone:false,missionText:"ミッション：箱を1つ、右の台の上に乗せよう。壁を越えるには高く吊って、振り子を落ち着かせてね。"};
+  st.winch={type:"distance",a:{body:null,x:st.trolleyX,y:st.jibY},b:{body:hook,lx:0,ly:0.15},length:st.winchLen,tension:0};
+  w.constraints.push(st.winch);
+  return st;
+}
+function craneGrab(st){
+  if(st.attached){
+    st.world.constraints=st.world.constraints.filter(c=>!st.slings.includes(c));
+    st.slings=[];st.attached=null;return "released";
+  }
+  let best=null,bd=1.15;
+  for(const load of st.loads){
+    const top=localToWorld(load,0,load.h/2);
+    const d=Math.hypot(top.x-st.hook.x,top.y-st.hook.y);
+    if(d<bd){bd=d;best=load;}
+  }
+  if(!best)return "none";
+  st.attached=best;
+  const hw=Math.min(best.w/2-0.08,0.55);
+  for(const lx of[-hw,hw]){
+    const top=localToWorld(best,lx,best.h/2);
+    const len=Math.max(0.35,Math.hypot(top.x-st.hook.x,top.y-st.hook.y));
+    const con={type:"distance",a:{body:st.hook,lx:0,ly:-0.1},b:{body:best,lx,ly:best.h/2},length:len,tension:0};
+    st.slings.push(con);st.world.constraints.push(con);
+  }
+  return "grabbed";
+}
+function craneStep(st,dt,input){
+  st.trolleyX=clamp(st.trolleyX+(input.trolley||0)*1.7*dt,1.6,11.2);
+  st.winchLen=clamp(st.winchLen+(input.winch||0)*1.35*dt,0.75,6.9);
+  st.winch.a.x=st.trolleyX;st.winch.a.y=st.jibY;st.winch.length=st.winchLen;
+  stepWorld(st.world,dt,input.forces);
+  if(!st.missionDone){
+    const ok=st.crates.some(c=>c.x>8.8&&c.x<11.4&&c.y>1.25&&c.y<2.2&&Math.abs(c.vx)<0.35&&Math.abs(c.vy)<0.35&&st.attached!==c);
+    if(ok)st.missionDone=true;
+  }
+}
+function buildLever(pinOffset){
+  pinOffset=pinOffset||0;
+  const w=makeWorld();addGround(w);
+  const anchor={x:6+pinOffset,y:1.12};
+  const fulcrum=makeBody({static:true,x:anchor.x,y:0.55,w:0.7,h:1.1,kind:"fulcrum",color:"#8a97a5",friction:0.8});
+  w.bodies.push(fulcrum);
+  const plank=makeBody({x:6,y:1.26,w:6.6,h:0.24,m:25,kind:"plank",label:"板25kg",color:"#b07a45",friction:0.7});
+  w.bodies.push(plank);
+  w.constraints.push({type:"pin",body:plank,lx:pinOffset,ly:-0.12,x:anchor.x,y:anchor.y,tension:0});
+  const rock=makeBody({x:3.55,y:1.86,w:1.05,h:0.95,m:80,kind:"rock",label:"岩80kg",color:"#7d8590",friction:0.95});
+  w.bodies.push(rock);
+  const weights=[];
+  const specs=[[8.6,10],[9.5,20],[10.4,20],[11.3,40]];
+  for(const [x,m] of specs){
+    const s=0.34+Math.sqrt(m)*0.055;
+    const b=makeBody({x,y:s/2+0.02,w:s,h:s,m,kind:"weight",label:m+"kg",color:"#4a6fa5",friction:0.7});
+    weights.push(b);w.bodies.push(b);
+  }
+  return{mode:"lever",world:w,plank,rock,weights,pinOffset,anchor,missionDone:false,
+    missionText:"ミッション：おもりを板の右側に乗せて、岩を持ち上げよう（岩の中心が線より上へ）。支点を岩に近づけると軽い力で持ち上がるよ。"};
+}
+function leverStep(st,dt,input){
+  stepWorld(st.world,dt,input.forces);
+  if(!st.missionDone&&st.rock.y>1.95&&st.plank.ang<-0.06)st.missionDone=true;
+}
+function buildPulley(rig){
+  rig=rig||4;
+  const w=makeWorld();addGround(w);
+  const safe=makeBody({x:4.5,y:0.56,w:1.1,h:1.1,m:120,kind:"safe",label:"金庫120kg",color:"#5b6b7a",friction:0.7});
+  const block=makeBody({x:4.5,y:1.75,w:0.85,h:0.3,m:6,kind:"block",label:"動滑車",color:"#c94f4f",friction:0.4});
+  const handle=makeBody({type:"circle",x:6.3,y:6.0,r:0.24,m:5,kind:"handle",label:"引く",color:"#e0a100",dragCap:500});
+  w.bodies.push(safe,block,handle);
+  for(const lx of[-0.4,0.4]){
+    const top=localToWorld(safe,lx,0.55),bp=localToWorld(block,lx,-0.15);
+    w.constraints.push({type:"distance",a:{body:block,lx,ly:-0.15},b:{body:safe,lx,ly:0.55},
+      length:Math.hypot(top.x-bp.x,top.y-bp.y),tension:0});
+  }
+  const fixedY=7.0;
+  let points,fixedPulleys=[];
+  if(rig===1){
+    fixedPulleys=[{x:4.5,y:fixedY}];
+    points=[{body:handle,lx:0,ly:0.1},{body:null,x:4.5,y:fixedY},{body:block,lx:0,ly:0.15}];
+  }else if(rig===2){
+    fixedPulleys=[{x:5.15,y:fixedY}];
+    points=[{body:null,x:3.85,y:fixedY},{body:block,lx:0,ly:0.15},{body:null,x:5.15,y:fixedY},{body:handle,lx:0,ly:0.1}];
+  }else{
+    fixedPulleys=[{x:4.45,y:fixedY},{x:5.2,y:fixedY}];
+    points=[{body:null,x:3.7,y:fixedY},{body:block,lx:-0.32,ly:0.15},{body:null,x:4.45,y:fixedY},
+      {body:block,lx:0.32,ly:0.15},{body:null,x:5.2,y:fixedY},{body:handle,lx:0,ly:0.1}];
+  }
+  const rope={type:"rope",points,length:ropeLengthOf(points)+0.02,tension:0};
+  w.constraints.push(rope);
+  return{mode:"pulley",world:w,safe,block,handle,rig,rope,fixedPulleys,missionDone:false,
+    missionText:"ミッション：金庫（120kg）を持ち上げよう。引く力は最大500N。ロープ"+rig+"本だと、必要な力は約"+Math.round(120*9.8/rig)+"N。"};
+}
+function pulleyStep(st,dt,input){
+  const forces=[...(input.forces||[])];
+  if(input.pull)forces.push({body:st.handle,fx:0,fy:-500});
+  // a person pulling a rope damps the handle; keeps the pull quasi-static
+  const hd=Math.exp(-0.8*dt);st.handle.vx*=hd;st.handle.vy*=hd;
+  if(input.pull&&st.handle.vy<-0.9)st.handle.vy=-0.9; // arm speed limit
+  const sd=Math.exp(-0.35*dt);st.safe.vx*=sd;st.safe.av*=sd;st.block.av*=sd;
+  stepWorld(st.world,dt,forces);
+  if(!st.missionDone&&st.safe.y-st.safe.h/2>1.15)st.missionDone=true;
+}
+function spawnBody(st,kind){
+  const x=5.4+Math.random()*1.2,y=6.4;
+  let b;
+  if(kind==="crate")b=makeBody({x,y,w:0.85,h:0.85,m:25,kind,label:"25kg",color:"#d9a05b",spawned:true});
+  else if(kind==="barrel")b=makeBody({type:"circle",x,y,r:0.42,m:35,kind,label:"35kg",color:"#4f7fa8",spawned:true,friction:0.5});
+  else if(kind==="ball")b=makeBody({type:"circle",x,y,r:0.34,m:8,kind,label:"8kg",color:"#d9534f",spawned:true,friction:0.4,rest:0.45});
+  else b=makeBody({x,y,w:2.4,h:0.22,m:18,kind:"plank",label:"板18kg",color:"#b07a45",spawned:true});
+  st.world.bodies.push(b);
+  if(st.loads)st.loads.push(b);
+  return b;
+}
+/*PURE-SCENES-END*/
+/*UI*/
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+const W2S=100; // px per metre, world 12x8
+const sx=x=>x*W2S, sy=y=>(8-y)*W2S;
+let mode="crane",st=buildCrane(),rig=4,paused=false,slow=false;
+let keys={},held={},drag=null,spawnedStack=[],celebrated=false,smoothT=0;
+const $=id=>document.getElementById(id);
+function setMode(m){
+  mode=m;celebrated=false;smoothT=0;spawnedStack=[];drag=null;
+  st=m==="crane"?buildCrane():m==="lever"?buildLever(parseFloat($("fulcrum").value)):buildPulley(rig);
+  st.world.gravity=parseFloat($("gravity").value);st.world.wind=parseFloat($("wind").value);
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));
+  $("craneCtl").hidden=m!=="crane";$("leverCtl").hidden=m!=="lever";$("pulleyCtl").hidden=m!=="pulley";
+  $("mission").textContent=st.missionText;
+}
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+document.querySelectorAll("[data-rig]").forEach(b=>b.onclick=()=>{
+  rig=parseInt(b.dataset.rig);
+  document.querySelectorAll("[data-rig]").forEach(x=>x.classList.toggle("on",x===b));
+  setMode("pulley");
+});
+document.querySelectorAll("[data-spawn]").forEach(b=>b.onclick=()=>{spawnedStack.push(spawnBody(st,b.dataset.spawn));});
+$("undoSpawn").onclick=()=>{const b=spawnedStack.pop();if(!b)return;
+  st.world.bodies=st.world.bodies.filter(x=>x!==b);
+  if(st.loads)st.loads=st.loads.filter(x=>x!==b);
+  if(st.attached===b)craneGrab(st);};
+$("reset").onclick=()=>setMode(mode);
+$("pause").onclick=e=>{paused=!paused;e.target.textContent=paused?"▶ 再開":"⏸ 一時停止";e.target.classList.toggle("on",paused);};
+$("slow").onclick=e=>{slow=!slow;e.target.classList.toggle("on",slow);};
+$("grab").onclick=()=>{if(mode==="crane")craneGrab(st);};
+$("fulcrum").oninput=e=>{$("fulcrumVal").textContent=(parseFloat(e.target.value)>=0?"右":"左")+Math.abs(parseFloat(e.target.value)).toFixed(1)+"m";};
+$("fulcrum").onchange=()=>{if(mode==="lever")setMode("lever");};
+$("gravity").oninput=e=>{st.world.gravity=parseFloat(e.target.value);$("gravityVal").textContent=st.world.gravity.toFixed(1)+" m/s²";};
+$("wind").oninput=e=>{st.world.wind=parseFloat(e.target.value);$("windVal").textContent=st.world.wind.toFixed(1);};
+for(const [id,name] of[["trolleyL","trolleyL"],["trolleyR","trolleyR"],["winchUp","winchUp"],["winchDn","winchDn"],["pull","pull"]]){
+  const el=$(id);
+  el.addEventListener("pointerdown",e=>{e.preventDefault();held[name]=true;});
+  for(const ev of["pointerup","pointerleave","pointercancel"])el.addEventListener(ev,()=>held[name]=false);
+}
+addEventListener("keydown",e=>{
+  keys[e.key.toLowerCase()]=true;
+  if(e.key===" "){e.preventDefault();if(mode==="crane"&&!e.repeat)craneGrab(st);}
+});
+addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+function pointerWorld(e){
+  const r=cv.getBoundingClientRect();
+  return{x:(e.clientX-r.left)/r.width*12,y:8-(e.clientY-r.top)/r.height*8};
+}
+cv.addEventListener("pointerdown",e=>{
+  const p=pointerWorld(e);
+  let best=null,bd=1e9;
+  for(const b of st.world.bodies){
+    if(b.static)continue;
+    const l=worldToLocal(b,p.x,p.y);
+    const inside=b.type==="circle"?Math.hypot(l.x,l.y)<b.r+0.15:Math.abs(l.x)<b.w/2+0.12&&Math.abs(l.y)<b.h/2+0.12;
+    const d=Math.hypot(b.x-p.x,b.y-p.y);
+    if(inside&&d<bd){bd=d;best=b;}
+  }
+  if(best){drag={body:best,target:p};cv.setPointerCapture(e.pointerId);}
+});
+cv.addEventListener("pointermove",e=>{if(drag)drag.target=pointerWorld(e);});
+for(const ev of["pointerup","pointercancel"])cv.addEventListener(ev,()=>drag=null);
+function dragForces(){
+  if(!drag)return[];
+  const b=drag.body;
+  const cap=b.dragCap||Math.max(600,b.m*35);
+  let fx=(drag.target.x-b.x)*b.m*22-b.vx*b.m*4;
+  let fy=(drag.target.y-b.y)*b.m*22-b.vy*b.m*4;
+  const f=Math.hypot(fx,fy);
+  if(f>cap){fx*=cap/f;fy*=cap/f;}
+  return[{body:b,fx,fy}];
+}
+let acc=0,last=performance.now(),readTimer=0;
+function frame(now){
+  requestAnimationFrame(frame);
+  let elapsed=Math.min(0.05,(now-last)/1000);last=now;
+  if(paused){draw();return;}
+  acc+=elapsed*(slow?0.3:1);
+  const dt=1/120;let n=0;
+  while(acc>=dt&&n<10){
+    const forces=dragForces();
+    if(mode==="crane"){
+      const trolley=(held.trolleyR||keys.d?1:0)-(held.trolleyL||keys.a?1:0);
+      const winch=(held.winchDn||keys.s?1:0)-(held.winchUp||keys.w?1:0);
+      craneStep(st,dt,{trolley,winch,forces});
+    }else if(mode==="lever")leverStep(st,dt,{forces});
+    else pulleyStep(st,dt,{pull:!!held.pull,forces});
+    acc-=dt;n++;
+  }
+  if(st.missionDone&&!celebrated){
+    celebrated=true;
+    $("mission").textContent="🎉 ミッションクリア！ "+st.missionText.replace(/^ミッション：/,"");
+  }
+  draw();
+  readTimer+=elapsed;
+  if(readTimer>0.25){readTimer=0;updateReadout();}
+}
+function updateReadout(){
+  let lines=[];
+  if(mode==="crane"){
+    smoothT=smoothT*0.65+st.winch.tension*0.35;
+    lines.push("ロープ張力：<b>"+Math.round(smoothT)+" N</b>（"+(smoothT/9.8).toFixed(0)+"kgf）"+
+      (st.attached?"　吊り荷："+st.attached.label:"　吊り荷：なし"));
+    lines.push("トロリー位置 "+st.trolleyX.toFixed(1)+"m　ロープ長 "+st.winchLen.toFixed(1)+"m　フック高さ "+st.hook.y.toFixed(1)+"m");
+    if(smoothT>2600)lines.push("⚠️ 張力が大きい！急な巻き上げ・振り子で荷重が増えてるよ。");
+  }else if(mode==="lever"){
+    const deg=st.plank.ang*180/Math.PI;
+    lines.push("板の角度：<b>"+deg.toFixed(1)+"°</b>　岩の高さ "+st.rock.y.toFixed(2)+"m（線は1.95m）");
+    lines.push("支点から岩まで "+(st.anchor.x-st.rock.x).toFixed(1)+"m。てこの原理：力×距離 が釣り合うと動くよ。");
+  }else{
+    smoothT=smoothT*0.65+st.rope.tension*0.35;
+    lines.push("ロープ張力：<b>"+Math.round(smoothT)+" N</b>　金庫の底の高さ "+Math.max(0,st.safe.y-st.safe.h/2).toFixed(2)+"m（目標1.15m）");
+    lines.push("ロープ"+st.rig+"本：引く力は約1/"+st.rig+"、その代わり引く距離は約"+st.rig+"倍。");
+  }
+  $("readout").innerHTML=lines.join("<br>");
+}
+function line(x1,y1,x2,y2,color,width){
+  ctx.strokeStyle=color;ctx.lineWidth=width||3;ctx.beginPath();
+  ctx.moveTo(sx(x1),sy(y1));ctx.lineTo(sx(x2),sy(y2));ctx.stroke();
+}
+function drawBody(b){
+  ctx.save();ctx.translate(sx(b.x),sy(b.y));ctx.rotate(-b.ang);
+  ctx.fillStyle=b.color;ctx.strokeStyle="rgba(20,30,40,.55)";ctx.lineWidth=2;
+  if(b.type==="circle"){
+    ctx.beginPath();ctx.arc(0,0,b.r*W2S,0,7);ctx.fill();ctx.stroke();
+    line(0,0,0,0);ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(b.r*W2S,0);ctx.stroke();
+  }else{
+    const w=b.w*W2S,h=b.h*W2S;
+    ctx.beginPath();
+    if(b.kind==="rock"){
+      const pts=[[-0.5,0.5],[-0.42,-0.1],[-0.15,-0.5],[0.25,-0.42],[0.5,-0.05],[0.42,0.5]];
+      pts.forEach(([px,py],i)=>i?ctx.lineTo(px*w,py*h):ctx.moveTo(px*w,py*h));
+      ctx.closePath();
+    }else ctx.rect(-w/2,-h/2,w,h);
+    ctx.fill();ctx.stroke();
+    if(b.kind==="crate"){ctx.beginPath();ctx.moveTo(-w/2,-h/2);ctx.lineTo(w/2,h/2);
+      ctx.moveTo(w/2,-h/2);ctx.lineTo(-w/2,h/2);ctx.stroke();}
+    if(b.kind==="safe"){ctx.strokeRect(-w/2+8,-h/2+8,w-16,h-16);
+      ctx.beginPath();ctx.arc(0,0,13,0,7);ctx.stroke();}
+  }
+  ctx.restore();
+  if(b.label){
+    ctx.fillStyle="#fff";ctx.strokeStyle="rgba(0,0,0,.6)";ctx.lineWidth=3;
+    ctx.font="bold 17px system-ui";ctx.textAlign="center";
+    ctx.strokeText(b.label,sx(b.x),sy(b.y)+6);ctx.fillText(b.label,sx(b.x),sy(b.y)+6);
+  }
+}
+function draw(){
+  ctx.clearRect(0,0,1200,800);
+  const grad=ctx.createLinearGradient(0,0,0,800);
+  grad.addColorStop(0,"#a8d8f5");grad.addColorStop(1,"#e6f4fc");
+  ctx.fillStyle=grad;ctx.fillRect(0,0,1200,800);
+  // height grid
+  ctx.strokeStyle="rgba(90,130,170,.25)";ctx.lineWidth=1;ctx.fillStyle="rgba(50,80,110,.7)";
+  ctx.font="13px system-ui";ctx.textAlign="left";
+  for(let y=1;y<8;y++){ctx.beginPath();ctx.moveTo(0,sy(y));ctx.lineTo(1200,sy(y));ctx.stroke();ctx.fillText(y+"m",6,sy(y)-4);}
+  // ground
+  ctx.fillStyle="#8a6f4d";ctx.fillRect(0,sy(0),1200,800-sy(0));
+  ctx.fillStyle="#6f9e57";ctx.fillRect(0,sy(0),1200,10);
+  if(mode==="crane"){
+    // target zone
+    ctx.fillStyle="rgba(80,200,120,.35)";ctx.fillRect(sx(8.8),sy(2.2),sx(11.4)-sx(8.8),sy(1.0)-sy(2.2));
+    ctx.fillStyle="#1d6b3a";ctx.font="bold 18px system-ui";ctx.textAlign="center";
+    ctx.fillText("ここに置こう",sx(10.1),sy(2.35));
+    // tower + jib
+    ctx.strokeStyle="#e0a100";ctx.lineWidth=10;
+    ctx.beginPath();ctx.moveTo(sx(1.2),sy(0));ctx.lineTo(sx(1.2),sy(7.6));ctx.stroke();
+    ctx.beginPath();ctx.moveTo(sx(0.7),sy(7.35));ctx.lineTo(sx(11.4),sy(7.35));ctx.stroke();
+    ctx.lineWidth=3;ctx.strokeStyle="#b57f00";
+    for(let y=0.5;y<7.3;y+=0.7){ctx.beginPath();ctx.moveTo(sx(0.95),sy(y));ctx.lineTo(sx(1.45),sy(y+0.7));ctx.stroke();}
+    line(1.2,7.6,11.4,7.35,"#8a6d00",2);line(1.2,7.6,0.7,7.35,"#8a6d00",2);
+    // trolley
+    ctx.fillStyle="#333";ctx.fillRect(sx(st.trolleyX)-22,sy(7.35)-12,44,24);
+  }
+  if(mode==="lever"){
+    ctx.strokeStyle="#d9534f";ctx.setLineDash([8,6]);ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(sx(2.2),sy(1.95));ctx.lineTo(sx(5),sy(1.95));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle="#d9534f";ctx.font="bold 17px system-ui";ctx.textAlign="center";
+    ctx.fillText("岩をここまで",sx(3.6),sy(2.25));
+    // fulcrum triangle
+    ctx.fillStyle="#8a97a5";ctx.beginPath();
+    ctx.moveTo(sx(st.anchor.x-0.45),sy(0));ctx.lineTo(sx(st.anchor.x+0.45),sy(0));
+    ctx.lineTo(sx(st.anchor.x),sy(st.anchor.y));ctx.closePath();ctx.fill();
+  }
+  if(mode==="pulley"){
+    ctx.fillStyle="#7a5a35";ctx.fillRect(sx(3.2),sy(7.45),sx(5.7)-sx(3.2),14);
+    ctx.fillRect(sx(3.25),sy(7.45),14,sy(0)-sy(7.45));
+    ctx.fillRect(sx(5.55),sy(7.45),14,sy(0)-sy(7.45));
+    ctx.strokeStyle="#d9534f";ctx.setLineDash([8,6]);ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(sx(3.4),sy(1.15));ctx.lineTo(sx(5.6),sy(1.15));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle="#d9534f";ctx.font="bold 17px system-ui";ctx.textAlign="center";
+    ctx.fillText("金庫の底をここまで",sx(4.5),sy(1.35));
+  }
+  // ropes under bodies
+  for(const con of st.world.constraints){
+    if(con.type==="distance"){
+      const pa=constraintPoint(con.a),pb=constraintPoint(con.b);
+      const d=Math.hypot(pb.x-pa.x,pb.y-pa.y);
+      line(pa.x,pa.y,pb.x,pb.y,d>con.length+0.03?"#222":"rgba(40,40,40,.35)",3);
+    }else if(con.type==="rope"){
+      const pts=con.points.map(constraintPoint);
+      ctx.strokeStyle="#222";ctx.lineWidth=3;ctx.beginPath();
+      pts.forEach((p,i)=>i?ctx.lineTo(sx(p.x),sy(p.y)):ctx.moveTo(sx(p.x),sy(p.y)));
+      ctx.stroke();
+    }
+  }
+  if(mode==="pulley"){
+    for(const p of st.fixedPulleys){
+      ctx.fillStyle="#444";ctx.beginPath();ctx.arc(sx(p.x),sy(p.y),17,0,7);ctx.fill();
+      ctx.fillStyle="#bbb";ctx.beginPath();ctx.arc(sx(p.x),sy(p.y),6,0,7);ctx.fill();
+    }
+  }
+  for(const b of st.world.bodies){
+    if(b.kind==="ground"||b.kind==="wall")continue;
+    if(b.kind==="fulcrum")continue;
+    drawBody(b);
+  }
+  if(mode==="crane"){
+    // hook shape
+    ctx.strokeStyle="#222";ctx.lineWidth=5;ctx.beginPath();
+    ctx.arc(sx(st.hook.x),sy(st.hook.y)-4,15,Math.PI*0.1,Math.PI*1.25);ctx.stroke();
+    if(!st.attached){
+      ctx.fillStyle="rgba(30,50,70,.75)";ctx.font="bold 16px system-ui";ctx.textAlign="center";
+      ctx.fillText("荷物の上にフックを合わせて「つかむ」",sx(5.6),sy(6.85));
+    }
+  }
+  if(drag)line(drag.body.x,drag.body.y,drag.target.x,drag.target.y,"rgba(220,60,60,.7)",3);
+}
+$("fulcrumVal").textContent="中央";
+$("gravityVal").textContent="9.8 m/s²";$("windVal").textContent="0.0";
+setMode("crane");
+requestAnimationFrame(frame);
+/*UI-END*/
+</script>
+</body></html>
