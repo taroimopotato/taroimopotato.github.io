@@ -80,7 +80,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <canvas id="view3d" aria-label="3D走行ビュー"></canvas>
 <button id="rotateHint" type="button">📱 横画面で操作する</button>
 
-<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-18（油圧ブレーキ・掘削応答修正版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 46° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
+<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-18（地盤剛性・姿勢安定化版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 45.5° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
 
 <div class="hud" id="statsHud">
 <div class="stat"><span>走行速度 Vx / Vy</span><b id="stSpeed">0.00 / 0.00 m/s</b></div>
@@ -108,6 +108,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <div class="row"><label>油圧圧力</label><input id="hydPressure" type="range" min="5" max="38" step="0.5" value="35"><output id="hydPressureOut">35.0 MPa</output></div>
 <div class="row"><label>ポンプ流量</label><input id="hydFlow" type="range" min="50" max="429" step="1" value="429"><output id="hydFlowOut">429 L/min</output></div>
 <div class="row"><label>フロント慣性</label><input id="inertiaScale" type="range" min="0" max="2" step="0.05" value="1"><output id="inertiaOut">1.00×</output></div>
+<div class="row"><label>地盤の固さ</label><input id="groundStiff" type="range" min="0.5" max="5" step="0.1" value="2"><output id="groundStiffOut">2.00×</output></div>
 <div class="row"><label>トルク上限/側</label><input id="torqueMax" type="range" min="6" max="32" step="0.5" value="20"><output id="torqueOut">20.0 kN·m</output></div>
 <div class="row"><label>カメラ距離</label><input id="camDist" type="range" min="7" max="18" step="0.5" value="13"><output id="camDistOut">13.0 m</output></div>
 <div class="row"><label>カメラ高さ</label><input id="camHeight" type="range" min="2.5" max="10" step="0.5" value="5.5"><output id="camHeightOut">5.5 m</output></div>
@@ -116,7 +117,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <div class="note" id="padInfo">ゲームパッド：未接続（走行LB/LT/RB/RT、フロント左右スティック）</div>
 <div class="row"><button id="checkBtn" style="flex:1">物理チェックを実行</button></div>
 <div id="checkResult"></div>
-<div class="note">モデル：CAT 320級20.6t、接地長3.56m、ゲージ2.2m、シュー幅0.6m。フロントはブーム弦長5.74m（諸元5.7m）・アーム2.9m・バケット幅0.96m/0.80m³。接地パッチ216個、Winkler地盤（支持圧は130kPaで飽和し、掘削跡の壁際で圧力が発散しない）、楕円降伏τ、状態ベクトルm。履帯側面の色は接地圧です。掘削：地形は0.25m格子の可変高さ場（±64m範囲）で、バケット底面が食い込んだ分を削って土量（容量0.80m³）に移し、開くと落として盛ります。掘削抵抗は食い込み深さで増え、深いほどフロントが遅くなります。接地・近接中は排土せず、持ち上げて開くと速く落ちます。深い食い込みでは旋回が止まり、ブーム押し付け反力は接地圧分布へ伝わります。押し付け時はバケット接地摩擦（μ=0.55、深い食い込みでは刃先のかみ合い込みで実効0.90まで）が車体の滑りを止めます。バケットを土に挿してアーム引き込み／バケット巻き込みをすると、土のアンカー耐力・シリンダ力・配分馬力の最小値で頭打ちになる引き込み力が車体を前方へ引きます（土が崩れるとアンカー耐力は低下します）。油圧はCAT 320諸元のブーム2本120/85mm・アーム140/100mm・バケット120/85mm（内径/ロッド径）、圧力35MPa、ポンプ流量429L/minを既定とし、F=pA、v=Q/A（シリンダ速度上限400mm/s）、関節トルクは力×リンクのモーメントアームで計算します。全馬力上限は走行・旋回・フロント合計で、バケット・左右クローラ・旋回は各々全馬力の半分までです。フロント慣性は旋回・ブーム・アーム・バケットの一般化座標動力学で、各リンク質量・重心から慣性行列、重力トルク、油圧サーボトルク、土反力トルクを計算します（部品質量は合計20.6tに合わせた推定配分、慣性スライダー0で従来の即時追従）。レバーを急に離すと油圧ブレーキで急停止し、ゆっくり戻すと滑らかに止まります。フロント運動の反作用モーメントは車体ピッチ動力学へ伝わり、満杯バケットのブーム下げ急停止で前へつんのめる揺れが出ます。土は1種類のみで圧密・含水・粒状流動は簡易モデルです。</div>
+<div class="note">モデル：CAT 320級20.6t、接地長3.56m、ゲージ2.2m、シュー幅0.6m。フロントはブーム弦長5.74m（諸元5.7m）・アーム2.9m・バケット幅0.96m/0.80m³。接地パッチ216個、Winkler地盤（既定は硬めのk_w=800kPa/mで平坦地の沈下約6cm、支持圧は130kPaで飽和し掘削跡の壁際で圧力が発散しない。「地盤の固さ」でk_wを200〜2000kPa/mに調整でき、柔らかいほど沈み込みと掘削時の姿勢変化が大きくなります）、楕円降伏τ、状態ベクトルm。履帯側面の色は接地圧です。掘削：地形は0.25m格子の可変高さ場（±64m範囲）で、バケット底面が食い込んだ分を削って土量（容量0.80m³）に移し、開くと落として盛ります。掘削抵抗は食い込み深さで増え、深いほどフロントが遅くなります。接地・近接中は排土せず、持ち上げて開くと速く落ちます。深い食い込みでは旋回が止まり、ブーム押し付け反力は接地圧分布へ伝わります。押し付け時はバケット接地摩擦（μ=0.55、深い食い込みでは刃先のかみ合い込みで実効0.90まで）が車体の滑りを止めます。バケットを土に挿してアーム引き込み／バケット巻き込みをすると、土のアンカー耐力・シリンダ力・配分馬力の最小値で頭打ちになる引き込み力が車体を前方へ引きます（土が崩れるとアンカー耐力は低下します）。油圧はCAT 320諸元のブーム2本120/85mm・アーム140/100mm・バケット120/85mm（内径/ロッド径）、圧力35MPa、ポンプ流量429L/minを既定とし、F=pA、v=Q/A（シリンダ速度上限400mm/s）、関節トルクは力×リンクのモーメントアームで計算します。全馬力上限は走行・旋回・フロント合計で、バケット・左右クローラ・旋回は各々全馬力の半分までです。フロント慣性は旋回・ブーム・アーム・バケットの一般化座標動力学で、各リンク質量・重心から慣性行列、重力トルク、油圧サーボトルク、土反力トルクを計算します（部品質量は合計20.6tに合わせた推定配分、慣性スライダー0で従来の即時追従）。レバーを急に離すと油圧ブレーキで急停止し、ゆっくり戻すと滑らかに止まります。フロント運動の反作用モーメントは車体ピッチ動力学へ伝わり、満杯バケットのブーム下げ急停止で前へつんのめる揺れが出ます。土は1種類のみで圧密・含水・粒状流動は簡易モデルです。</div>
 </div>
 </details>
 
@@ -153,12 +154,20 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
-const P={mass:20600,L:3.56,gauge:2.2,shoe:0.6,cgH:1.0,rEff:0.318,kw:400000,pCap:130000,ca:4900,mu:0.20,longRatio:1.07,v0:0.02,Lc:0.55,Gmag:0.24,Gpar:0.24,tauDecay:20,inertiaYaw:42000,ns:36,nx:3};
+const P={mass:20600,L:3.56,gauge:2.2,shoe:0.6,cgH:1.0,rEff:0.318,kwBase:400000,kw:800000,pCap:130000,ca:4900,mu:0.20,longRatio:1.07,v0:0.02,Lc:0.55,Gmag:0.24,Gpar:0.24,tauDecay:20,inertiaYaw:42000,ns:36,nx:3};
 // 地盤支持圧の飽和: 掘削跡の壁際などでWinkler圧が際限なく集中しないよう、
 // p=pCap*tanh(kw*pen/pCap) とする。平均接地圧47kPaの約2.8倍を上限目安とし、
-// 壁際の土が降伏・崩れて圧力が頭打ちになる効果を表す。平坦地ではほぼ従来通り。
+// 壁際の土が降伏・崩れて圧力が頭打ちになる効果を表す。
+// 既定の地盤剛性は従来kw=400kPa/mの2倍(kw=800kPa/m)と硬めにした。
+// 2.5倍まで上げると片側履帯が縦溝に入ったときにトルク上限へ当たって
+// 進みが悪くなったため、既定は2倍に留める(スライダーでは5倍まで可)。
+// 従来は平坦地で約12cm沈み、掘削反力で接地圧重心が動くたびにピッチが
+// 大きく振れて姿勢が安定しなかったため。支持圧上限130kPaは据え置くので、
+// 掘削溝へ片側履帯が入っても圧力集中で埋まる問題は戻らない。
+// 「地盤の固さ」スライダーで0.5〜5倍(kw=200〜2000kPa/m)に調整できる。
 function bearingP(pen){return pen>0?P.pCap*Math.tanh(P.kw*pen/P.pCap):0}
 function bearingDP(pen){if(pen<=0)return 0;const t=Math.tanh(P.kw*pen/P.pCap);return P.kw*(1-t*t)}
+function setGroundStiffness(f){sim.groundStiff=clamp(f||2,0.5,5);P.kw=P.kwBase*sim.groundStiff;return sim.groundStiff;}
 const NP=2*P.ns*P.nx,dA=(P.L/P.ns)*(P.shoe/P.nx),W=P.mass*9.81;
 const patchS=new Float64Array(NP),patchY=new Float64Array(NP),patchLeft=new Uint8Array(NP);
 for(let tr=0;tr<2;tr++){const yc=(tr===0?-P.gauge/2:P.gauge/2);for(let i=0;i<P.ns;i++)for(let j=0;j<P.nx;j++){const k=(tr*P.ns+i)*P.nx+j;patchS[k]=(i+.5)*P.L/P.ns-P.L/2;patchY[k]=yc+(j+.5)*P.shoe/P.nx-P.shoe/2;patchLeft[k]=tr;}}
@@ -245,9 +254,10 @@ const sim={terrain:"hills",mode:"combined",paused:false,t:0,X:0,Y:0,psi:Math.PI/
  plane:[0,0,0],p:new Float64Array(NP),m:new Float64Array(NP*2),last:null,history:[],trail:[],testCmd:null,powerMaxKW:121,hydPressureMPa:35,hydFlowLmin:429,powerScale:{trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1},systemPower:{trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0},hydraulics:null,torqueMax:20,lastHist:-1,dragL:0,dragR:0,camDist:13,camHeight:5.5,camLag:0.45,camPsi:Math.PI/2,camPos:null,camSnap:true,camYawOffset:0,camHeightOffset:0,padDpad:{up:false,down:false,left:false,right:false},beltPhaseL:0,beltPhaseR:0,padL:0,padR:0,padConnected:false,padId:"",
  // フロント状態。swing:+左旋回[rad]、boom:ブーム起伏角[deg,+上げ]、
  // arm:ブーム先端とアームの内角[deg,大きいほど押し出し]、bucket:巻き込み角[deg,大きいほど巻き込み]
- front:{swing:0,boom:46,arm:112,bucket:85},frontVel:{swing:0,boom:0,arm:0,bucket:0},inertiaScale:1,frontDyn:null,pitchDyn:{angle:0,rate:0,moment:0},prevFrontCmd:{swing:0,boom:0,arm:0,bucket:0},brakeHold:{swing:0,boom:0,arm:0,bucket:0},brakeBoost:{swing:0,boom:0,arm:0,bucket:0},frontGroundClamp:false,bucketSoil:0,digCut:0,digSpill:0,digDump:0,digSide:0,digResistance:0,digFactor:1,digPen:0,bucketClearance:0,swingFactor:1,swingTorque:0,swingRate:0,frontReaction:0,bucketFriction:0,bucketFrictionFx:0,bucketFrictionFy:0,bucketFrictionCap:0,bucketMuEff:0,bucketSlipSpeed:0,bucketFrictionEnabled:true,anchorForce:0,anchorFx:0,anchorFy:0,anchorMoment:0,anchorCap:0,anchorSoilCap:0,anchorDemand:0,anchorSlip:0,anchorDesiredSpeed:0,anchorYield:0,anchorEnabled:true,lastTeethWorld:null,testFrontCmd:null,padFront:{swing:0,boom:0,arm:0,bucket:0},screenFront:{swing:0,boom:0,arm:0,bucket:0}};
-function resetSim(keepTerrain=true){bakeTerrain();sim.t=0;sim.X=0;sim.Y=0;sim.psi=Math.PI/2;sim.Vx=sim.Vy=sim.omega=sim.uL=sim.uR=0;sim.beltPhaseL=sim.beltPhaseR=0;sim.front={swing:0,boom:46,arm:112,bucket:85};sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.frontDyn=null;sim.pitchDyn={angle:0,rate:0,moment:0};sim.prevFrontCmd={swing:0,boom:0,arm:0,bucket:0};sim.brakeHold={swing:0,boom:0,arm:0,bucket:0};sim.brakeBoost={swing:0,boom:0,arm:0,bucket:0};sim.bucketSoil=0;sim.digCut=0;sim.digSpill=0;sim.digDump=0;sim.digSide=0;sim.digResistance=0;sim.digFactor=1;sim.digPen=0;sim.bucketClearance=0;sim.swingFactor=1;sim.swingTorque=0;sim.swingRate=0;sim.frontReaction=0;sim.bucketFriction=0;sim.bucketFrictionFx=0;sim.bucketFrictionFy=0;sim.bucketFrictionCap=0;sim.bucketMuEff=0;sim.bucketSlipSpeed=0;sim.anchorForce=0;sim.anchorFx=0;sim.anchorFy=0;sim.anchorMoment=0;sim.anchorCap=0;sim.anchorSoilCap=0;sim.anchorDemand=0;sim.anchorSlip=0;sim.anchorDesiredSpeed=0;sim.anchorYield=0;sim.systemPower={trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0};sim.powerScale={trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1};sim.hydraulics=null;sim.lastTeethWorld=null;sim.m.fill(0);sim.history.length=0;sim.trail.length=0;sim.lastHist=-1;
- sim.plane=[terrainH(0,0)-47000/P.kw,0,0];sim.camPsi=sim.psi;sim.camSnap=true;sim.camYawOffset=0;sim.camHeightOffset=0;sim.last=computeForces(0,0,true);}
+ front:{swing:0,boom:45.5,arm:112,bucket:85},frontVel:{swing:0,boom:0,arm:0,bucket:0},inertiaScale:1,groundStiff:2,frontDyn:null,pitchDyn:{angle:0,rate:0,moment:0},prevFrontCmd:{swing:0,boom:0,arm:0,bucket:0},brakeHold:{swing:0,boom:0,arm:0,bucket:0},brakeBoost:{swing:0,boom:0,arm:0,bucket:0},frontGroundClamp:false,bucketSoil:0,digCut:0,digSpill:0,digDump:0,digSide:0,digResistance:0,digFactor:1,digPen:0,bucketClearance:0,swingFactor:1,swingTorque:0,swingRate:0,frontReaction:0,bucketFriction:0,bucketFrictionFx:0,bucketFrictionFy:0,bucketFrictionCap:0,bucketMuEff:0,bucketSlipSpeed:0,bucketFrictionEnabled:true,anchorForce:0,anchorFx:0,anchorFy:0,anchorMoment:0,anchorCap:0,anchorSoilCap:0,anchorDemand:0,anchorSlip:0,anchorDesiredSpeed:0,anchorYield:0,anchorEnabled:true,lastTeethWorld:null,testFrontCmd:null,padFront:{swing:0,boom:0,arm:0,bucket:0},screenFront:{swing:0,boom:0,arm:0,bucket:0}};
+function resetSim(keepTerrain=true){bakeTerrain();sim.t=0;sim.X=0;sim.Y=0;sim.psi=Math.PI/2;sim.Vx=sim.Vy=sim.omega=sim.uL=sim.uR=0;sim.beltPhaseL=sim.beltPhaseR=0;sim.front={swing:0,boom:45.5,arm:112,bucket:85};sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.frontDyn=null;sim.pitchDyn={angle:0,rate:0,moment:0};sim.prevFrontCmd={swing:0,boom:0,arm:0,bucket:0};sim.brakeHold={swing:0,boom:0,arm:0,bucket:0};sim.brakeBoost={swing:0,boom:0,arm:0,bucket:0};sim.bucketSoil=0;sim.digCut=0;sim.digSpill=0;sim.digDump=0;sim.digSide=0;sim.digResistance=0;sim.digFactor=1;sim.digPen=0;sim.bucketClearance=0;sim.swingFactor=1;sim.swingTorque=0;sim.swingRate=0;sim.frontReaction=0;sim.bucketFriction=0;sim.bucketFrictionFx=0;sim.bucketFrictionFy=0;sim.bucketFrictionCap=0;sim.bucketMuEff=0;sim.bucketSlipSpeed=0;sim.anchorForce=0;sim.anchorFx=0;sim.anchorFy=0;sim.anchorMoment=0;sim.anchorCap=0;sim.anchorSoilCap=0;sim.anchorDemand=0;sim.anchorSlip=0;sim.anchorDesiredSpeed=0;sim.anchorYield=0;sim.systemPower={trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0};sim.powerScale={trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1};sim.hydraulics=null;sim.lastTeethWorld=null;sim.m.fill(0);sim.history.length=0;sim.trail.length=0;sim.lastHist=-1;
+ const g0=terrainGrad(0,0); // 初期平面は地形勾配に合わせる(斜面で前部だけ飽和圧になり姿勢が暴れるのを防ぐ)
+ sim.plane=[terrainH(0,0)-47000/P.kw,g0[1],-g0[0]];sim.planeBase=[...sim.plane];sim.camPsi=sim.psi;sim.camSnap=true;sim.camYawOffset=0;sim.camHeightOffset=0;sim.last=computeForces(0,0,true);}
 function solve3(A,b){const M=A.map((r,i)=>[...r,b[i]]);for(let c=0;c<3;c++){let piv=c;for(let r=c+1;r<3;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;[M[c],M[piv]]=[M[piv],M[c]];const d=M[c][c]||1e-12;for(let j=c;j<4;j++)M[c][j]/=d;for(let r=0;r<3;r++){if(r===c)continue;const f=M[r][c];for(let j=c;j<4;j++)M[r][j]-=f*M[c][j];}}return [M[0][3],M[1][3],M[2][3]]}
 function updatePressure(){
  const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
@@ -268,10 +278,19 @@ function updatePressure(){
  // 圧力重心が履帯外へ出る強い押し付けでは、後端支持として重心を履帯端で止める。
  const centroidS=clamp((Wtot*sT-Fz*sBucket)/trackForce,-1.35,1.35);
  const centroidY=clamp((Wtot*yT-Fz*yBucket)/trackForce,-1.25,1.25);
- const target=[trackForce,trackForce*centroidS,trackForce*centroidY];let z=[...sim.plane];
- for(let it=0;it<24;it++){let sums=[0,0,0],act=0;const J=[[0,0,0],[0,0,0],[0,0,0]];
-  for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);if(pen<=0)continue;act++;const p=bearingP(pen),dp=bearingDP(pen),a=[1,patchS[k],patchY[k]];for(let r=0;r<3;r++){sums[r]+=a[r]*p*dA;for(let c=0;c<3;c++)J[r][c]-=dp*dA*a[r]*a[c];}}
-  if(act<3){let mh=0;for(const h of hs)mh+=h;z[0]=mh/NP-target[0]/(P.kw*NP*dA);continue;}
+ const target=[trackForce,trackForce*centroidS,trackForce*centroidY];
+ // 初期値はピッチ動力学の振れを含まない基準平面から取る。振れ込みの平面を
+ // 次ステップの初期値にすると、硬い地盤では振れが積み上がって姿勢が暴れる。
+ let z=[...(sim.planeBase||sim.plane)];
+ for(let it=0;it<36;it++){let sums=[0,0,0],act=0;const J=[[0,0,0],[0,0,0],[0,0,0]];
+  for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);if(pen>0)act++;
+   const p=bearingP(pen),a=[1,patchS[k],patchY[k]];
+   // ヤコビアンには残留剛性の下限を入れる(準ニュートン)。支持圧が飽和した
+   // パッチでは真の微分がほぼ0になり、硬い地盤で平面の釣り合いが決まらず
+   // 圧力分布が暴れるため。釣り合い条件そのもの(残差)は真の圧力で評価する。
+   const dp=bearingDP(pen)+0.02*P.kw*Math.exp(Math.min(0,pen)/0.08);
+   for(let r=0;r<3;r++){sums[r]+=a[r]*p*dA;for(let c=0;c<3;c++)J[r][c]-=dp*dA*a[r]*a[c];}}
+  if(act<3){let mh=0;for(const h of hs)mh+=h;z=[mh/NP-target[0]/(P.kw*NP*dA),meanGF,meanGL];continue;}
   const res=sums.map((v,i)=>v-target[i]);if(Math.abs(res[0])<1e-5*W&&Math.abs(res[1])<1e-5*W&&Math.abs(res[2])<1e-5*W)break;
   const dz=solve3(J,res.map(v=>-v));z[0]+=clamp(dz[0],-0.2,0.2);z[1]+=clamp(dz[1],-0.2,0.2);z[2]+=clamp(dz[2],-0.2,0.2);
   // Winkler沈下量が大きいため、そのままでは反力でピッチが過大になる。
@@ -279,6 +298,7 @@ function updatePressure(){
   // ロールが以前の±4.3°では片側履帯が掘削溝に入ったときに車体が傾けず、
   // 反対側へ圧力が集中して動けなくなったため、ロールだけ緩めた。
   z[1]=clamp(z[1],meanGF-0.075,meanGF+0.075);z[2]=clamp(z[2],meanGL-0.16,meanGL+0.16);}
+ sim.planeBase=[...z];
  // 車体ピッチ動力学の振れ角を接地平面へ重ねる(重心まわりの回転として高さ補正)。
  // これにより前部沈下/後部浮き上がりと接地圧重心移動が出る。
  if(sim.pitchDyn){z[0]-=cg.s*sim.pitchDyn.angle;z[1]+=sim.pitchDyn.angle;}
@@ -967,7 +987,11 @@ function updatePitchDynamics(dt,qdd,bodyJac){
   moment*=sim.inertiaScale*0.70;
  }
  pd.moment=moment;
- const I=38000,k=2.2e6,c=2*0.40*Math.sqrt(k*I);
+ // 接地回転ばねはWinkler剛性に比例させる(kw=400kPa/mで2.2e6 N·m/rad)。
+ // 地盤を硬くした分だけ掘削反力でのピッチ振れが小さくなり、減衰比も
+ // 0.40→0.55へ上げてコロコロした揺れを抑える。つんのめりの前振れは
+ // 満杯・アーム押し出しで動的ピッチ約1.4°・全体で約2.4°残る。
+ const I=38000,k=2.2e6*(sim.groundStiff||2),c=2*0.55*Math.sqrt(k*I);
  const acc=(moment-k*pd.angle-c*pd.rate)/I;
  pd.rate=clamp(pd.rate+acc*dt,-1.2,1.2);
  pd.angle=clamp(pd.angle+pd.rate*dt,-0.12,0.12);
@@ -1873,17 +1897,19 @@ function zeroCommands(){setLever("left",0);setLever("right",0);}
 function syncOutputs(){
  sim.powerMaxKW=parseFloat($("powerMax").value);sim.torqueMax=parseFloat($("torqueMax").value);
  sim.hydPressureMPa=parseFloat($("hydPressure").value);sim.hydFlowLmin=parseFloat($("hydFlow").value);sim.inertiaScale=parseFloat($("inertiaScale").value);
+ setGroundStiffness(parseFloat($("groundStiff").value));
  sim.camDist=parseFloat($("camDist").value);sim.camHeight=parseFloat($("camHeight").value);sim.camLag=parseFloat($("camLag").value);
  $("powerOut").textContent=`${sim.powerMaxKW.toFixed(0)} kW (${(sim.powerMaxKW*1.3596).toFixed(0)} PS)`;
  $("torqueOut").textContent=sim.torqueMax.toFixed(1)+" kN·m";
  $("hydPressureOut").textContent=sim.hydPressureMPa.toFixed(1)+" MPa";
  $("hydFlowOut").textContent=sim.hydFlowLmin.toFixed(0)+" L/min";
  $("inertiaOut").textContent=sim.inertiaScale.toFixed(2)+"×";
+ $("groundStiffOut").textContent=sim.groundStiff.toFixed(2)+"×";
  $("camDistOut").textContent=sim.camDist.toFixed(1)+" m";
  $("camHeightOut").textContent=sim.camHeight.toFixed(1)+" m";
  $("camLagOut").textContent=sim.camLag.toFixed(2)+" s";
 }
-for(const id of["powerMax","torqueMax","hydPressure","hydFlow","inertiaScale","camDist","camHeight","camLag"])$(id).addEventListener("input",syncOutputs);
+for(const id of["powerMax","torqueMax","hydPressure","hydFlow","inertiaScale","groundStiff","camDist","camHeight","camLag"])$(id).addEventListener("input",syncOutputs);
 $("terrain").addEventListener("change",e=>{sim.terrain=e.target.value;zeroCommands();resetSim();});
 $("stopBtn").onclick=zeroCommands;
 $("resetBtn").onclick=()=>{zeroCommands();resetSim();};
@@ -1967,7 +1993,7 @@ function runValidation(){
 }
 $("checkBtn").onclick=()=>runValidation();
 window.__crawlerSim={sim,step,resetSim,runScenario,runValidation,snapshot,setTerrain:t=>{sim.terrain=t;$("terrain").value=t;resetSim();},
- setCommand:(l,r)=>{sim.testCmd=[l,r]},clearCommand:()=>sim.testCmd=null,leverState,setLever,leverValueFromClientY,updateLevers,updateCamera,drawAll,readCommand,pollGamepad,gamepadCommandFromButtons,gamepadFrontFromAxes,isoCommandFromSticks,readFrontCommand,updateFront,frontAngles,frontKinematics,FRONT_LIMITS,FRONT_SPEED,isoStickState,setIsoStick,isoStickValueFromClient,updateIsoSticks,gamepadDpadFromButtons,applyCameraInput,cameraState,cameraTouch,cameraPointerDown,cameraPointerMove,cameraPointerUp,cameraWheel,bucketLocalPoint,sceneDepths:()=>lastSceneDepths,keys,stadiumPoint,TRACK_PERIM,SHOE_PITCH,Terrains,terrainH,GRID,terrainVolume,depositSoil,bucketSoilState,bucketPenetration,carveBucket,BUCKET,bucketFrictionState,applyBucketFriction,BUCKET_FRICTION,anchorState,computeBucketAnchor,anchorSoilCap,BUCKET_ANCHOR,teethJacobian,HYDRAULICS,TRAVEL_MAX,cylAreas,cylinderLengths,hydraulicDemand,computePowerAllocation,tryLandscape,updateKeyCaps,handleOperationKeyDown,handleOperationKeyUp,OPERATION_KEYS,LINK_MASSES,bodyCenters,compositeCG,frontMassMatrix,frontDynamicsState,updatePitchDynamics,setInertiaScale:v=>{sim.inertiaScale=v;},setBucketFrictionEnabled:v=>{sim.bucketFrictionEnabled=!!v;},setBucketAnchorEnabled:v=>{sim.anchorEnabled=!!v;},setFront:f=>{Object.assign(sim.front,f);sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.lastTeethWorld=null;}};
+ setCommand:(l,r)=>{sim.testCmd=[l,r]},clearCommand:()=>sim.testCmd=null,leverState,setLever,leverValueFromClientY,updateLevers,updateCamera,drawAll,readCommand,pollGamepad,gamepadCommandFromButtons,gamepadFrontFromAxes,isoCommandFromSticks,readFrontCommand,updateFront,frontAngles,frontKinematics,FRONT_LIMITS,FRONT_SPEED,isoStickState,setIsoStick,isoStickValueFromClient,updateIsoSticks,gamepadDpadFromButtons,applyCameraInput,cameraState,cameraTouch,cameraPointerDown,cameraPointerMove,cameraPointerUp,cameraWheel,bucketLocalPoint,sceneDepths:()=>lastSceneDepths,keys,stadiumPoint,TRACK_PERIM,SHOE_PITCH,Terrains,terrainH,terrainGrad,GRID,terrainVolume,depositSoil,bucketSoilState,bucketPenetration,carveBucket,BUCKET,bucketFrictionState,applyBucketFriction,BUCKET_FRICTION,anchorState,computeBucketAnchor,anchorSoilCap,BUCKET_ANCHOR,teethJacobian,HYDRAULICS,TRAVEL_MAX,cylAreas,cylinderLengths,hydraulicDemand,computePowerAllocation,tryLandscape,updateKeyCaps,handleOperationKeyDown,handleOperationKeyUp,OPERATION_KEYS,LINK_MASSES,bodyCenters,compositeCG,frontMassMatrix,frontDynamicsState,updatePitchDynamics,setInertiaScale:v=>{sim.inertiaScale=v;},P,setGroundStiffness,groundStiffness:()=>sim.groundStiff,setBucketFrictionEnabled:v=>{sim.bucketFrictionEnabled=!!v;},setBucketAnchorEnabled:v=>{sim.anchorEnabled=!!v;},setFront:f=>{Object.assign(sim.front,f);sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.lastTeethWorld=null;}};
 syncOutputs();resetSim();
 let lastMs=performance.now(),acc=0;
 function frame(ms){requestAnimationFrame(frame);let elapsed=Math.min(0.05,(ms-lastMs)/1000);lastMs=ms;
