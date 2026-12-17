@@ -38,6 +38,10 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 .isoStick .isoLab{position:absolute;left:0;right:0;top:-22px;text-align:center;font-size:11px;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none;white-space:nowrap}
 .isoStick .isoDir{position:absolute;font-size:9.5px;color:#dcebf7;text-shadow:0 1px 3px #000;pointer-events:none;white-space:nowrap}
 #hintHud{left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:6px 10px;font-size:11.5px;color:#e7f0f8;pointer-events:none;white-space:nowrap}
+.keyCap{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 3px;margin-left:4px;border:1px solid rgba(255,255,255,.75);border-bottom-width:2px;border-radius:4px;background:rgba(8,15,24,.78);color:#fff;font-size:10.5px;font-weight:900;line-height:1;vertical-align:-3px;text-shadow:none;box-shadow:0 1px 3px rgba(0,0,0,.45)}
+.keyCap.active{background:var(--accent);border-color:#ffe0a0;color:#251703}
+#rotateHint{position:fixed;z-index:20;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);display:none;padding:8px 12px;border-radius:99px;border:1px solid rgba(255,224,160,.85);background:rgba(8,15,24,.82);color:#fff;font-size:12px;font-weight:800;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer}
+@media(orientation:portrait) and (pointer:coarse) and (max-width:700px){#rotateHint{display:block}#titleHud{top:calc(48px + env(safe-area-inset-top))}#settingsHud{top:calc(48px + env(safe-area-inset-top))}}
 @media(max-width:1100px){#statsHud{display:none}#graphsHud{width:248px}.graph canvas{height:58px}}
 @media(max-width:760px){
  #titleHud{padding:6px 8px;max-width:calc(100vw - 118px)}#titleHud h1{font-size:14px}#titleHud .build{font-size:10px}
@@ -47,14 +51,30 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
  .isoStick{width:104px;height:104px;bottom:calc(42px + env(safe-area-inset-bottom))}#isoLeft{left:calc(114px + env(safe-area-inset-left))}#isoRight{right:calc(114px + env(safe-area-inset-right))}.isoStick .isoKnob{width:44px;height:44px}
  #hintHud{bottom:calc(6px + env(safe-area-inset-bottom));font-size:10.5px;max-width:calc(100vw - 16px);overflow:hidden;text-overflow:ellipsis}
 }
-@media(max-width:560px){.lever{width:78px}#leverLeft{left:calc(8px + env(safe-area-inset-left))}#leverRight{right:calc(8px + env(safe-area-inset-right))}.lever .knob{width:56px}.isoStick{width:84px;height:84px}#isoLeft{left:calc(92px + env(safe-area-inset-left))}#isoRight{right:calc(92px + env(safe-area-inset-right))}.isoStick .isoKnob{width:38px;height:38px;font-size:11px}.isoStick .isoLab{font-size:9.5px}.isoStick .isoDir{display:none}}
+@media(max-width:560px){.lever{width:78px}#leverLeft{left:calc(8px + env(safe-area-inset-left))}#leverRight{right:calc(8px + env(safe-area-inset-right))}.lever .knob{width:56px}.isoStick{width:84px;height:84px}#isoLeft{left:calc(92px + env(safe-area-inset-left))}#isoRight{right:calc(92px + env(safe-area-inset-right))}.isoStick .isoKnob{width:38px;height:38px;font-size:11px}.isoStick .isoLab{font-size:9.5px}.isoStick .dirText{display:none}.keyCap{min-width:15px;height:15px;font-size:9.5px;margin-left:2px}}
 @media(max-height:520px){#graphsHud{top:56px;transform:none}.graph canvas{height:42px}.lever{height:164px}.note{display:none}}
+@media(orientation:landscape) and (max-height:520px){
+ #titleHud{top:calc(6px + env(safe-area-inset-top));left:calc(6px + env(safe-area-inset-left));padding:5px 7px;max-width:238px}#titleHud h1{font-size:13px}#titleHud .build{font-size:9.5px;margin-top:1px}
+ #statsHud{display:none}
+ #settingsHud{top:calc(6px + env(safe-area-inset-top));right:calc(6px + env(safe-area-inset-right));width:min(238px,calc(100vw - 12px));padding:6px 8px;max-height:calc(100vh - 12px);overflow:auto}
+ #graphsHud{left:50%;top:calc(6px + env(safe-area-inset-top));transform:translateX(-50%);width:min(372px,calc(100vw - 500px));min-width:248px;padding:5px;grid-template-columns:1fr 1fr;gap:4px}
+ .graph canvas{height:34px}.legend{font-size:8px}
+ .lever{width:92px;height:168px;bottom:calc(26px + env(safe-area-inset-bottom))}#leverLeft{left:calc(8px + env(safe-area-inset-left))}#leverRight{right:calc(8px + env(safe-area-inset-right))}.lever .knob{width:62px;height:46px}
+ .isoStick{width:104px;height:104px;bottom:calc(38px + env(safe-area-inset-bottom))}#isoLeft{left:calc(108px + env(safe-area-inset-left))}#isoRight{right:calc(108px + env(safe-area-inset-right))}.isoStick .isoKnob{width:44px;height:44px}.isoStick .isoLab{font-size:10px}.isoStick .isoDir{font-size:8.5px}
+ #hintHud{bottom:calc(4px + env(safe-area-inset-bottom));font-size:10px;max-width:calc(100vw - 16px);overflow:hidden;text-overflow:ellipsis}
+}
+@media(orientation:portrait) and (pointer:coarse) and (max-width:700px){
+ #titleHud{max-width:220px;padding:6px 7px}#titleHud h1{font-size:13px}#titleHud .build{font-size:9.5px}
+ #settingsHud{width:min(150px,calc(100vw - 16px))}#settingsHud summary{font-size:11px}
+ #graphsHud{top:178px;width:min(220px,58vw);padding:5px;gap:4px}.graph canvas{height:36px}.legend{font-size:8px}
+}
 </style>
 </head>
 <body>
 <canvas id="view3d" aria-label="3D走行ビュー"></canvas>
+<button id="rotateHint" type="button">📱 横画面で操作する</button>
 
-<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-17（掘削跡走行修正版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 46° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
+<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-18（キー表示・横画面対応版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 46° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
 
 <div class="hud" id="statsHud">
 <div class="stat"><span>走行速度 Vx / Vy</span><b id="stSpeed">0.00 / 0.00 m/s</b></div>
@@ -75,6 +95,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <option value="flat">平坦（検証用）</option>
 </select></div>
 <div class="row"><button id="resetBtn" style="flex:1">リセット (R)</button><button id="pauseBtn" style="flex:1">一時停止</button><button id="stopBtn" style="flex:1">停止</button></div>
+<div class="row"><button id="landscapeBtn" style="flex:1">📱 横画面にする（全画面）</button></div>
 <div class="row"><label>全馬力上限</label><input id="powerMax" type="range" min="10" max="160" step="1" value="121"><output id="powerOut">121 kW</output></div>
 <div class="powerbar"><div id="powerFill" class="powerfill"></div></div>
 <div class="note" id="powerInfo">系統別馬力：走行L/R 0/0、旋回0、ブーム0、アーム0、バケット0 kW</div>
@@ -84,7 +105,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <div class="row"><label>カメラ距離</label><input id="camDist" type="range" min="7" max="18" step="0.5" value="13"><output id="camDistOut">13.0 m</output></div>
 <div class="row"><label>カメラ高さ</label><input id="camHeight" type="range" min="2.5" max="10" step="0.5" value="5.5"><output id="camHeightOut">5.5 m</output></div>
 <div class="row"><label>追従の遅れ</label><input id="camLag" type="range" min="0.05" max="1.2" step="0.05" value="0.45"><output id="camLagOut">0.45 s</output></div>
-<div class="note">キーボード：左ジョイスティック W/S＝アーム出/引、A/D＝左/右旋回。右ジョイスティック I/K＝ブーム下/上（I＝前倒し、K＝後倒し）、J/L＝バケット巻込/開き。走行左 C/X＝前/後、走行右 N/M＝前/後。矢印キー＝視点方位・高さ、PageUp/PageDown＝拡大/縮小、Space停止、Rリセット。同時押しできます。<br>左右レバーは前ドラッグで前進、後ドラッグで後進。指を離すとばねで中立へ戻ります。走行速度上限はCAT 320カタログ最大5.7km/h＝1.58m/sです。<br>ゲームパッド：LT＝左前進（アナログ）、LB＝左後進、RT＝右前進（アナログ）、RB＝右後進。フロントはISOパターンで、画面の丸い左右ジョイスティック、ゲームパッド左右スティックでも操作できます。視点はゲームパッド十字キー、スマホの1本指ドラッグ／2本指ピンチ、PCのマウスドラッグ／ホイールでも変更できます。カメラは走行体基準です。</div>
+<div class="note">キーボード：左ジョイスティック W/S＝アーム出/引、A/D＝左/右旋回。右ジョイスティック I/K＝ブーム下/上（I＝前倒し、K＝後倒し）、J/L＝バケット巻込/開き。走行左 C/X＝前/後、走行右 N/M＝前/後。矢印キー＝視点方位・高さ、PageUp/PageDown＝拡大/縮小、Space停止、Rリセット。同時押しできます。<br>左右レバーは前ドラッグで前進、後ドラッグで後進。指を離すとばねで中立へ戻ります。走行速度上限はCAT 320カタログ最大5.7km/h＝1.58m/sです。<br>ゲームパッド：LT＝左前進（アナログ）、LB＝左後進、RT＝右前進（アナログ）、RB＝右後進。フロントはISOパターンで、画面の丸い左右ジョイスティック、ゲームパッド左右スティックでも操作できます。視点はゲームパッド十字キー、スマホの1本指ドラッグ／2本指ピンチ、PCのマウスドラッグ／ホイールでも変更できます。カメラは走行体基準です。スマホでは横画面がおすすめです。「横画面にする」ボタンで全画面＋横向き固定を試みますが、ブラウザや端末によっては固定できない場合があります。その場合は端末を横向きにしてください。</div>
 <div class="note" id="padInfo">ゲームパッド：未接続（走行LB/LT/RB/RT、フロント左右スティック）</div>
 <div class="row"><button id="checkBtn" style="flex:1">物理チェックを実行</button></div>
 <div id="checkResult"></div>
@@ -100,23 +121,23 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 </div>
 
 <div class="lever" id="leverLeft" role="slider" aria-label="左クローラレバー" aria-valuemin="-1.58" aria-valuemax="1.58" aria-valuenow="0">
-<div class="lab fwd">▲ 前進</div><div class="track"></div><div class="centerMark"></div><div class="knob" id="knobLeft">L</div><div class="lab rev">後進 ▼</div><div class="val" id="valLeft">0.00 m/s</div></div>
+<div class="lab fwd">▲ 前進<span class="keyCap" data-key="KeyC">C</span></div><div class="track"></div><div class="centerMark"></div><div class="knob" id="knobLeft">L</div><div class="lab rev">後進 ▼<span class="keyCap" data-key="KeyX">X</span></div><div class="val" id="valLeft">0.00 m/s</div></div>
 <div class="lever" id="leverRight" role="slider" aria-label="右クローラレバー" aria-valuemin="-1.58" aria-valuemax="1.58" aria-valuenow="0">
-<div class="lab fwd">▲ 前進</div><div class="track"></div><div class="centerMark"></div><div class="knob" id="knobRight">R</div><div class="lab rev">後進 ▼</div><div class="val" id="valRight">0.00 m/s</div></div>
+<div class="lab fwd">▲ 前進<span class="keyCap" data-key="KeyN">N</span></div><div class="track"></div><div class="centerMark"></div><div class="knob" id="knobRight">R</div><div class="lab rev">後進 ▼<span class="keyCap" data-key="KeyM">M</span></div><div class="val" id="valRight">0.00 m/s</div></div>
 
 <div class="isoStick" id="isoLeft" role="slider" aria-label="左ジョイスティック ISO アームと旋回">
 <div class="isoLab">左 ISO：アーム／旋回</div><div class="crossX"></div><div class="crossY"></div>
-<div class="isoDir" style="top:5px;left:50%;transform:translateX(-50%)">アーム出</div>
-<div class="isoDir" style="bottom:5px;left:50%;transform:translateX(-50%)">アーム引</div>
-<div class="isoDir" style="left:5px;top:50%;transform:translateY(-50%)">左旋回</div>
-<div class="isoDir" style="right:5px;top:50%;transform:translateY(-50%)">右旋回</div>
+<div class="isoDir" style="top:5px;left:50%;transform:translateX(-50%)"><span class="dirText">アーム出</span><span class="keyCap" data-key="KeyW">W</span></div>
+<div class="isoDir" style="bottom:5px;left:50%;transform:translateX(-50%)"><span class="dirText">アーム引</span><span class="keyCap" data-key="KeyS">S</span></div>
+<div class="isoDir" style="left:5px;top:50%;transform:translateY(-50%)"><span class="dirText">左旋回</span><span class="keyCap" data-key="KeyA">A</span></div>
+<div class="isoDir" style="right:5px;top:50%;transform:translateY(-50%)"><span class="dirText">右旋回</span><span class="keyCap" data-key="KeyD">D</span></div>
 <div class="isoKnob" id="isoKnobLeft">L</div></div>
 <div class="isoStick" id="isoRight" role="slider" aria-label="右ジョイスティック ISO ブームとバケット">
 <div class="isoLab">右 ISO：ブーム／バケット</div><div class="crossX"></div><div class="crossY"></div>
-<div class="isoDir" style="top:5px;left:50%;transform:translateX(-50%)">ブーム下</div>
-<div class="isoDir" style="bottom:5px;left:50%;transform:translateX(-50%)">ブーム上</div>
-<div class="isoDir" style="left:5px;top:50%;transform:translateY(-50%)">巻込</div>
-<div class="isoDir" style="right:5px;top:50%;transform:translateY(-50%)">開き</div>
+<div class="isoDir" style="top:5px;left:50%;transform:translateX(-50%)"><span class="dirText">ブーム下</span><span class="keyCap" data-key="KeyI">I</span></div>
+<div class="isoDir" style="bottom:5px;left:50%;transform:translateX(-50%)"><span class="dirText">ブーム上</span><span class="keyCap" data-key="KeyK">K</span></div>
+<div class="isoDir" style="left:5px;top:50%;transform:translateY(-50%)"><span class="dirText">巻込</span><span class="keyCap" data-key="KeyJ">J</span></div>
+<div class="isoDir" style="right:5px;top:50%;transform:translateY(-50%)"><span class="dirText">開き</span><span class="keyCap" data-key="KeyL">L</span></div>
 <div class="isoKnob" id="isoKnobRight">R</div></div>
 
 <div class="hud" id="hintHud">WASD/IJKL＝フロント、CX/NM＝走行、矢印＝視点、PageUp/Down＝拡大縮小</div>
@@ -1607,12 +1628,22 @@ $("terrain").addEventListener("change",e=>{sim.terrain=e.target.value;zeroComman
 $("stopBtn").onclick=zeroCommands;
 $("resetBtn").onclick=()=>{zeroCommands();resetSim();};
 $("pauseBtn").onclick=e=>{sim.paused=!sim.paused;e.target.textContent=sim.paused?"再開":"一時停止";};
-if(window.innerWidth<760)$("settingsHud").removeAttribute("open");
+if(window.innerWidth<760||window.innerHeight<520)$("settingsHud").removeAttribute("open");
+function updateKeyCaps(){document.querySelectorAll(".keyCap[data-key]").forEach(el=>el.classList.toggle("active",!!keys[el.dataset.key]));}
+async function tryLandscape(){
+ let ok=false;
+ try{if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen({navigationUI:"hide"});}catch(e){try{await document.documentElement.requestFullscreen();}catch(e2){}}
+ try{if(screen.orientation&&screen.orientation.lock){await screen.orientation.lock("landscape");ok=true;}}catch(e){}
+ if(!ok&&window.innerHeight>window.innerWidth)$("hintHud").textContent="横向き固定ができませんでした。端末を横向きにしてください";
+ return ok;
+}
+$("landscapeBtn").onclick=()=>{tryLandscape();};
+$("rotateHint").onclick=()=>{tryLandscape();};
 window.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"||e.target.tagName==="SELECT"||e.target.tagName==="TEXTAREA")return;
  if(["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","KeyC","KeyX","KeyN","KeyM","Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageUp","PageDown"].includes(e.code))e.preventDefault();
- if(e.code==="Space")zeroCommands();else if(e.code==="KeyR"){zeroCommands();resetSim();}else keys[e.code]=true;});
-window.addEventListener("keyup",e=>{keys[e.code]=false;});
-window.addEventListener("blur",()=>{for(const k in keys)keys[k]=false;});
+ if(e.code==="Space")zeroCommands();else if(e.code==="KeyR"){zeroCommands();resetSim();}else keys[e.code]=true;updateKeyCaps();});
+window.addEventListener("keyup",e=>{keys[e.code]=false;updateKeyCaps();});
+window.addEventListener("blur",()=>{for(const k in keys)keys[k]=false;updateKeyCaps();});
 
 // deterministic validation, also exposed for headless checks
 function runScenario(terrain,cmd,seconds,powerKW=1000,torqueMax=1000){
@@ -1642,7 +1673,7 @@ function runValidation(){
 }
 $("checkBtn").onclick=()=>runValidation();
 window.__crawlerSim={sim,step,resetSim,runScenario,runValidation,snapshot,setTerrain:t=>{sim.terrain=t;$("terrain").value=t;resetSim();},
- setCommand:(l,r)=>{sim.testCmd=[l,r]},clearCommand:()=>sim.testCmd=null,leverState,setLever,leverValueFromClientY,updateLevers,updateCamera,drawAll,readCommand,pollGamepad,gamepadCommandFromButtons,gamepadFrontFromAxes,isoCommandFromSticks,readFrontCommand,updateFront,frontAngles,frontKinematics,FRONT_LIMITS,FRONT_SPEED,isoStickState,setIsoStick,isoStickValueFromClient,updateIsoSticks,gamepadDpadFromButtons,applyCameraInput,cameraState,cameraTouch,cameraPointerDown,cameraPointerMove,cameraPointerUp,cameraWheel,bucketLocalPoint,sceneDepths:()=>lastSceneDepths,keys,stadiumPoint,TRACK_PERIM,SHOE_PITCH,Terrains,terrainH,GRID,terrainVolume,depositSoil,bucketSoilState,bucketPenetration,carveBucket,BUCKET,bucketFrictionState,applyBucketFriction,BUCKET_FRICTION,anchorState,computeBucketAnchor,anchorSoilCap,BUCKET_ANCHOR,teethJacobian,HYDRAULICS,TRAVEL_MAX,cylAreas,cylinderLengths,hydraulicDemand,computePowerAllocation,setBucketFrictionEnabled:v=>{sim.bucketFrictionEnabled=!!v;},setBucketAnchorEnabled:v=>{sim.anchorEnabled=!!v;},setFront:f=>{Object.assign(sim.front,f);sim.lastTeethWorld=null;}};
+ setCommand:(l,r)=>{sim.testCmd=[l,r]},clearCommand:()=>sim.testCmd=null,leverState,setLever,leverValueFromClientY,updateLevers,updateCamera,drawAll,readCommand,pollGamepad,gamepadCommandFromButtons,gamepadFrontFromAxes,isoCommandFromSticks,readFrontCommand,updateFront,frontAngles,frontKinematics,FRONT_LIMITS,FRONT_SPEED,isoStickState,setIsoStick,isoStickValueFromClient,updateIsoSticks,gamepadDpadFromButtons,applyCameraInput,cameraState,cameraTouch,cameraPointerDown,cameraPointerMove,cameraPointerUp,cameraWheel,bucketLocalPoint,sceneDepths:()=>lastSceneDepths,keys,stadiumPoint,TRACK_PERIM,SHOE_PITCH,Terrains,terrainH,GRID,terrainVolume,depositSoil,bucketSoilState,bucketPenetration,carveBucket,BUCKET,bucketFrictionState,applyBucketFriction,BUCKET_FRICTION,anchorState,computeBucketAnchor,anchorSoilCap,BUCKET_ANCHOR,teethJacobian,HYDRAULICS,TRAVEL_MAX,cylAreas,cylinderLengths,hydraulicDemand,computePowerAllocation,tryLandscape,updateKeyCaps,setBucketFrictionEnabled:v=>{sim.bucketFrictionEnabled=!!v;},setBucketAnchorEnabled:v=>{sim.anchorEnabled=!!v;},setFront:f=>{Object.assign(sim.front,f);sim.lastTeethWorld=null;}};
 syncOutputs();resetSim();
 let lastMs=performance.now(),acc=0;
 function frame(ms){requestAnimationFrame(frame);let elapsed=Math.min(0.05,(ms-lastMs)/1000);lastMs=ms;
