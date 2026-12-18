@@ -80,7 +80,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <canvas id="view3d" aria-label="3D走行ビュー"></canvas>
 <button id="rotateHint" type="button">📱 横画面で操作する</button>
 
-<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-18（地盤剛性・姿勢安定化版）</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 45.5° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
+<div class="hud" id="titleHud"><h1>クローラ地形走行シミュレーション</h1><div class="build">ビルド：2026-12-18（数字キー視点プリセット版）</div><div class="build" id="cameraInfo">視点：2 デフォルト視点</div><div class="build" id="terrainInfo">うねり丘陵</div><div class="build" id="frontInfo">旋回 0° / ブーム 45.5° / アーム 112° / バケット 85°</div><div class="build" id="bucketInfo">バケット土量 0.00 / 0.80 m³（0%）</div></div>
 
 <div class="hud" id="statsHud">
 <div class="stat"><span>走行速度 Vx / Vy</span><b id="stSpeed">0.00 / 0.00 m/s</b></div>
@@ -113,7 +113,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <div class="row"><label>カメラ距離</label><input id="camDist" type="range" min="7" max="18" step="0.5" value="13"><output id="camDistOut">13.0 m</output></div>
 <div class="row"><label>カメラ高さ</label><input id="camHeight" type="range" min="2.5" max="10" step="0.5" value="5.5"><output id="camHeightOut">5.5 m</output></div>
 <div class="row"><label>追従の遅れ</label><input id="camLag" type="range" min="0.05" max="1.2" step="0.05" value="0.45"><output id="camLagOut">0.45 s</output></div>
-<div class="note">キーボード：左ジョイスティック W/S＝アーム出/引、A/D＝左/右旋回。右ジョイスティック I/K＝ブーム下/上（I＝前倒し、K＝後倒し）、J/L＝バケット巻込/開き。走行左 C/X＝前/後、走行右 N/M＝前/後。矢印キー＝視点方位・高さ、PageUp/PageDown＝拡大/縮小、Space停止、Rリセット。同時押しできます。<br>左右レバーは前ドラッグで前進、後ドラッグで後進。指を離すとばねで中立へ戻ります。走行速度上限はCAT 320カタログ最大5.7km/h＝1.58m/sです。<br>ゲームパッド：LT＝左前進（アナログ）、LB＝左後進、RT＝右前進（アナログ）、RB＝右後進。フロントはISOパターンで、画面の丸い左右ジョイスティック、ゲームパッド左右スティックでも操作できます。視点はゲームパッド十字キー、スマホの1本指ドラッグ／2本指ピンチ、PCのマウスドラッグ／ホイールでも変更できます。カメラは走行体基準です。スマホでは横画面がおすすめです。「横画面にする」ボタンで全画面＋横向き固定を試みますが、ブラウザや端末によっては固定できない場合があります。その場合は端末を横向きにしてください。</div>
+<div class="note">キーボード：左ジョイスティック W/S＝アーム出/引、A/D＝左/右旋回。右ジョイスティック I/K＝ブーム下/上（I＝前倒し、K＝後倒し）、J/L＝バケット巻込/開き。走行左 C/X＝前/後、走行右 N/M＝前/後。数字キー（メインキー列・テンキー共通）＝視点プリセット：7左前／8前／9右前、4左／5上方／6右、1左後ろ／2デフォルト／3右後ろ、0運転席。矢印キー＝視点方位・高さ（運転席では見回し）、PageUp/PageDown＝拡大/縮小、Space停止、Rリセット。同時押しできます。<br>左右レバーは前ドラッグで前進、後ドラッグで後進。指を離すとばねで中立へ戻ります。走行速度上限はCAT 320カタログ最大5.7km/h＝1.58m/sです。<br>ゲームパッド：LT＝左前進（アナログ）、LB＝左後進、RT＝右前進（アナログ）、RB＝右後進。フロントはISOパターンで、画面の丸い左右ジョイスティック、ゲームパッド左右スティックでも操作できます。視点はゲームパッド十字キー、スマホの1本指ドラッグ／2本指ピンチ、PCのマウスドラッグ／ホイールでも変更できます。カメラは走行体基準です。スマホでは横画面がおすすめです。「横画面にする」ボタンで全画面＋横向き固定を試みますが、ブラウザや端末によっては固定できない場合があります。その場合は端末を横向きにしてください。</div>
 <div class="note" id="padInfo">ゲームパッド：未接続（走行LB/LT/RB/RT、フロント左右スティック）</div>
 <div class="row"><button id="checkBtn" style="flex:1">物理チェックを実行</button></div>
 <div id="checkResult"></div>
@@ -148,7 +148,7 @@ input[type=range]{flex:1 1 0;min-width:0;accent-color:var(--accent)}select,butto
 <div class="isoDir dirRight"><span class="dirText">開き</span><span class="keyCap" data-key="KeyL">L</span></div>
 <div class="isoKnob" id="isoKnobRight">R</div></div>
 
-<div class="hud" id="hintHud">WASD/IJKL＝フロント、CX/NM＝走行、矢印＝視点、PageUp/Down＝拡大縮小</div>
+<div class="hud" id="hintHud">WASD/IJKL＝フロント、CX/NM＝走行、数字0〜9＝視点、矢印＝視点、PageUp/Down＝拡大縮小</div>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -251,13 +251,13 @@ function reposeSmooth(cx,cy,radius){
 }
 
 const sim={terrain:"hills",mode:"combined",paused:false,t:0,X:0,Y:0,psi:Math.PI/2,Vx:0,Vy:0,omega:0,uL:0,uR:0,cmdL:0,cmdR:0,lambda:1,
- plane:[0,0,0],p:new Float64Array(NP),m:new Float64Array(NP*2),last:null,history:[],trail:[],testCmd:null,powerMaxKW:121,hydPressureMPa:35,hydFlowLmin:429,powerScale:{trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1},systemPower:{trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0},hydraulics:null,torqueMax:20,lastHist:-1,dragL:0,dragR:0,camDist:13,camHeight:5.5,camLag:0.45,camPsi:Math.PI/2,camPos:null,camSnap:true,camYawOffset:0,camHeightOffset:0,padDpad:{up:false,down:false,left:false,right:false},beltPhaseL:0,beltPhaseR:0,padL:0,padR:0,padConnected:false,padId:"",
+ plane:[0,0,0],p:new Float64Array(NP),m:new Float64Array(NP*2),last:null,history:[],trail:[],testCmd:null,powerMaxKW:121,hydPressureMPa:35,hydFlowLmin:429,powerScale:{trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1},systemPower:{trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0},hydraulics:null,torqueMax:20,lastHist:-1,dragL:0,dragR:0,camDist:13,camHeight:5.5,camLag:0.45,camPsi:Math.PI/2,camPos:null,camLookTarget:null,camSnap:true,camYawOffset:0,camHeightOffset:0,camMode:"orbit",camPreset:"2",camPresetName:"デフォルト視点",camTransition:null,camLookYaw:0,camLookPitch:-0.14,camFocalScale:1,camFree:false,padDpad:{up:false,down:false,left:false,right:false},beltPhaseL:0,beltPhaseR:0,padL:0,padR:0,padConnected:false,padId:"",
  // フロント状態。swing:+左旋回[rad]、boom:ブーム起伏角[deg,+上げ]、
  // arm:ブーム先端とアームの内角[deg,大きいほど押し出し]、bucket:巻き込み角[deg,大きいほど巻き込み]
  front:{swing:0,boom:45.5,arm:112,bucket:85},frontVel:{swing:0,boom:0,arm:0,bucket:0},inertiaScale:1,groundStiff:2,frontDyn:null,pitchDyn:{angle:0,rate:0,moment:0},prevFrontCmd:{swing:0,boom:0,arm:0,bucket:0},brakeHold:{swing:0,boom:0,arm:0,bucket:0},brakeBoost:{swing:0,boom:0,arm:0,bucket:0},frontGroundClamp:false,bucketSoil:0,digCut:0,digSpill:0,digDump:0,digSide:0,digResistance:0,digFactor:1,digPen:0,bucketClearance:0,swingFactor:1,swingTorque:0,swingRate:0,frontReaction:0,bucketFriction:0,bucketFrictionFx:0,bucketFrictionFy:0,bucketFrictionCap:0,bucketMuEff:0,bucketSlipSpeed:0,bucketFrictionEnabled:true,anchorForce:0,anchorFx:0,anchorFy:0,anchorMoment:0,anchorCap:0,anchorSoilCap:0,anchorDemand:0,anchorSlip:0,anchorDesiredSpeed:0,anchorYield:0,anchorEnabled:true,lastTeethWorld:null,testFrontCmd:null,padFront:{swing:0,boom:0,arm:0,bucket:0},screenFront:{swing:0,boom:0,arm:0,bucket:0}};
 function resetSim(keepTerrain=true){bakeTerrain();sim.t=0;sim.X=0;sim.Y=0;sim.psi=Math.PI/2;sim.Vx=sim.Vy=sim.omega=sim.uL=sim.uR=0;sim.beltPhaseL=sim.beltPhaseR=0;sim.front={swing:0,boom:45.5,arm:112,bucket:85};sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.frontDyn=null;sim.pitchDyn={angle:0,rate:0,moment:0};sim.prevFrontCmd={swing:0,boom:0,arm:0,bucket:0};sim.brakeHold={swing:0,boom:0,arm:0,bucket:0};sim.brakeBoost={swing:0,boom:0,arm:0,bucket:0};sim.bucketSoil=0;sim.digCut=0;sim.digSpill=0;sim.digDump=0;sim.digSide=0;sim.digResistance=0;sim.digFactor=1;sim.digPen=0;sim.bucketClearance=0;sim.swingFactor=1;sim.swingTorque=0;sim.swingRate=0;sim.frontReaction=0;sim.bucketFriction=0;sim.bucketFrictionFx=0;sim.bucketFrictionFy=0;sim.bucketFrictionCap=0;sim.bucketMuEff=0;sim.bucketSlipSpeed=0;sim.anchorForce=0;sim.anchorFx=0;sim.anchorFy=0;sim.anchorMoment=0;sim.anchorCap=0;sim.anchorSoilCap=0;sim.anchorDemand=0;sim.anchorSlip=0;sim.anchorDesiredSpeed=0;sim.anchorYield=0;sim.systemPower={trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0};sim.powerScale={trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1};sim.hydraulics=null;sim.lastTeethWorld=null;sim.m.fill(0);sim.history.length=0;sim.trail.length=0;sim.lastHist=-1;
  const g0=terrainGrad(0,0); // 初期平面は地形勾配に合わせる(斜面で前部だけ飽和圧になり姿勢が暴れるのを防ぐ)
- sim.plane=[terrainH(0,0)-47000/P.kw,g0[1],-g0[0]];sim.planeBase=[...sim.plane];sim.camPsi=sim.psi;sim.camSnap=true;sim.camYawOffset=0;sim.camHeightOffset=0;sim.last=computeForces(0,0,true);}
+ sim.plane=[terrainH(0,0)-47000/P.kw,g0[1],-g0[0]];sim.planeBase=[...sim.plane];sim.camPsi=sim.psi;sim.camSnap=true;sim.camPos=null;sim.camLookTarget=null;sim.camYawOffset=0;sim.camHeightOffset=0;sim.camDist=13;sim.camMode="orbit";sim.camPreset="2";sim.camPresetName="デフォルト視点";sim.camTransition=null;sim.camLookYaw=0;sim.camLookPitch=-0.14;sim.camFocalScale=1;sim.camFree=false;if(typeof syncCamDistUi==="function")syncCamDistUi();if(typeof updateCameraInfo==="function")updateCameraInfo();sim.last=computeForces(0,0,true);}
 function solve3(A,b){const M=A.map((r,i)=>[...r,b[i]]);for(let c=0;c<3;c++){let piv=c;for(let r=c+1;r<3;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;[M[c],M[piv]]=[M[piv],M[c]];const d=M[c][c]||1e-12;for(let j=c;j<4;j++)M[c][j]/=d;for(let r=0;r<3;r++){if(r===c)continue;const f=M[r][c];for(let j=c;j<4;j++)M[r][j]-=f*M[c][j];}}return [M[0][3],M[1][3],M[2][3]]}
 function updatePressure(){
  const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
@@ -1290,46 +1290,149 @@ const V3={
  norm:a=>{const n=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/n,a[1]/n,a[2]/n];}
 };
 function wrapAngle(a){while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a;}
-function applyCameraInput(dt,input={}){
- // 十字キー/矢印キー押しっぱなしで連続変更。左右=カメラ方位、上下=カメラ高さ。
- // PageUp=拡大(距離を縮める)、PageDown=縮小(距離を伸ばす)。
- const yawRate=0.9,heightRate=2.5,zoomRate=7;
- if(input.left)sim.camYawOffset+=yawRate*dt;
- if(input.right)sim.camYawOffset-=yawRate*dt;
- if(input.up)sim.camHeightOffset=clamp(sim.camHeightOffset+heightRate*dt,-3.5,6.0);
- if(input.down)sim.camHeightOffset=clamp(sim.camHeightOffset-heightRate*dt,-3.5,6.0);
- if(input.zoomIn)sim.camDist=clamp(sim.camDist-zoomRate*dt,7,18);
- if(input.zoomOut)sim.camDist=clamp(sim.camDist+zoomRate*dt,7,18);
- if(input.zoomIn||input.zoomOut)syncCamDistUi();
- return {yawOffset:sim.camYawOffset,heightOffset:sim.camHeightOffset,dist:sim.camDist};
+// 数字キー視点プリセット(テンキー配置)。方位は車体前方を基準に、
+// カメラが車体のどちら側にいるかで定義する。camYawOffsetは既存の軌道カメラの
+// パラメータで、0=後方(デフォルト)、-90°=左側、+90°=右側、180°=前方。
+// したがって左前=-135°、右前=+135°、左後ろ=-45°、右後ろ=+45°になる。
+const CAMERA_PRESETS={
+ "0":{name:"運転席視点",mode:"cab"},
+ "1":{name:"左後ろから",mode:"orbit",yawOffset:-Math.PI/4,heightOffset:0,dist:13},
+ "2":{name:"デフォルト視点",mode:"orbit",yawOffset:0,heightOffset:0,dist:13},
+ "3":{name:"右後ろから",mode:"orbit",yawOffset:Math.PI/4,heightOffset:0,dist:13},
+ "4":{name:"左から",mode:"orbit",yawOffset:-Math.PI/2,heightOffset:0,dist:13},
+ "5":{name:"上方から",mode:"orbit",yawOffset:0,heightOffset:8.5,dist:7},
+ "6":{name:"右から",mode:"orbit",yawOffset:Math.PI/2,heightOffset:0,dist:13},
+ "7":{name:"左前から",mode:"orbit",yawOffset:-3*Math.PI/4,heightOffset:0,dist:13},
+ "8":{name:"前から",mode:"orbit",yawOffset:Math.PI,heightOffset:0,dist:13},
+ "9":{name:"右前から",mode:"orbit",yawOffset:3*Math.PI/4,heightOffset:0,dist:13}
+};
+const CAB_EYE_LOCAL=[0.92,0.58,2.78]; // 旋回体ローカル(s前方+,y左+,z上+)。キャブ箱の前寄り・左側
+function updateCameraInfo(){
+ const el=$("cameraInfo");if(!el)return;
+ el.textContent=`視点：${sim.camPreset} ${sim.camPresetName}${sim.camFree?"（自由操作）":""}`;
 }
-function cameraState(){return {yawOffset:sim.camYawOffset,heightOffset:sim.camHeightOffset,
- height:clamp(sim.camHeight+sim.camHeightOffset,1.8,14),dist:sim.camDist};}
+function applyCameraPreset(key){
+ const def=CAMERA_PRESETS[String(key)];if(!def)return false;
+ // 現在のカメラ位置・注視点と軌道パラメータを遷移の始点として保存する。
+ // 軌道同士は方位・高さ・距離を補間して車体の周りを回り、運転席との
+ // 出入りは位置・注視点を補間する。どちらも0.65秒の滑らかな遷移。
+ sim.camTransition={t:0,dur:0.65,fromMode:sim.camMode,
+  fromPos:sim.camPos?[...sim.camPos]:null,
+  fromTarget:sim.camLookTarget?[...sim.camLookTarget]:null,
+  fromYawOffset:sim.camYawOffset,fromHeightOffset:sim.camHeightOffset,
+  fromDist:sim.camDist,fromFocalScale:sim.camFocalScale||1};
+ sim.camPreset=String(key);sim.camPresetName=def.name;sim.camMode=def.mode;sim.camFree=false;
+ sim.camPsi=sim.psi; // プリセット方位は車体基準で正確に合わせる
+ if(def.mode==="orbit"){
+  sim.camYawOffset=def.yawOffset;sim.camHeightOffset=def.heightOffset;sim.camDist=def.dist;
+  sim.camFocalScale=1;syncCamDistUi();
+ }else{
+  sim.camLookYaw=0;sim.camLookPitch=-0.14;sim.camFocalScale=1;
+ }
+ updateCameraInfo();
+ return true;
+}
+function cameraPresetState(){
+ return {preset:sim.camPreset,name:sim.camPresetName,mode:sim.camMode,free:!!sim.camFree,
+  transitioning:!!sim.camTransition,lookYaw:sim.camLookYaw,lookPitch:sim.camLookPitch,
+  focalScale:sim.camFocalScale||1};
+}
+function applyCameraInput(dt,input={}){
+ // 十字キー/矢印キー押しっぱなしで連続変更。軌道視点では左右=カメラ方位、
+ // 上下=カメラ高さ。運転席視点では左右・上下=見回し。
+ // PageUp=拡大(軌道では距離を縮める/運転席では焦点距離を伸ばす)、PageDown=縮小。
+ const yawRate=0.9,heightRate=2.5,zoomRate=7;
+ const anyInput=!!(input.left||input.right||input.up||input.down||input.zoomIn||input.zoomOut);
+ if(anyInput&&!sim.camFree){sim.camFree=true;updateCameraInfo();}
+ if(sim.camMode==="cab"){
+  if(input.left)sim.camLookYaw=clamp(sim.camLookYaw+yawRate*dt,-1.25,1.25);
+  if(input.right)sim.camLookYaw=clamp(sim.camLookYaw-yawRate*dt,-1.25,1.25);
+  if(input.up)sim.camLookPitch=clamp(sim.camLookPitch+0.7*dt,-0.65,0.55);
+  if(input.down)sim.camLookPitch=clamp(sim.camLookPitch-0.7*dt,-0.65,0.55);
+  if(input.zoomIn)sim.camFocalScale=clamp((sim.camFocalScale||1)*Math.exp(1.2*dt),0.6,2.2);
+  if(input.zoomOut)sim.camFocalScale=clamp((sim.camFocalScale||1)*Math.exp(-1.2*dt),0.6,2.2);
+ }else{
+  if(input.left)sim.camYawOffset+=yawRate*dt;
+  if(input.right)sim.camYawOffset-=yawRate*dt;
+  if(input.up)sim.camHeightOffset=clamp(sim.camHeightOffset+heightRate*dt,-3.5,8.5);
+  if(input.down)sim.camHeightOffset=clamp(sim.camHeightOffset-heightRate*dt,-3.5,8.5);
+  if(input.zoomIn)sim.camDist=clamp(sim.camDist-zoomRate*dt,7,18);
+  if(input.zoomOut)sim.camDist=clamp(sim.camDist+zoomRate*dt,7,18);
+  if(input.zoomIn||input.zoomOut)syncCamDistUi();
+ }
+ return {yawOffset:sim.camYawOffset,heightOffset:sim.camHeightOffset,dist:sim.camDist,
+  mode:sim.camMode,lookYaw:sim.camLookYaw,lookPitch:sim.camLookPitch,focalScale:sim.camFocalScale||1};
+}
+function cameraState(){return {preset:sim.camPreset,name:sim.camPresetName,mode:sim.camMode,
+ yawOffset:sim.camYawOffset,heightOffset:sim.camHeightOffset,
+ height:clamp(sim.camHeight+sim.camHeightOffset,1.8,14),dist:sim.camDist,
+ lookYaw:sim.camLookYaw,lookPitch:sim.camLookPitch,focalScale:sim.camFocalScale||1,
+ transitioning:!!sim.camTransition};}
 function updateCamera(dt){
  pollGamepad();
  applyCameraInput(dt,{up:sim.padDpad.up||keys.ArrowUp,down:sim.padDpad.down||keys.ArrowDown,
   left:sim.padDpad.left||keys.ArrowLeft,right:sim.padDpad.right||keys.ArrowRight,
   zoomIn:keys.PageUp,zoomOut:keys.PageDown});
  const tau=Math.max(0.03,sim.camLag);
- if(sim.camSnap||!sim.camPos){sim.camPsi=sim.psi;}
+ const tr=sim.camTransition;
+ let alpha=1;
+ if(tr){tr.t+=dt;alpha=smoothstep(0,1,tr.t/tr.dur);sim.camPsi=sim.psi;}
+ else if(sim.camSnap||!sim.camPos){sim.camPsi=sim.psi;}
  else{const k=1-Math.exp(-dt/tau);sim.camPsi+=wrapAngle(sim.psi-sim.camPsi)*k;}
- const camAng=sim.camPsi+sim.camYawOffset,fx=Math.cos(camAng),fy=Math.sin(camAng);
+ // 遷移中は軌道パラメータを補間した実効値で希望位置を作る
+ let effYaw=sim.camYawOffset,effHeightOffset=sim.camHeightOffset,effDist=sim.camDist;
+ let effFocal=sim.camFocalScale||1;
+ if(tr){
+  effFocal=tr.fromFocalScale+((sim.camFocalScale||1)-tr.fromFocalScale)*alpha;
+  if(tr.fromMode==="orbit"&&sim.camMode==="orbit"){
+   effYaw=tr.fromYawOffset+wrapAngle(sim.camYawOffset-tr.fromYawOffset)*alpha;
+   effHeightOffset=tr.fromHeightOffset+(sim.camHeightOffset-tr.fromHeightOffset)*alpha;
+   effDist=tr.fromDist+(sim.camDist-tr.fromDist)*alpha;
+  }
+ }
  const baseZ=sim.plane[0];
- const target=[sim.X+Math.cos(sim.psi)*1.2,sim.Y+Math.sin(sim.psi)*1.2,baseZ+1.55];
- let desired=[sim.X-fx*sim.camDist,sim.Y-fy*sim.camDist,baseZ+clamp(sim.camHeight+sim.camHeightOffset,1.8,14)];
- desired[2]=Math.max(desired[2],terrainH(desired[0],desired[1])+1.0);
- if(sim.camSnap||!sim.camPos){sim.camPos=desired;sim.camSnap=false;}
- else{const k=1-Math.exp(-dt/Math.max(0.05,tau*0.75));
+ let desired,target;
+ if(sim.camMode==="cab"){
+  // 運転席一人称: 眼位置は旋回体ローカル座標から作るので旋回に追従する。
+  // 視線は旋回方向+見回し角で、既定はやや下向き(バケットと地面が見える)。
+  desired=upperToWorld(CAB_EYE_LOCAL[0],CAB_EYE_LOCAL[1],CAB_EYE_LOCAL[2]);
+  const heading=sim.psi+sim.front.swing+sim.camLookYaw;
+  const cp=Math.cos(sim.camLookPitch);
+  target=[desired[0]+Math.cos(heading)*cp*12,desired[1]+Math.sin(heading)*cp*12,
+          desired[2]+Math.sin(sim.camLookPitch)*12];
+ }else{
+  const camAng=sim.camPsi+effYaw,fx=Math.cos(camAng),fy=Math.sin(camAng);
+  target=[sim.X+Math.cos(sim.psi)*1.2,sim.Y+Math.sin(sim.psi)*1.2,baseZ+1.55];
+  desired=[sim.X-fx*effDist,sim.Y-fy*effDist,baseZ+clamp(sim.camHeight+effHeightOffset,1.8,14)];
+  desired[2]=Math.max(desired[2],terrainH(desired[0],desired[1])+1.0);
+ }
+ if(sim.camSnap||!sim.camPos){sim.camPos=desired;sim.camLookTarget=target;sim.camSnap=false;sim.camTransition=null;}
+ else if(tr&&tr.fromPos&&tr.fromTarget&&!(tr.fromMode==="orbit"&&sim.camMode==="orbit")){
+  // 運転席との出入り: 位置と注視点を補間する(希望位置は移動し続ける)
+  sim.camPos=tr.fromPos.map((v,i)=>v+(desired[i]-v)*alpha);
+  sim.camLookTarget=tr.fromTarget.map((v,i)=>v+(target[i]-v)*alpha);
+ }else if(tr){
+  sim.camPos=desired;sim.camLookTarget=target;
+ }else if(sim.camMode==="cab"){
+  // 運転席では眼位置に剛結合(旋回で遅れてキャブからずれないように)
+  sim.camPos=desired;sim.camLookTarget=target;
+ }else{
+  const k=1-Math.exp(-dt/Math.max(0.05,tau*0.75));
   sim.camPos=sim.camPos.map((v,i)=>v+(desired[i]-v)*k);
-  sim.camPos[2]=Math.max(sim.camPos[2],terrainH(sim.camPos[0],sim.camPos[1])+0.8);}
+  sim.camPos[2]=Math.max(sim.camPos[2],terrainH(sim.camPos[0],sim.camPos[1])+0.8);
+  sim.camLookTarget=target;
+ }
+ if(tr&&alpha>=1)sim.camTransition=null;
+ target=sim.camLookTarget||target;
  const fwd=V3.norm(V3.sub(target,sim.camPos));
  let right=V3.norm(V3.cross(fwd,[0,0,1]));
  if(!isFinite(right[0]))right=[1,0,0];
  const up=V3.cross(right,fwd);
- return {pos:sim.camPos,target,fwd,right,up};
+ return {pos:sim.camPos,target,fwd,right,up,focalScale:effFocal,
+  mode:sim.camMode,preset:sim.camPreset,name:sim.camPresetName};
 }
 function makeProjector(cam,w,h){
- const focal=h*0.92,cx=w/2,cy=h*0.52;
+ const focal=h*0.92*(cam.focalScale||1),cx=w/2,cy=h*0.52;
  return p=>{
   const d=V3.sub(p,cam.pos),z=V3.dot(d,cam.fwd);
   if(z<0.35)return null;
@@ -1581,7 +1684,10 @@ function drawVehicle(ctx,proj){
  drawBox(ctx,proj,[0,0,0.98],[2.9,1.9,0.28],{top:"#4a515b",bottom:"#2c3138",front:"#3c434d",back:"#3c434d",left:"#424a54",right:"#424a54"});
  const upperCols={top:"#f6bd45",bottom:"#9a6a14",front:"#e8a91f",back:"#d99a18",left:"#efb12e",right:"#e3a41e"};
  drawBox(ctx,proj,[-0.25,0,1.62],[3.0,2.25,1.05],upperCols,upperToWorld);
- drawBox(ctx,proj,[0.55,0.58,2.55],[1.25,1.05,0.95],{top:"#f6bd45",bottom:"#9a6a14",front:"#24384c",back:"#d99a18",left:"#2d465e",right:"#24384c"},upperToWorld);
+ // 運転席視点で眼位置まで近づいたらキャブ箱は描かない(内部に埋まって視界を塞ぐのを防ぐ)
+ const cabEye=upperToWorld(CAB_EYE_LOCAL[0],CAB_EYE_LOCAL[1],CAB_EYE_LOCAL[2]);
+ const inCab=sim.camMode==="cab"&&sim.camPos&&Math.hypot(sim.camPos[0]-cabEye[0],sim.camPos[1]-cabEye[1],sim.camPos[2]-cabEye[2])<1.35;
+ if(!inCab)drawBox(ctx,proj,[0.55,0.58,2.55],[1.25,1.05,0.95],{top:"#f6bd45",bottom:"#9a6a14",front:"#24384c",back:"#d99a18",left:"#2d465e",right:"#24384c"},upperToWorld);
  drawBox(ctx,proj,[-1.72,0,1.62],[0.45,2.05,1.0],{top:"#d99a18",bottom:"#8a5f10",front:"#c98d14",back:"#b57f10",left:"#cf9418",right:"#c98d14"},upperToWorld);
  // front linkage: boom (bent) / arm / bucket, joint-angle driven
  const kin=frontKinematics();
@@ -1841,8 +1947,15 @@ function syncCamDistUi(){
  const out=$("camDistOut");if(out)out.textContent=sim.camDist.toFixed(1)+" m";
 }
 function cameraDragBy(dx,dy){
+ if(!sim.camFree){sim.camFree=true;updateCameraInfo();}
+ if(sim.camMode==="cab"){
+  // 運転席ではドラッグで見回す(右へなぞると右を、上へなぞると上を見る)
+  sim.camLookYaw=clamp(sim.camLookYaw-dx*0.005,-1.25,1.25);
+  sim.camLookPitch=clamp(sim.camLookPitch-dy*0.003,-0.65,0.55);
+  return;
+ }
  sim.camYawOffset-=dx*0.005;
- sim.camHeightOffset=clamp(sim.camHeightOffset-dy*0.02,-3.5,6.0);
+ sim.camHeightOffset=clamp(sim.camHeightOffset-dy*0.02,-3.5,8.5);
 }
 function cameraPointerDown(e){
  if(e.pointerType==="mouse"&&e.button!==0)return;
@@ -1851,7 +1964,7 @@ function cameraPointerDown(e){
  try{$("view3d").setPointerCapture(e.pointerId);}catch(_){}
  if(cameraTouch.pointers.size===2){
   const pts=[...cameraTouch.pointers.values()];
-  cameraTouch.pinchStart={dist:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),camDist:sim.camDist};
+  cameraTouch.pinchStart={dist:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),camDist:sim.camDist,focalScale:sim.camFocalScale||1};
   cameraTouch.lastMid={x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2};
  }
 }
@@ -1866,8 +1979,13 @@ function cameraPointerMove(e){
   const pts=[...cameraTouch.pointers.values()];
   const dist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
   if(dist>1&&cameraTouch.pinchStart.dist>1){
-   sim.camDist=clamp(cameraTouch.pinchStart.camDist*cameraTouch.pinchStart.dist/dist,7,18);
-   syncCamDistUi();
+   if(!sim.camFree){sim.camFree=true;updateCameraInfo();}
+   if(sim.camMode==="cab"){
+    sim.camFocalScale=clamp(cameraTouch.pinchStart.focalScale*dist/cameraTouch.pinchStart.dist,0.6,2.2);
+   }else{
+    sim.camDist=clamp(cameraTouch.pinchStart.camDist*cameraTouch.pinchStart.dist/dist,7,18);
+    syncCamDistUi();
+   }
   }
   const mid={x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2};
   if(cameraTouch.lastMid)cameraDragBy(mid.x-cameraTouch.lastMid.x,mid.y-cameraTouch.lastMid.y);
@@ -1882,6 +2000,11 @@ function cameraPointerUp(e){
 }
 function cameraWheel(e){
  e.preventDefault();
+ if(!sim.camFree){sim.camFree=true;updateCameraInfo();}
+ if(sim.camMode==="cab"){
+  sim.camFocalScale=clamp((sim.camFocalScale||1)*Math.exp(-(e.deltaY||0)*0.001),0.6,2.2);
+  return;
+ }
  sim.camDist=clamp(sim.camDist*Math.exp((e.deltaY||0)*0.001),7,18);
  syncCamDistUi();
 }
@@ -1910,6 +2033,7 @@ function syncOutputs(){
  $("camLagOut").textContent=sim.camLag.toFixed(2)+" s";
 }
 for(const id of["powerMax","torqueMax","hydPressure","hydFlow","inertiaScale","groundStiff","camDist","camHeight","camLag"])$(id).addEventListener("input",syncOutputs);
+for(const id of["camDist","camHeight","camLag"])$(id).addEventListener("input",()=>{if(!sim.camFree){sim.camFree=true;updateCameraInfo();}});
 $("terrain").addEventListener("change",e=>{sim.terrain=e.target.value;zeroCommands();resetSim();});
 $("stopBtn").onclick=zeroCommands;
 $("resetBtn").onclick=()=>{zeroCommands();resetSim();};
@@ -1929,7 +2053,9 @@ $("rotateHint").onclick=()=>{tryLandscape();};
 // すぐに効くようにする。操作キーはキャプチャ段階で受け取り、selectの
 // 値変更・スライダーの矢印キー調整・ボタンのSpace起動と競合させない。
 // 文字入力欄(textarea等)だけは入力を優先する。
-const OPERATION_KEYS=new Set(["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","KeyC","KeyX","KeyN","KeyM","KeyR","Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageUp","PageDown"]);
+const OPERATION_KEYS=new Set(["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","KeyC","KeyX","KeyN","KeyM","KeyR","Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageUp","PageDown",
+ "Digit0","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9",
+ "Numpad0","Numpad1","Numpad2","Numpad3","Numpad4","Numpad5","Numpad6","Numpad7","Numpad8","Numpad9"]);
 function isTextEntry(el){
  if(!el)return false;
  if(el.isContentEditable)return true;
@@ -1943,7 +2069,9 @@ function handleOperationKeyDown(e){
  // 設定要素にフォーカスが残っていたら、操作開始と同時にキー入力待ちへ戻す。
  if(e.target&&e.target!==document.body&&typeof e.target.blur==="function"&&
     ["INPUT","SELECT","BUTTON"].includes(e.target.tagName))e.target.blur();
- if(e.code==="Space")zeroCommands();
+ const digitMatch=/^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+ if(digitMatch){if(!e.repeat)applyCameraPreset(digitMatch[1]);}
+ else if(e.code==="Space")zeroCommands();
  else if(e.code==="KeyR"){if(!e.repeat){zeroCommands();resetSim();}}
  else keys[e.code]=true;
  updateKeyCaps();
@@ -1993,7 +2121,7 @@ function runValidation(){
 }
 $("checkBtn").onclick=()=>runValidation();
 window.__crawlerSim={sim,step,resetSim,runScenario,runValidation,snapshot,setTerrain:t=>{sim.terrain=t;$("terrain").value=t;resetSim();},
- setCommand:(l,r)=>{sim.testCmd=[l,r]},clearCommand:()=>sim.testCmd=null,leverState,setLever,leverValueFromClientY,updateLevers,updateCamera,drawAll,readCommand,pollGamepad,gamepadCommandFromButtons,gamepadFrontFromAxes,isoCommandFromSticks,readFrontCommand,updateFront,frontAngles,frontKinematics,FRONT_LIMITS,FRONT_SPEED,isoStickState,setIsoStick,isoStickValueFromClient,updateIsoSticks,gamepadDpadFromButtons,applyCameraInput,cameraState,cameraTouch,cameraPointerDown,cameraPointerMove,cameraPointerUp,cameraWheel,bucketLocalPoint,sceneDepths:()=>lastSceneDepths,keys,stadiumPoint,TRACK_PERIM,SHOE_PITCH,Terrains,terrainH,terrainGrad,GRID,terrainVolume,depositSoil,bucketSoilState,bucketPenetration,carveBucket,BUCKET,bucketFrictionState,applyBucketFriction,BUCKET_FRICTION,anchorState,computeBucketAnchor,anchorSoilCap,BUCKET_ANCHOR,teethJacobian,HYDRAULICS,TRAVEL_MAX,cylAreas,cylinderLengths,hydraulicDemand,computePowerAllocation,tryLandscape,updateKeyCaps,handleOperationKeyDown,handleOperationKeyUp,OPERATION_KEYS,LINK_MASSES,bodyCenters,compositeCG,frontMassMatrix,frontDynamicsState,updatePitchDynamics,setInertiaScale:v=>{sim.inertiaScale=v;},P,setGroundStiffness,groundStiffness:()=>sim.groundStiff,setBucketFrictionEnabled:v=>{sim.bucketFrictionEnabled=!!v;},setBucketAnchorEnabled:v=>{sim.anchorEnabled=!!v;},setFront:f=>{Object.assign(sim.front,f);sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.lastTeethWorld=null;}};
+ setCommand:(l,r)=>{sim.testCmd=[l,r]},clearCommand:()=>sim.testCmd=null,leverState,setLever,leverValueFromClientY,updateLevers,updateCamera,drawAll,readCommand,pollGamepad,gamepadCommandFromButtons,gamepadFrontFromAxes,isoCommandFromSticks,readFrontCommand,updateFront,frontAngles,frontKinematics,FRONT_LIMITS,FRONT_SPEED,isoStickState,setIsoStick,isoStickValueFromClient,updateIsoSticks,gamepadDpadFromButtons,applyCameraInput,cameraState,applyCameraPreset,CAMERA_PRESETS,cameraPresetState,updateCameraInfo,cameraDragBy,cameraTouch,cameraPointerDown,cameraPointerMove,cameraPointerUp,cameraWheel,bucketLocalPoint,sceneDepths:()=>lastSceneDepths,keys,stadiumPoint,TRACK_PERIM,SHOE_PITCH,Terrains,terrainH,terrainGrad,GRID,terrainVolume,depositSoil,bucketSoilState,bucketPenetration,carveBucket,BUCKET,bucketFrictionState,applyBucketFriction,BUCKET_FRICTION,anchorState,computeBucketAnchor,anchorSoilCap,BUCKET_ANCHOR,teethJacobian,HYDRAULICS,TRAVEL_MAX,cylAreas,cylinderLengths,hydraulicDemand,computePowerAllocation,tryLandscape,updateKeyCaps,handleOperationKeyDown,handleOperationKeyUp,OPERATION_KEYS,LINK_MASSES,bodyCenters,compositeCG,frontMassMatrix,frontDynamicsState,updatePitchDynamics,setInertiaScale:v=>{sim.inertiaScale=v;},P,setGroundStiffness,groundStiffness:()=>sim.groundStiff,setBucketFrictionEnabled:v=>{sim.bucketFrictionEnabled=!!v;},setBucketAnchorEnabled:v=>{sim.anchorEnabled=!!v;},setFront:f=>{Object.assign(sim.front,f);sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.lastTeethWorld=null;}};
 syncOutputs();resetSim();
 let lastMs=performance.now(),acc=0;
 function frame(ms){requestAnimationFrame(frame);let elapsed=Math.min(0.05,(ms-lastMs)/1000);lastMs=ms;
