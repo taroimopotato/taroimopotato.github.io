@@ -59,12 +59,19 @@
     container-type:inline-size;
   }
   .inner{position:relative; aspect-ratio:1/1;}
-  .cell,.tile{
-    position:absolute; left:0; top:0;
-    width:calc((100% - (var(--n,4) - 1) * var(--gap)) / var(--n,4));
-    height:calc((100% - (var(--n,4) - 1) * var(--gap)) / var(--n,4));
+  .cells{
+    position:absolute; inset:0; display:grid;
+    grid-template-columns:repeat(var(--n,4),1fr);
+    grid-template-rows:repeat(var(--n,4),1fr);
+    gap:var(--gap);
   }
   .cell{background:var(--cell); border-radius:8px;}
+  .tiles{position:absolute; inset:0;}
+  .tile{
+    position:absolute; left:0; top:0;
+    width:calc((100% - (var(--n,4) - 1) * var(--gap)) / var(--n,4));
+    aspect-ratio:1/1;
+  }
   .tile{
     transition:transform 130ms ease-in-out;
     z-index:2;
@@ -126,7 +133,7 @@
   <header>
     <div>
       <h1>2048</h1>
-      <div class="build">スライド版 ・ 2026-12-19（盤面3×3〜10×10版）</div>
+      <div class="build">スライド版 ・ 2026-12-19（盤面3×3〜10×10版・修正版）</div>
     </div>
     <div class="scores">
       <div class="score"><div class="label">SCORE</div><div class="value" id="score">0</div></div>
@@ -155,7 +162,10 @@
   </div>
 
   <div class="board" id="board" aria-label="2048の盤面">
-    <div class="inner" id="inner"></div>
+    <div class="inner" id="inner">
+      <div class="cells" id="cells"></div>
+      <div class="tiles" id="tiles"></div>
+    </div>
     <div class="overlay" id="overlay">
       <div class="msg" id="overlayMsg"></div>
       <div class="sub" id="overlaySub"></div>
@@ -166,6 +176,7 @@
     </div>
   </div>
 
+  <div id="err" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:#fdecea;color:#8a1f1f;font-size:13px;white-space:pre-wrap;"></div>
   <footer>
     操作：矢印キー／WASD、スマホはスワイプ、マウスはドラッグ。<br>
     動かすたびに空きマスへ「2」（たまに「4」）が1つ出てきます。盤面が埋まって、どこも合体できなくなったら終了です。
@@ -173,7 +184,16 @@
 </main>
 
 <script>
+(function () {
 "use strict";
+window.addEventListener("error", function (e) {
+  var box = document.getElementById("err");
+  if (box) {
+    box.style.display = "block";
+    box.textContent = "エラーが発生しました: " + (e.message || e.type) +
+      "\nこの表示をスクリーンショットで送ってもらえると直せます。";
+  }
+});
 /* CORE START */
 // Board size is a parameter (3..10); nothing in the core assumes 4.
 var VECTORS = {
@@ -287,6 +307,8 @@ function canMove(tiles, size) {
 
 /* ---------- UI ---------- */
 var inner = document.getElementById("inner");
+var cellsEl = document.getElementById("cells");
+var tilesEl = document.getElementById("tiles");
 var boardEl = document.getElementById("board");
 var scoreEl = document.getElementById("score");
 var bestEl = document.getElementById("best");
@@ -299,7 +321,7 @@ var continueBtn = document.getElementById("continueBtn");
 var tiles = [], score = 0, best = 0, nextId = 1;
 var size = 4, bestBySize = {};
 var sizeSelect = document.getElementById("sizeSelect");
-var history = [];       // snapshots for undo
+var undoStack = [];     // snapshots for undo (never name this `history`)
 var animating = false;
 var won = false, keepPlaying = false, over = false;
 
@@ -322,13 +344,13 @@ function render(opts) {
   boardEl.style.setProperty("--gap", (size <= 4 ? 12 : size <= 6 ? 9 : size <= 8 ? 7 : 5) + "px");
   boardEl.style.setProperty("--tile-font", (46 / size) + "cqw");
   if (sizeSelect.value !== String(size)) sizeSelect.value = String(size);
-  inner.innerHTML = "";
+  cellsEl.innerHTML = "";
+  tilesEl.innerHTML = "";
   for (var r = 0; r < size; r++) {
     for (var c = 0; c < size; c++) {
       var cell = document.createElement("div");
       cell.className = "cell";
-      cell.style.transform = transformFor(r, c);
-      inner.appendChild(cell);
+      cellsEl.appendChild(cell);
     }
   }
   tiles.forEach(function (t) {
@@ -342,11 +364,11 @@ function render(opts) {
     face.className = "face";
     face.textContent = t.value;
     el.appendChild(face);
-    inner.appendChild(el);
+    tilesEl.appendChild(el);
   });
   scoreEl.textContent = score;
   bestEl.textContent = best;
-  undoBtn.disabled = !history.length || animating;
+  undoBtn.disabled = !undoStack.length || animating;
 }
 
 function save() {
@@ -366,7 +388,7 @@ function showOverlay(msg, sub, canContinue) {
 function hideOverlay() { overlay.classList.remove("show"); }
 
 function newGame() {
-  tiles = []; score = 0; history = [];
+  tiles = []; score = 0; undoStack = [];
   won = false; keepPlaying = false; over = false; animating = false;
   hideOverlay();
   for (var i = 0; i < 2; i++) {
@@ -383,14 +405,14 @@ function doMove(dir) {
   var result = moveTiles(tiles, dir, size);
   if (!result.moved) return;
 
-  history.push({ tiles: cloneTiles(tiles), score: score, won: won, keepPlaying: keepPlaying });
-  if (history.length > 200) history.shift();
+  undoStack.push({ tiles: cloneTiles(tiles), score: score, won: won, keepPlaying: keepPlaying });
+  if (undoStack.length > 200) undoStack.shift();
 
   // Animate: slide existing tile elements to their destinations first.
   animating = true;
   render();
   var els = {};
-  inner.querySelectorAll(".tile").forEach(function (el) { els[el.dataset.id] = el; });
+  tilesEl.querySelectorAll(".tile").forEach(function (el) { els[el.dataset.id] = el; });
   // Force layout so the transition runs from the old positions.
   void inner.offsetWidth;
   result.events.forEach(function (ev) {
@@ -422,8 +444,8 @@ function doMove(dir) {
 }
 
 function undo() {
-  if (animating || !history.length) return;
-  var snap = history.pop();
+  if (animating || !undoStack.length) return;
+  var snap = undoStack.pop();
   tiles = snap.tiles; score = snap.score;
   won = snap.won; keepPlaying = snap.keepPlaying; over = false;
   hideOverlay();
@@ -517,6 +539,7 @@ sizeSelect.addEventListener("change", function () {
 });
 
 restore();
+})();
 </script>
 </body>
 </html>
