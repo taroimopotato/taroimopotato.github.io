@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>2048 スライド版</title>
+<style>
+  :root{
+    --gap:12px;
+    --ink:#3d3831;
+    --muted:#8a8175;
+    --board:#b8ab9c;
+    --cell:#cdc1b4;
+    --panel:#efe9e0;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0;}
+  body{
+    font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+    background:#faf8ef; color:var(--ink);
+    min-height:100svh;
+    display:flex; justify-content:center;
+  }
+  main{width:min(94vw,520px); padding:18px 0 28px;}
+  header{display:flex; align-items:flex-end; justify-content:space-between; gap:12px; margin-bottom:10px;}
+  h1{font-size:52px; line-height:1; margin:0; letter-spacing:.01em;}
+  .build{font-size:12px; color:var(--muted); margin-top:6px;}
+  .scores{display:flex; gap:8px;}
+  .score{
+    background:#bbada0; color:#fff; border-radius:8px;
+    min-width:82px; padding:7px 10px 8px; text-align:center;
+  }
+  .score .label{font-size:11px; font-weight:700; letter-spacing:.12em; color:#eee4da;}
+  .score .value{font-size:22px; font-weight:800; line-height:1.15; font-variant-numeric:tabular-nums;}
+  .bar{display:flex; align-items:center; justify-content:space-between; gap:10px; margin:8px 0 14px;}
+  .hint{font-size:14px; color:#6f665b; line-height:1.45;}
+  .buttons{display:flex; gap:8px; flex-shrink:0;}
+  button{
+    font:inherit; font-weight:700; cursor:pointer;
+    border:0; border-radius:8px; padding:10px 14px;
+    background:#8f7a66; color:#fff;
+  }
+  button:active{transform:translateY(1px);}
+  button:disabled{opacity:.38; cursor:default; transform:none;}
+  button.secondary{background:#d8cfc2; color:#5d554b;}
+  .sizewrap{display:flex; align-items:center; gap:6px; font-size:14px; font-weight:700; color:#6f665b;}
+  .sizewrap select{
+    font:inherit; font-weight:700; color:var(--ink);
+    border:1px solid #cfc4b4; border-radius:8px; padding:9px 6px; background:#fff;
+  }
+
+  .board{
+    position:relative;
+    background:var(--board);
+    border-radius:12px;
+    padding:var(--gap);
+    touch-action:none;
+    user-select:none;
+    container-type:inline-size;
+  }
+  .inner{position:relative; aspect-ratio:1/1;}
+  .cell,.tile{
+    position:absolute; left:0; top:0;
+    width:calc((100% - (var(--n,4) - 1) * var(--gap)) / var(--n,4));
+    height:calc((100% - (var(--n,4) - 1) * var(--gap)) / var(--n,4));
+  }
+  .cell{background:var(--cell); border-radius:8px;}
+  .tile{
+    transition:transform 130ms ease-in-out;
+    z-index:2;
+    will-change:transform;
+  }
+  .tile.merging{z-index:3;}
+  .tile .face{
+    width:100%; height:100%;
+    border-radius:8px;
+    display:flex; align-items:center; justify-content:center;
+    font-weight:800; font-variant-numeric:tabular-nums;
+    font-size:var(--tile-font,11.5cqw);
+    background:#eee4da; color:#776e65;
+  }
+  .tile.d3 .face{font-size:calc(var(--tile-font,11.5cqw) * 0.83);}
+  .tile.d4 .face{font-size:calc(var(--tile-font,11.5cqw) * 0.66);}
+  .tile.d5 .face{font-size:calc(var(--tile-font,11.5cqw) * 0.54);}
+  .tile.v2 .face{background:#f4f1ec; color:#4a443d;}
+  .tile.v4 .face{background:#ece2d2; color:#4a443d;}
+  .tile.v8 .face{background:#e8b07d; color:#fff;}
+  .tile.v16 .face{background:#f08a4b; color:#fff;}
+  .tile.v32 .face{background:#f15e4e; color:#fff;}
+  .tile.v64 .face{background:#e93b34; color:#fff;}
+  .tile.v128 .face{background:#f2cf57; color:#fff;}
+  .tile.v256 .face{background:#f2c53d; color:#fff;}
+  .tile.v512 .face{background:#f0ba25; color:#fff;}
+  .tile.v1024 .face{background:#f5b90d; color:#fff;}
+  .tile.v2048 .face{background:#f2b705; color:#fff; box-shadow:0 0 22px 4px rgba(242,183,5,.55);}
+  .tile.big .face{background:#3d3831; color:#f7d154;}
+  @keyframes pop{0%{transform:scale(.55);}60%{transform:scale(1.14);}100%{transform:scale(1);}}
+  @keyframes appear{0%{transform:scale(0);}100%{transform:scale(1);}}
+  .tile.new .face{animation:appear 150ms ease-out;}
+  .tile.merged .face{animation:pop 170ms ease-out;}
+
+  .overlay{
+    position:absolute; inset:0; z-index:10;
+    display:none; align-items:center; justify-content:center; flex-direction:column; gap:14px;
+    background:rgba(250,248,239,.78); border-radius:12px; text-align:center; padding:20px;
+  }
+  .overlay.show{display:flex;}
+  .overlay .msg{font-size:34px; font-weight:800;}
+  .overlay .sub{font-size:15px; color:#6f665b;}
+  .overlay .buttons{gap:10px;}
+
+  footer{margin-top:14px; font-size:13px; color:var(--muted); line-height:1.7;}
+  @media (max-width:480px){
+    :root{--gap:8px;}
+    h1{font-size:42px;}
+    .score{min-width:70px;}
+    .score .value{font-size:19px;}
+    .bar{align-items:flex-start; flex-direction:column;}
+    .buttons{width:100%;}
+    .buttons button{flex:1;} .sizewrap{flex:1;} .sizewrap select{flex:1;}
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>2048</h1>
+      <div class="build">スライド版 ・ 2026-12-19（盤面3×3〜10×10版）</div>
+    </div>
+    <div class="scores">
+      <div class="score"><div class="label">SCORE</div><div class="value" id="score">0</div></div>
+      <div class="score"><div class="label">BEST</div><div class="value" id="best">0</div></div>
+    </div>
+  </header>
+
+  <div class="bar">
+    <div class="hint">同じ数字同士をぶつけると合体して2倍。<br><strong>2048</strong>のタイルを作ろう。</div>
+    <div class="buttons">
+      <label class="sizewrap">盤面
+        <select id="sizeSelect" aria-label="盤面の大きさ">
+          <option value="3">3×3</option>
+          <option value="4" selected>4×4</option>
+          <option value="5">5×5</option>
+          <option value="6">6×6</option>
+          <option value="7">7×7</option>
+          <option value="8">8×8</option>
+          <option value="9">9×9</option>
+          <option value="10">10×10</option>
+        </select>
+      </label>
+      <button type="button" class="secondary" id="undoBtn">1手戻す</button>
+      <button type="button" id="newBtn">新しいゲーム</button>
+    </div>
+  </div>
+
+  <div class="board" id="board" aria-label="2048の盤面">
+    <div class="inner" id="inner"></div>
+    <div class="overlay" id="overlay">
+      <div class="msg" id="overlayMsg"></div>
+      <div class="sub" id="overlaySub"></div>
+      <div class="buttons">
+        <button type="button" class="secondary" id="continueBtn">このまま続ける</button>
+        <button type="button" id="againBtn">新しいゲーム</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    操作：矢印キー／WASD、スマホはスワイプ、マウスはドラッグ。<br>
+    動かすたびに空きマスへ「2」（たまに「4」）が1つ出てきます。盤面が埋まって、どこも合体できなくなったら終了です。
+  </footer>
+</main>
+
+<script>
+"use strict";
+/* CORE START */
+// Board size is a parameter (3..10); nothing in the core assumes 4.
+var VECTORS = {
+  up:    { r: -1, c: 0 },
+  down:  { r:  1, c: 0 },
+  left:  { r:  0, c: -1 },
+  right: { r:  0, c:  1 }
+};
+
+function key(r, c, size) { return r * size + c; }
+function inBounds(r, c, size) { return r >= 0 && r < size && c >= 0 && c < size; }
+function range(n) { var a = []; for (var i = 0; i < n; i++) a.push(i); return a; }
+function cloneTiles(tiles) {
+  return tiles.map(function (t) { return { id: t.id, value: t.value, r: t.r, c: t.c }; });
+}
+
+// Slide every tile in `dir`. Same numbers merge once per move
+// (2,2,4 -> 4,4, never a chain into 8 in the same move).
+// Returns the final tiles plus per-tile movement events for animation.
+function moveTiles(inputTiles, dir, size) {
+  var vec = VECTORS[dir];
+  var tiles = cloneTiles(inputTiles);
+  var grid = {};
+  tiles.forEach(function (t) { grid[key(t.r, t.c, size)] = t; });
+
+  var rows = range(size), cols = range(size);
+  if (vec.r === 1) rows.reverse();
+  if (vec.c === 1) cols.reverse();
+
+  var moved = false, gain = 0;
+  var events = [];        // {id, fromR, fromC, toR, toC, merging}
+  var mergedIds = {};     // target tile ids that already merged this move
+  var removedIds = {};    // tile ids absorbed by a merge
+
+  rows.forEach(function (r) {
+    cols.forEach(function (c) {
+      var tile = grid[key(r, c, size)];
+      if (!tile || removedIds[tile.id]) return;
+
+      // Walk as far as possible in the move direction.
+      var nr = r, nc = c;
+      while (true) {
+        var tr = nr + vec.r, tc = nc + vec.c;
+        if (!inBounds(tr, tc, size) || grid[key(tr, tc, size)]) break;
+        nr = tr; nc = tc;
+      }
+
+      var br = nr + vec.r, bc = nc + vec.c;
+      var blocker = inBounds(br, bc, size) ? grid[key(br, bc, size)] : null;
+
+      if (blocker && blocker.value === tile.value && !mergedIds[blocker.id] && !removedIds[blocker.id]) {
+        // Merge into the blocker.
+        events.push({ id: tile.id, fromR: r, fromC: c, toR: br, toC: bc, merging: true });
+        removedIds[tile.id] = true;
+        delete grid[key(r, c, size)];
+        blocker.value *= 2;
+        mergedIds[blocker.id] = true;
+        gain += blocker.value;
+        moved = true;
+      } else if (nr !== r || nc !== c) {
+        events.push({ id: tile.id, fromR: r, fromC: c, toR: nr, toC: nc, merging: false });
+        delete grid[key(r, c, size)];
+        tile.r = nr; tile.c = nc;
+        grid[key(nr, nc, size)] = tile;
+        moved = true;
+      }
+    });
+  });
+
+  return {
+    tiles: tiles.filter(function (t) { return !removedIds[t.id]; }),
+    moved: moved,
+    gain: gain,
+    events: events,
+    mergedIds: Object.keys(mergedIds).map(Number)
+  };
+}
+
+function emptyCells(tiles, size) {
+  var taken = {};
+  tiles.forEach(function (t) { taken[key(t.r, t.c, size)] = true; });
+  var cells = [];
+  for (var r = 0; r < size; r++)
+    for (var c = 0; c < size; c++)
+      if (!taken[key(r, c, size)]) cells.push({ r: r, c: c });
+  return cells;
+}
+
+// New tile: 2 with 90% probability, 4 with 10% (the original game's odds).
+function spawnTile(tiles, nextId, rng, size) {
+  var cells = emptyCells(tiles, size);
+  if (!cells.length) return null;
+  var cell = cells[Math.floor(rng() * cells.length)];
+  return { id: nextId, value: rng() < 0.9 ? 2 : 4, r: cell.r, c: cell.c };
+}
+
+function canMove(tiles, size) {
+  if (emptyCells(tiles, size).length) return true;
+  var grid = {};
+  tiles.forEach(function (t) { grid[key(t.r, t.c, size)] = t.value; });
+  for (var r = 0; r < size; r++) {
+    for (var c = 0; c < size; c++) {
+      var v = grid[key(r, c, size)];
+      if (c + 1 < size && grid[key(r, c + 1, size)] === v) return true;
+      if (r + 1 < size && grid[key(r + 1, c, size)] === v) return true;
+    }
+  }
+  return false;
+}
+/* CORE END */
+
+/* ---------- UI ---------- */
+var inner = document.getElementById("inner");
+var boardEl = document.getElementById("board");
+var scoreEl = document.getElementById("score");
+var bestEl = document.getElementById("best");
+var undoBtn = document.getElementById("undoBtn");
+var overlay = document.getElementById("overlay");
+var overlayMsg = document.getElementById("overlayMsg");
+var overlaySub = document.getElementById("overlaySub");
+var continueBtn = document.getElementById("continueBtn");
+
+var tiles = [], score = 0, best = 0, nextId = 1;
+var size = 4, bestBySize = {};
+var sizeSelect = document.getElementById("sizeSelect");
+var history = [];       // snapshots for undo
+var animating = false;
+var won = false, keepPlaying = false, over = false;
+
+function storageGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function storageSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+function tileClass(t) {
+  var digits = String(t.value).length;
+  var cls = "tile d" + digits;
+  cls += t.value <= 2048 ? " v" + t.value : " big";
+  return cls;
+}
+function transformFor(r, c) {
+  return "translate(calc(" + c + " * (100% + var(--gap))), calc(" + r + " * (100% + var(--gap))))";
+}
+
+function render(opts) {
+  opts = opts || {};
+  boardEl.style.setProperty("--n", size);
+  boardEl.style.setProperty("--gap", (size <= 4 ? 12 : size <= 6 ? 9 : size <= 8 ? 7 : 5) + "px");
+  boardEl.style.setProperty("--tile-font", (46 / size) + "cqw");
+  if (sizeSelect.value !== String(size)) sizeSelect.value = String(size);
+  inner.innerHTML = "";
+  for (var r = 0; r < size; r++) {
+    for (var c = 0; c < size; c++) {
+      var cell = document.createElement("div");
+      cell.className = "cell";
+      cell.style.transform = transformFor(r, c);
+      inner.appendChild(cell);
+    }
+  }
+  tiles.forEach(function (t) {
+    var el = document.createElement("div");
+    el.className = tileClass(t);
+    if (opts.newId === t.id) el.classList.add("new");
+    if (opts.mergedIds && opts.mergedIds.indexOf(t.id) >= 0) el.classList.add("merged");
+    el.dataset.id = t.id;
+    el.style.transform = transformFor(t.r, t.c);
+    var face = document.createElement("div");
+    face.className = "face";
+    face.textContent = t.value;
+    el.appendChild(face);
+    inner.appendChild(el);
+  });
+  scoreEl.textContent = score;
+  bestEl.textContent = best;
+  undoBtn.disabled = !history.length || animating;
+}
+
+function save() {
+  storageSet("2048-slide-best-by-size", JSON.stringify(bestBySize));
+  storageSet("2048-slide-state", JSON.stringify({
+    size: size, tiles: tiles, score: score, nextId: nextId,
+    won: won, keepPlaying: keepPlaying
+  }));
+}
+
+function showOverlay(msg, sub, canContinue) {
+  overlayMsg.textContent = msg;
+  overlaySub.textContent = sub;
+  continueBtn.style.display = canContinue ? "" : "none";
+  overlay.classList.add("show");
+}
+function hideOverlay() { overlay.classList.remove("show"); }
+
+function newGame() {
+  tiles = []; score = 0; history = [];
+  won = false; keepPlaying = false; over = false; animating = false;
+  hideOverlay();
+  for (var i = 0; i < 2; i++) {
+    var t = spawnTile(tiles, nextId++, Math.random, size);
+    if (t) tiles.push(t);
+  }
+  render();
+  save();
+}
+
+function doMove(dir) {
+  if (animating || over) return;
+  if (overlay.classList.contains("show")) return;
+  var result = moveTiles(tiles, dir, size);
+  if (!result.moved) return;
+
+  history.push({ tiles: cloneTiles(tiles), score: score, won: won, keepPlaying: keepPlaying });
+  if (history.length > 200) history.shift();
+
+  // Animate: slide existing tile elements to their destinations first.
+  animating = true;
+  render();
+  var els = {};
+  inner.querySelectorAll(".tile").forEach(function (el) { els[el.dataset.id] = el; });
+  // Force layout so the transition runs from the old positions.
+  void inner.offsetWidth;
+  result.events.forEach(function (ev) {
+    var el = els[ev.id];
+    if (!el) return;
+    if (ev.merging) el.classList.add("merging");
+    el.style.transform = transformFor(ev.toR, ev.toC);
+  });
+
+  setTimeout(function () {
+    tiles = result.tiles;
+    score += result.gain;
+    if (score > best) { best = score; bestBySize[size] = best; }
+    var spawned = spawnTile(tiles, nextId++, Math.random, size);
+    if (spawned) tiles.push(spawned);
+    animating = false;
+    render({ newId: spawned ? spawned.id : -1, mergedIds: result.mergedIds });
+    save();
+
+    var maxTile = Math.max.apply(null, tiles.map(function (t) { return t.value; }));
+    if (!won && maxTile >= 2048) {
+      won = true; save();
+      showOverlay("2048 達成！", "スコア " + score + " 点。このまま続けて4096も狙えるよ。", true);
+    } else if (!canMove(tiles, size)) {
+      over = true;
+      showOverlay("ゲームオーバー", "スコア " + score + " 点 ・ 最大のタイル " + maxTile, false);
+    }
+  }, 145);
+}
+
+function undo() {
+  if (animating || !history.length) return;
+  var snap = history.pop();
+  tiles = snap.tiles; score = snap.score;
+  won = snap.won; keepPlaying = snap.keepPlaying; over = false;
+  hideOverlay();
+  render();
+  save();
+}
+
+function restore() {
+  try {
+    var bb = JSON.parse(storageGet("2048-slide-best-by-size") || "null");
+    if (bb && typeof bb === "object") {
+      for (var k = 3; k <= 10; k++) if (+bb[k] > 0) bestBySize[k] = +bb[k];
+    }
+  } catch (e) {}
+  var legacyBest = parseInt(storageGet("2048-slide-best") || "0", 10) || 0;
+  if (legacyBest > (bestBySize[4] || 0)) bestBySize[4] = legacyBest;
+  try {
+    var saved = JSON.parse(storageGet("2048-slide-state") || "null");
+    if (saved && Array.isArray(saved.tiles) && saved.tiles.length) {
+      var savedSize = +saved.size;
+      if (!(savedSize >= 3 && savedSize <= 10)) savedSize = 4;
+      var seen = {}, ok = true;
+      saved.tiles.forEach(function (t) {
+        if (!inBounds(t.r, t.c, savedSize) || seen[key(t.r, t.c, savedSize)]) ok = false;
+        if (!(t.value >= 2) || (t.value & (t.value - 1)) !== 0) ok = false;
+        seen[key(t.r, t.c, savedSize)] = true;
+      });
+      if (ok) {
+        size = savedSize;
+        best = bestBySize[size] || 0;
+        tiles = saved.tiles;
+        score = saved.score || 0;
+        nextId = saved.nextId || (Math.max.apply(null, tiles.map(function (t) { return t.id; })) + 1);
+        won = !!saved.won; keepPlaying = !!saved.keepPlaying;
+        over = !canMove(tiles, size);
+        render();
+        if (over) {
+          var maxTile = Math.max.apply(null, tiles.map(function (t) { return t.value; }));
+          showOverlay("ゲームオーバー", "スコア " + score + " 点 ・ 最大のタイル " + maxTile, false);
+        }
+        return;
+      }
+    }
+  } catch (e) {}
+  best = bestBySize[size] || 0;
+  newGame();
+}
+
+var KEY_DIRS = {
+  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+  w: "up", s: "down", a: "left", d: "right",
+  W: "up", S: "down", A: "left", D: "right"
+};
+document.addEventListener("keydown", function (e) {
+  if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")) {
+    e.preventDefault(); undo(); return;
+  }
+  var dir = KEY_DIRS[e.key];
+  if (dir) { e.preventDefault(); doMove(dir); }
+});
+
+var pointerStart = null;
+boardEl.addEventListener("pointerdown", function (e) {
+  pointerStart = { x: e.clientX, y: e.clientY };
+});
+boardEl.addEventListener("pointerup", function (e) {
+  if (!pointerStart) return;
+  var dx = e.clientX - pointerStart.x, dy = e.clientY - pointerStart.y;
+  pointerStart = null;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  if (Math.abs(dx) > Math.abs(dy)) doMove(dx > 0 ? "right" : "left");
+  else doMove(dy > 0 ? "down" : "up");
+});
+boardEl.addEventListener("pointercancel", function () { pointerStart = null; });
+
+function wireButton(id, fn) {
+  var btn = document.getElementById(id);
+  btn.addEventListener("click", function () { fn(); btn.blur(); });
+}
+wireButton("newBtn", newGame);
+wireButton("againBtn", newGame);
+wireButton("undoBtn", undo);
+wireButton("continueBtn", function () { keepPlaying = true; hideOverlay(); save(); });
+sizeSelect.addEventListener("change", function () {
+  var newSize = parseInt(sizeSelect.value, 10);
+  sizeSelect.blur();
+  if (!(newSize >= 3 && newSize <= 10) || newSize === size) { render(); return; }
+  size = newSize;
+  best = bestBySize[size] || 0;
+  newGame();
+});
+
+restore();
+</script>
+</body>
+</html>
