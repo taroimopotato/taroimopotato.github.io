@@ -1,0 +1,1036 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Money box</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
+    background: #79c7e3;
+    color: #243447;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  #app {
+    height: 100vh;
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+             max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    max-width: 1680px;
+    margin: 0 auto;
+  }
+
+  /* ---------- ① 所持金表示 ---------- */
+  #topbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: linear-gradient(180deg, #fffdf4, #ffedb8);
+    border: 3px solid #8a5a2b;
+    border-radius: 16px;
+    padding: 4px 12px;
+    min-height: 52px;
+    box-shadow: 0 3px 0 rgba(90, 55, 10, .35);
+  }
+  #gameTitle {
+    font-size: clamp(17px, 3.2vmin, 30px);
+    font-weight: 900;
+    letter-spacing: .02em;
+    color: #7a4a12;
+    white-space: nowrap;
+    text-shadow: 0 2px 0 #fff;
+  }
+  #moneyWrap {
+    flex: 1;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  #moneyLabel { font-size: clamp(12px, 2vmin, 18px); font-weight: 800; color: #8a5a2b; white-space: nowrap; }
+  #moneyValue {
+    font-size: clamp(24px, 5.2vmin, 46px);
+    font-weight: 900;
+    color: #b96a00;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .coinIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.15em; height: 1.15em;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #fff3a6, #ffd23e 55%, #e09a00);
+    border: 2px solid #b97a00;
+    color: #8a5a00;
+    font-weight: 900;
+    font-size: .72em;
+    vertical-align: -.12em;
+    flex: none;
+  }
+  .topBtn {
+    flex: none;
+    border: 2px solid #8a5a2b;
+    background: #fff8e1;
+    color: #7a4a12;
+    border-radius: 12px;
+    font: inherit;
+    font-size: clamp(12px, 2vmin, 17px);
+    font-weight: 800;
+    padding: 6px 10px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .topBtn:active { transform: translateY(1px); }
+  #buildMark { font-size: 10px; color: #a98a5f; white-space: nowrap; }
+
+  /* ---------- メイン配置（左：箱／右：アップグレード） ---------- */
+  #main {
+    display: grid;
+    grid-template-columns: minmax(230px, 34%) minmax(0, 1fr);
+    gap: 8px;
+    min-height: 0;
+  }
+
+  /* ---------- ② 壊す対象（草原の箱） ---------- */
+  #stage {
+    position: relative;
+    overflow: hidden;
+    border: 3px solid #3d7a35;
+    border-radius: 18px;
+    background: linear-gradient(180deg, #8fd8f2 0%, #c9f0ff 42%, #b8e986 43%, #6fbf4a 72%, #4e9c33 100%);
+    cursor: pointer;
+    touch-action: none;
+    min-height: 0;
+  }
+  #sun {
+    position: absolute; top: 5%; left: 7%;
+    width: 13vmin; height: 13vmin; max-width: 84px; max-height: 84px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 40%, #fffbe0, #ffe45e 65%, #ffc93e);
+    box-shadow: 0 0 34px 10px rgba(255, 228, 94, .75);
+    pointer-events: none;
+  }
+  .cloud {
+    position: absolute;
+    width: 34%; height: 9%;
+    background: rgba(255,255,255,.92);
+    border-radius: 999px;
+    pointer-events: none;
+  }
+  .cloud::before, .cloud::after {
+    content: ""; position: absolute; background: inherit; border-radius: 50%;
+  }
+  .cloud::before { width: 45%; height: 170%; left: 14%; top: -85%; }
+  .cloud::after { width: 34%; height: 130%; right: 12%; top: -55%; }
+  #cloud1 { top: 9%; right: 6%; }
+  #cloud2 { top: 22%; left: 34%; transform: scale(.62); opacity: .85; }
+  #hillBack, #hillFront {
+    position: absolute; left: -18%; width: 136%; border-radius: 50%;
+    pointer-events: none;
+  }
+  #hillBack { bottom: 24%; height: 34%; background: #8fd95e; }
+  #hillFront { bottom: -16%; height: 42%; background: linear-gradient(180deg, #69bd45, #478f2e); }
+  #grass {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 17%;
+    background:
+      repeating-linear-gradient(96deg, transparent 0 9px, rgba(28, 96, 24, .5) 9px 11px, transparent 11px 21px),
+      repeating-linear-gradient(84deg, transparent 0 13px, rgba(190, 255, 140, .45) 13px 15px, transparent 15px 27px);
+    pointer-events: none;
+  }
+  .flower {
+    position: absolute; width: 9px; height: 9px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.35);
+    pointer-events: none;
+  }
+
+  #boxInfo {
+    position: absolute; top: 8px; left: 8px; right: 8px;
+    background: rgba(255, 253, 244, .92);
+    border: 2px solid rgba(90, 55, 10, .45);
+    border-radius: 14px;
+    padding: 6px 10px 8px;
+    pointer-events: none;
+    z-index: 5;
+  }
+  #boxName { font-size: clamp(14px, 2.6vmin, 22px); font-weight: 900; color: #6b4210; }
+  #hpBarOuter {
+    height: clamp(12px, 2.6vmin, 20px);
+    background: #5b4632;
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 4px 0 3px;
+    border: 2px solid rgba(60, 35, 5, .55);
+  }
+  #hpBar {
+    height: 100%; width: 100%;
+    background: linear-gradient(180deg, #a8ec7a, #4caf2e);
+    border-radius: 999px;
+    transition: width .12s ease-out, background .2s;
+  }
+  #hpText {
+    font-size: clamp(12px, 2.3vmin, 19px);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: #40513a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #lastHit {
+    position: absolute; left: 8px; bottom: 8px; z-index: 5;
+    background: rgba(36, 52, 71, .78);
+    color: #fff;
+    font-size: clamp(11px, 2vmin, 16px);
+    font-weight: 800;
+    border-radius: 999px;
+    padding: 4px 11px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .25s;
+    font-variant-numeric: tabular-nums;
+  }
+  #tapHint {
+    position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%);
+    z-index: 5; pointer-events: none;
+    font-size: clamp(15px, 3vmin, 24px); font-weight: 900; color: #fff;
+    text-shadow: 0 2px 0 rgba(40, 90, 30, .8), 0 0 14px rgba(40, 90, 30, .6);
+    animation: hintPulse 1s ease-in-out infinite alternate;
+    white-space: nowrap;
+  }
+  @keyframes hintPulse {
+    from { transform: translateX(-50%) scale(1); }
+    to   { transform: translateX(-50%) scale(1.12); }
+  }
+
+  /* 箱（見た目だけ3D） */
+  #boxWrap {
+    position: absolute;
+    left: 50%; bottom: 11%;
+    width: min(62%, 34vh);
+    aspect-ratio: 1 / .92;
+    transform: translateX(-50%);
+    z-index: 3;
+    pointer-events: none;
+    --boxFront: #d99a4e;
+    --boxTop: #f0bc74;
+    --boxSide: #b97c36;
+    --boxLine: #8a5a2b;
+  }
+  #boxShadow {
+    position: absolute; left: 4%; right: -6%; bottom: -7%; height: 13%;
+    background: rgba(30, 70, 25, .38);
+    border-radius: 50%;
+    filter: blur(2px);
+  }
+  .boxFace { position: absolute; inset: 0; }
+  #boxTopFace {
+    background: linear-gradient(135deg, var(--boxTop), var(--boxFront));
+    clip-path: polygon(0 28%, 28% 0, 100% 0, 72% 28%);
+  }
+  #boxSideFace {
+    background: linear-gradient(180deg, var(--boxSide), var(--boxFront));
+    clip-path: polygon(72% 28%, 100% 0, 100% 72%, 72% 100%);
+  }
+  #boxFrontFace {
+    background:
+      repeating-linear-gradient(0deg, transparent 0 26px, rgba(120, 70, 20, .14) 26px 28px),
+      linear-gradient(180deg, var(--boxFront), var(--boxSide));
+    clip-path: polygon(0 28%, 72% 28%, 72% 100%, 0 100%);
+  }
+  #boxTapeTop {
+    background: rgba(255, 244, 200, .85);
+    clip-path: polygon(31% 28%, 41% 28%, 69% 0, 59% 0);
+  }
+  #boxTapeFront {
+    background: rgba(255, 244, 200, .8);
+    clip-path: polygon(31% 28%, 41% 28%, 41% 100%, 31% 100%);
+  }
+  #boxLabel {
+    position: absolute; left: 7%; bottom: 12%;
+    width: 46%; padding: 3% 0;
+    background: rgba(255, 253, 244, .94);
+    border: 2px dashed var(--boxLine);
+    border-radius: 6px;
+    text-align: center;
+    font-weight: 900;
+    color: #7a4a12;
+    font-size: clamp(13px, 3.4vmin, 26px);
+    transform: rotate(-3deg);
+  }
+  #boxCracks { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .15s; }
+  #boxWrap.hit { animation: boxHit .18s ease-out; }
+  #boxWrap.critHit { animation: boxCrit .26s ease-out; }
+  #boxWrap.popIn { animation: boxPop .38s cubic-bezier(.2, 1.6, .4, 1); }
+  @keyframes boxHit {
+    0% { transform: translateX(-50%) scale(1, 1); }
+    35% { transform: translateX(-53%) scale(1.05, .92) rotate(-1.6deg); }
+    70% { transform: translateX(-47%) scale(.98, 1.03) rotate(1.2deg); }
+    100% { transform: translateX(-50%) scale(1, 1); }
+  }
+  @keyframes boxCrit {
+    0% { transform: translateX(-50%) scale(1, 1); }
+    30% { transform: translateX(-56%) scale(1.12, .84) rotate(-3.4deg); }
+    65% { transform: translateX(-44%) scale(.95, 1.08) rotate(2.6deg); }
+    100% { transform: translateX(-50%) scale(1, 1); }
+  }
+  @keyframes boxPop {
+    0% { transform: translateX(-50%) translateY(-46%) scale(.55); opacity: 0; }
+    60% { transform: translateX(-50%) translateY(2%) scale(1.06, .94); opacity: 1; }
+    100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
+  }
+
+  .floatText {
+    position: absolute; z-index: 8; pointer-events: none;
+    transform: translate(-50%, -50%);
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 2px 0 rgba(255,255,255,.85), 0 3px 8px rgba(0,0,0,.25);
+    animation: floatUp .95s ease-out forwards;
+    white-space: nowrap;
+  }
+  .floatDamage { color: #d63a1f; font-size: clamp(22px, 5vmin, 42px); }
+  .floatCrit { color: #ff7a00; font-size: clamp(26px, 6.4vmin, 54px); }
+  .floatMoney { color: #b96a00; font-size: clamp(15px, 3.2vmin, 26px); animation-delay: .05s; }
+  .floatBonus {
+    color: #fff; background: rgba(185, 106, 0, .92);
+    border: 2px solid #fff3a6; border-radius: 999px; padding: 4px 14px;
+    font-size: clamp(15px, 3.4vmin, 28px);
+    text-shadow: none;
+    animation-duration: 1.5s;
+  }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translate(-50%, -30%) scale(.7); }
+    18% { opacity: 1; transform: translate(-50%, -60%) scale(1.12); }
+    100% { opacity: 0; transform: translate(-50%, -190%) scale(1); }
+  }
+  .particle {
+    position: absolute; z-index: 7; pointer-events: none;
+    width: 13px; height: 13px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #fff3a6, #ffd23e 60%, #e09a00);
+    border: 1px solid #b97a00;
+    animation: particleFly .8s ease-out forwards;
+  }
+  .particle.wood {
+    border-radius: 2px;
+    background: #b97c36; border-color: #8a5a2b;
+  }
+  @keyframes particleFly {
+    0% { opacity: 1; transform: translate(-50%, -50%) rotate(0deg) scale(1); }
+    100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(320deg) scale(.55); }
+  }
+
+  /* ---------- ③〜⑩ アップグレードボタン ---------- */
+  #upgrades {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    min-height: 0;
+  }
+  .upBtn {
+    font: inherit;
+    text-align: left;
+    border-radius: 16px;
+    border: 3px solid #8b98a5;
+    background: linear-gradient(180deg, #c7d0d8, #9fb0bd);
+    color: #46525e;
+    padding: 7px 9px;
+    cursor: not-allowed;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow: hidden;
+    touch-action: manipulation;
+    box-shadow: 0 3px 0 rgba(50, 70, 90, .3);
+  }
+  .upBtn.affordable {
+    border-color: #14509e;
+    background: linear-gradient(180deg, #5db2ff, #1f7fe0 70%, #1668c4);
+    color: #fff;
+    cursor: pointer;
+    box-shadow: 0 4px 0 #0f4c8c;
+  }
+  .upBtn.affordable:active { transform: translateY(3px); box-shadow: 0 1px 0 #0f4c8c; }
+  .upBtn:disabled { opacity: 1; -webkit-text-fill-color: currentColor; }
+  .upBtn.maxed {
+    border-color: #b97a00;
+    background: linear-gradient(180deg, #ffe98a, #ffc93e);
+    color: #7a4a12;
+    cursor: default;
+  }
+  .upHead { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+  .upNum { font-size: clamp(12px, 2.2vmin, 19px); font-weight: 900; opacity: .85; flex: none; }
+  .upTitle {
+    font-size: clamp(13px, 2.7vmin, 23px);
+    font-weight: 900;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .upLv { margin-left: auto; font-size: clamp(10px, 1.9vmin, 15px); font-weight: 800; opacity: .9; white-space: nowrap; }
+  .upEffect { font-size: clamp(11px, 2.15vmin, 18px); font-weight: 700; line-height: 1.25; }
+  .upNow {
+    font-size: clamp(11px, 2.1vmin, 17px);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    background: rgba(255,255,255,.28);
+    border-radius: 8px;
+    padding: 2px 7px;
+    margin-top: auto;
+    line-height: 1.3;
+  }
+  .upPrice {
+    font-size: clamp(14px, 3vmin, 25px);
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---------- ヘルプ／エラー／縦画面案内 ---------- */
+  #rotateHint {
+    display: none;
+    position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+    z-index: 30;
+    background: rgba(36, 52, 71, .9); color: #fff;
+    font-size: 13px; font-weight: 800;
+    border-radius: 999px; padding: 6px 14px;
+    pointer-events: none; white-space: nowrap;
+  }
+  #helpOverlay {
+    display: none;
+    position: fixed; inset: 0; z-index: 40;
+    background: rgba(25, 40, 55, .55);
+    align-items: center; justify-content: center;
+    padding: 14px;
+  }
+  #helpOverlay.open { display: flex; }
+  #helpCard {
+    background: #fffdf4; border: 3px solid #8a5a2b; border-radius: 18px;
+    max-width: 640px; width: 100%; max-height: 92dvh; overflow: auto;
+    padding: 16px 20px; font-size: 15px; line-height: 1.65;
+  }
+  #helpCard h2 { margin: 0 0 8px; color: #7a4a12; }
+  #helpCard ul { margin: 6px 0; padding-left: 1.3em; }
+  #helpClose {
+    font: inherit; font-weight: 900; cursor: pointer;
+    background: #1f7fe0; color: #fff; border: 2px solid #14509e;
+    border-radius: 12px; padding: 8px 22px; margin-top: 10px;
+  }
+  #errorBar {
+    display: none;
+    position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 50;
+    background: #b3261e; color: #fff; font-size: 13px; font-weight: 700;
+    border-radius: 10px; padding: 8px 12px;
+  }
+
+  /* 縦画面でも遊べるように積み替える（基本は横画面） */
+  @media (orientation: portrait) {
+    #main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 44%) minmax(0, 1fr); }
+    #boxWrap { width: min(52%, 30vh); }
+    #rotateHint { display: block; }
+    #buildMark { display: none; }
+  }
+  @media (max-height: 430px) {
+    #topbar { min-height: 44px; }
+    .upBtn { padding: 5px 8px; border-radius: 13px; }
+    #boxInfo { padding: 4px 9px 6px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div id="gameTitle">📦 Money box</div>
+    <div id="moneyWrap">
+      <span id="moneyLabel">① 所持金</span>
+      <span class="coinIcon">¥</span>
+      <span id="moneyValue">0</span>
+    </div>
+    <span id="buildMark">2026-12-20版</span>
+    <button class="topBtn" id="soundBtn" type="button">🔊 音</button>
+    <button class="topBtn" id="helpBtn" type="button">？ ルール</button>
+    <button class="topBtn" id="resetBtn" type="button">最初から</button>
+  </header>
+
+  <main id="main">
+    <section id="stage" aria-label="② 壊す対象の箱">
+      <div id="sun"></div>
+      <div class="cloud" id="cloud1"></div>
+      <div class="cloud" id="cloud2"></div>
+      <div id="hillBack"></div>
+      <div id="hillFront"></div>
+      <div id="grass"></div>
+      <div id="boxInfo">
+        <div id="boxName">1こ目の箱</div>
+        <div id="hpBarOuter"><div id="hpBar"></div></div>
+        <div id="hpText">残りの耐力 1 / 1</div>
+      </div>
+      <div id="boxWrap">
+        <div id="boxShadow"></div>
+        <div class="boxFace" id="boxTopFace"></div>
+        <div class="boxFace" id="boxSideFace"></div>
+        <div class="boxFace" id="boxFrontFace"></div>
+        <div class="boxFace" id="boxTapeTop"></div>
+        <div class="boxFace" id="boxTapeFront"></div>
+        <div id="boxLabel">¥ MONEY</div>
+        <svg id="boxCracks" viewBox="0 0 100 92" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M18 30 L30 44 L24 56 L36 70" fill="none" stroke="rgba(60,35,10,.75)" stroke-width="1.6"/>
+          <path d="M30 44 L44 40 M24 56 L12 62" fill="none" stroke="rgba(60,35,10,.6)" stroke-width="1.2"/>
+          <path d="M58 32 L52 48 L63 60 L56 78" fill="none" stroke="rgba(60,35,10,.75)" stroke-width="1.6"/>
+          <path d="M52 48 L40 54 M63 60 L70 52" fill="none" stroke="rgba(60,35,10,.6)" stroke-width="1.2"/>
+        </svg>
+      </div>
+      <div id="lastHit"></div>
+      <div id="tapHint">箱をタップ！</div>
+    </section>
+
+    <section id="upgrades" aria-label="③から⑩ アップグレードボタン"></section>
+  </main>
+</div>
+
+<div id="rotateHint">📱 横画面にすると遊びやすいよ</div>
+
+<div id="helpOverlay">
+  <div id="helpCard">
+    <h2>📦 Money box のルール</h2>
+    <ul>
+      <li>左の箱をタップ（PCではクリック）すると、箱にダメージを与えて、同時にお金がもらえます。</li>
+      <li>もらえるお金 ＝ 与えたダメージ ×「1ダメージでもらえるお金」（最初は1）。箱の残り耐力より大きなダメージでも、その分まるごともらえます。</li>
+      <li>箱の耐力は 1、2、4、8… と、壊すごとに2倍ずつ強くなります。壊すとボーナス（箱の元の耐力 × ボーナス倍率）ももらえます。</li>
+      <li>クリティカルは重なって発動します。たとえば ×5 と ×2 が同時に出るとダメージは10倍です。</li>
+      <li>⑩「箱をやわらかく」は新しい箱になったときに効きます。減った耐力の分は、その場でお金に換算されてもらえます（ボーナスは元の耐力で計算されます）。</li>
+      <li>アップグレードの値段は買うごとに10%アップします（端数は四捨五入）。青いボタンが買えるもの、グレーはお金が足りないものです。</li>
+      <li>進行はこの端末に自動で保存されます。「最初から」でリセットできます。</li>
+    </ul>
+    <button id="helpClose" type="button">とじる</button>
+  </div>
+</div>
+<div id="errorBar"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var SAVE_KEY = "money-box-save-v1";
+
+  /* ③〜⑩ の定義（表示順はレイアウト図どおり ③④⑤⑥／⑦⑧⑨⑩） */
+  var UPGRADES = [
+    { id: "crit5",  num: "③", title: "×5 クリティカル", basePrice: 5000,
+      effect: "ダメージ5倍の確率 +2%", kind: "crit", mult: 5, step: 2 },
+    { id: "crit2",  num: "④", title: "×2 クリティカル", basePrice: 1000,
+      effect: "ダメージ2倍の確率 +5%", kind: "crit", mult: 2, step: 5 },
+    { id: "money",  num: "⑤", title: "お金アップ", basePrice: 100,
+      effect: "1ダメージでもらえるお金 +10%", kind: "money" },
+    { id: "damage", num: "⑥", title: "ダメージアップ", basePrice: 50,
+      effect: "1タップのダメージ ×1.5", kind: "damage" },
+    { id: "crit10", num: "⑦", title: "×10 クリティカル", basePrice: 15000,
+      effect: "ダメージ10倍の確率 +1%", kind: "crit", mult: 10, step: 1 },
+    { id: "crit3",  num: "⑧", title: "×3 クリティカル", basePrice: 2000,
+      effect: "ダメージ3倍の確率 +3%", kind: "crit", mult: 3, step: 3 },
+    { id: "bonus",  num: "⑨", title: "ボーナスアップ", basePrice: 400,
+      effect: "箱を壊したときのボーナス倍率アップ", kind: "bonus" },
+    { id: "soften", num: "⑩", title: "箱をやわらかく", basePrice: 500,
+      effect: "新しい箱の耐力が下がる（次の箱から）", kind: "soften" }
+  ];
+  var CRIT_IDS = ["crit5", "crit2", "crit10", "crit3"];
+
+  var BOX_PALETTES = [
+    { name: "ダンボールの箱", front: "#d99a4e", top: "#f0bc74", side: "#b97c36", line: "#8a5a2b" },
+    { name: "木の箱",         front: "#b07a3f", top: "#c99658", side: "#8a5a2b", line: "#65400f" },
+    { name: "石の箱",         front: "#9aa3ab", top: "#c3ccd3", side: "#767f88", line: "#525b63" },
+    { name: "鉄の箱",         front: "#7d94b8", top: "#a9c0dd", side: "#5a7196", line: "#3d506e" },
+    { name: "金の箱",         front: "#f2c531", top: "#ffe27a", side: "#d99e06", line: "#9c6f00" },
+    { name: "宝石の箱",       front: "#b07fe0", top: "#d3aef5", side: "#8a55c4", line: "#5f3496" }
+  ];
+
+  function freshState() {
+    var levels = {};
+    UPGRADES.forEach(function (u) { levels[u.id] = 0; });
+    return {
+      money: 0,
+      boxIndex: 0,          /* 0 → 元の耐力 1、1 → 2、2 → 4 … */
+      hp: 1,
+      maxHp: 1,
+      levels: levels,
+      broken: 0,
+      taps: 0,
+      muted: false
+    };
+  }
+
+  var state = freshState();
+  var rng = Math.random;
+
+  /* ---------- 派生値 ---------- */
+  function originalHp() { return Math.pow(2, state.boxIndex); }
+  function baseDamage() { return Math.pow(1.5, state.levels.damage); }
+  function moneyPerDamage() { return Math.pow(1.1, state.levels.money); }
+  function bonusMult() { return 1 + 0.2 * state.levels.bonus; }
+  function softenDivisor() { return 1 + 0.1 * state.levels.soften; }
+  function critChance(u) { return Math.min(100, u.step * state.levels[u.id]); }
+  function isMaxed(u) { return u.kind === "crit" && critChance(u) >= 100; }
+  function priceOf(u) { return Math.round(u.basePrice * Math.pow(1.1, state.levels[u.id])); }
+  function upgradeById(id) {
+    for (var i = 0; i < UPGRADES.length; i++) if (UPGRADES[i].id === id) return UPGRADES[i];
+    return null;
+  }
+
+  /* ---------- 数値表示 ---------- */
+  function fmt(n) {
+    if (!isFinite(n)) return "∞";
+    var sign = n < 0 ? "-" : "";
+    var a = Math.abs(n);
+    if (a >= 1e15) return sign + a.toExponential(2).replace("e+", "×10^");
+    if (a >= 1000) return sign + Math.round(a).toLocaleString("en-US");
+    var rounded = Math.round(a * 100) / 100;
+    var parts = String(rounded).split(".");
+    parts[0] = Number(parts[0]).toLocaleString("en-US");
+    return sign + parts.join(".");
+  }
+  function fmtMult(n) {
+    if (n >= 1000) return fmt(n);
+    return String(Math.round(n * 100) / 100);
+  }
+
+  /* ---------- 保存 ---------- */
+  function save() {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* 保存できない環境では無視 */ }
+  }
+  function load() {
+    try {
+      var raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return;
+      var data = JSON.parse(raw);
+      var base = freshState();
+      if (typeof data.money === "number" && isFinite(data.money)) base.money = data.money;
+      if (typeof data.boxIndex === "number" && data.boxIndex >= 0) base.boxIndex = Math.floor(data.boxIndex);
+      if (typeof data.hp === "number" && data.hp > 0) base.hp = data.hp;
+      if (typeof data.maxHp === "number" && data.maxHp > 0) base.maxHp = data.maxHp;
+      if (typeof data.broken === "number") base.broken = data.broken;
+      if (typeof data.taps === "number") base.taps = data.taps;
+      base.muted = !!data.muted;
+      if (data.levels) {
+        UPGRADES.forEach(function (u) {
+          var v = data.levels[u.id];
+          if (typeof v === "number" && v >= 0) base.levels[u.id] = Math.floor(v);
+        });
+      }
+      state = base;
+    } catch (e) { /* 壊れた保存は無視して最初から */ }
+  }
+
+  /* ---------- DOM ---------- */
+  function el(id) { return document.getElementById(id); }
+  var stageEl = el("stage");
+  var boxWrapEl = el("boxWrap");
+  var moneyValueEl = el("moneyValue");
+  var boxNameEl = el("boxName");
+  var hpBarEl = el("hpBar");
+  var hpTextEl = el("hpText");
+  var lastHitEl = el("lastHit");
+  var tapHintEl = el("tapHint");
+  var cracksEl = el("boxCracks");
+  var upgradesEl = el("upgrades");
+  var soundBtnEl = el("soundBtn");
+
+  var btnRefs = {};
+  UPGRADES.forEach(function (u) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "upBtn";
+    btn.id = "up-" + u.id;
+
+    var head = document.createElement("div"); head.className = "upHead";
+    var num = document.createElement("span"); num.className = "upNum"; num.textContent = u.num;
+    var title = document.createElement("span"); title.className = "upTitle"; title.textContent = u.title;
+    var lv = document.createElement("span"); lv.className = "upLv";
+    head.appendChild(num); head.appendChild(title); head.appendChild(lv);
+
+    var effect = document.createElement("div"); effect.className = "upEffect"; effect.textContent = u.effect;
+    var now = document.createElement("div"); now.className = "upNow";
+    var price = document.createElement("div"); price.className = "upPrice";
+
+    btn.appendChild(head); btn.appendChild(effect); btn.appendChild(now); btn.appendChild(price);
+    btn.addEventListener("click", function () { buy(u.id); });
+    upgradesEl.appendChild(btn);
+    btnRefs[u.id] = { btn: btn, lv: lv, now: now, price: price };
+  });
+
+  function nowText(u) {
+    var lv = state.levels[u.id];
+    if (u.kind === "crit") {
+      var cur = critChance(u);
+      if (cur >= 100) return "いま 100%（最大！）";
+      var next = Math.min(100, u.step * (lv + 1));
+      return "いま " + cur + "% → " + next + "%";
+    }
+    if (u.kind === "money") {
+      return "いま 1ダメージで ¥" + fmtMult(moneyPerDamage()) +
+             " → ¥" + fmtMult(moneyPerDamage() * 1.1);
+    }
+    if (u.kind === "damage") {
+      return "いま 1タップ " + fmtMult(baseDamage()) +
+             " → " + fmtMult(baseDamage() * 1.5);
+    }
+    if (u.kind === "bonus") {
+      return "いま ボーナス ×" + fmtMult(bonusMult()) +
+             " → ×" + fmtMult(bonusMult() + 0.2);
+    }
+    /* soften */
+    return "いま 耐力 ÷" + fmtMult(softenDivisor()) +
+           " → ÷" + fmtMult(softenDivisor() + 0.1) + "（次の箱から）";
+  }
+
+  function updateUI() {
+    moneyValueEl.textContent = fmt(state.money);
+
+    var palette = BOX_PALETTES[state.boxIndex % BOX_PALETTES.length];
+    boxNameEl.textContent = (state.boxIndex + 1) + "こ目の箱（" + palette.name + "）";
+    boxWrapEl.style.setProperty("--boxFront", palette.front);
+    boxWrapEl.style.setProperty("--boxTop", palette.top);
+    boxWrapEl.style.setProperty("--boxSide", palette.side);
+    boxWrapEl.style.setProperty("--boxLine", palette.line);
+
+    var ratio = Math.max(0, Math.min(1, state.hp / state.maxHp));
+    hpBarEl.style.width = (ratio * 100) + "%";
+    hpBarEl.style.background = ratio > 0.5
+      ? "linear-gradient(180deg, #a8ec7a, #4caf2e)"
+      : (ratio > 0.25
+        ? "linear-gradient(180deg, #ffe27a, #f2a81d)"
+        : "linear-gradient(180deg, #ff9a7a, #e03a1f)");
+    var hpLine = "残りの耐力 " + fmt(Math.max(0, state.hp)) + " / " + fmt(state.maxHp);
+    if (softenDivisor() > 1) hpLine += "（元の耐力 " + fmt(originalHp()) + "）";
+    hpTextEl.textContent = hpLine;
+    cracksEl.style.opacity = ratio > 0.66 ? "0" : (ratio > 0.33 ? "0.45" : "0.95");
+
+    UPGRADES.forEach(function (u) {
+      var ref = btnRefs[u.id];
+      var maxed = isMaxed(u);
+      var price = priceOf(u);
+      var affordable = !maxed && state.money >= price;
+      ref.btn.disabled = !affordable;
+      ref.btn.className = "upBtn" + (maxed ? " maxed" : (affordable ? " affordable" : ""));
+      ref.lv.textContent = "Lv." + state.levels[u.id];
+      ref.now.textContent = nowText(u);
+      ref.price.textContent = maxed ? "★ MAX" : "¥ " + fmt(price);
+    });
+
+    soundBtnEl.textContent = state.muted ? "🔇 音なし" : "🔊 音";
+    tapHintEl.style.display = state.taps > 0 ? "none" : "";
+  }
+
+  /* ---------- 効果音（Web Audioで合成） ---------- */
+  var audioCtx = null;
+  var noiseBuffer = null;
+  function ensureAudio() {
+    if (state.muted) return null;
+    try {
+      if (!audioCtx) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+        var len = audioCtx.sampleRate * 0.5;
+        noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        var data = noiseBuffer.getChannelData(0);
+        for (var i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  function playThump(critMult) {
+    var ctx = ensureAudio(); if (!ctx) return;
+    var t = ctx.currentTime;
+    /* ボコッ：低い打撃音 */
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.type = "sine";
+    var startFreq = critMult > 1 ? 240 : 175;
+    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(52, t + 0.13);
+    gain.gain.setValueAtTime(critMult > 1 ? 0.85 : 0.65, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(t); osc.stop(t + 0.18);
+    /* ズバッ：ノイズの擦過音（クリティカルほど強く・高く） */
+    var noise = ctx.createBufferSource(); noise.buffer = noiseBuffer;
+    var filter = ctx.createBiquadFilter();
+    filter.type = critMult > 1 ? "bandpass" : "lowpass";
+    filter.frequency.setValueAtTime(critMult > 1 ? 900 : 480, t);
+    filter.frequency.exponentialRampToValueAtTime(critMult > 1 ? 3400 : 160, t + 0.09);
+    var nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(critMult > 1 ? 0.5 : 0.28, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    noise.connect(filter); filter.connect(nGain); nGain.connect(ctx.destination);
+    noise.start(t); noise.stop(t + 0.13);
+    if (critMult > 1) {
+      /* キラッ：クリティカルの高音 */
+      var ping = ctx.createOscillator();
+      var pGain = ctx.createGain();
+      ping.type = "triangle";
+      ping.frequency.setValueAtTime(1150 + Math.min(1400, critMult * 90), t);
+      ping.frequency.exponentialRampToValueAtTime(1900, t + 0.1);
+      pGain.gain.setValueAtTime(0.22, t);
+      pGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      ping.connect(pGain); pGain.connect(ctx.destination);
+      ping.start(t); ping.stop(t + 0.18);
+    }
+  }
+  function playBreak() {
+    var ctx = ensureAudio(); if (!ctx) return;
+    var t = ctx.currentTime;
+    var noise = ctx.createBufferSource(); noise.buffer = noiseBuffer;
+    var filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(2600, t);
+    filter.frequency.exponentialRampToValueAtTime(180, t + 0.32);
+    var gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.8, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+    noise.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+    noise.start(t); noise.stop(t + 0.4);
+    /* コインのチャリン */
+    [1320, 1760, 2340].forEach(function (freq, i) {
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      var start = t + 0.06 + i * 0.07;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.2, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(start); osc.stop(start + 0.25);
+    });
+  }
+  function playBuy() {
+    var ctx = ensureAudio(); if (!ctx) return;
+    var t = ctx.currentTime;
+    [880, 1318].forEach(function (freq, i) {
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      var start = t + i * 0.08;
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.25, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(start); osc.stop(start + 0.22);
+    });
+  }
+
+  /* ---------- 演出 ---------- */
+  function spawnFloat(text, className, xPct, yPct) {
+    var d = document.createElement("div");
+    d.className = "floatText " + className;
+    d.textContent = text;
+    d.style.left = xPct + "%";
+    d.style.top = yPct + "%";
+    stageEl.appendChild(d);
+    setTimeout(function () { if (d.remove) d.remove(); }, 1600);
+  }
+  function spawnParticles() {
+    for (var i = 0; i < 16; i++) {
+      var p = document.createElement("div");
+      p.className = "particle" + (i % 3 === 0 ? " wood" : "");
+      p.style.left = "50%";
+      p.style.top = "58%";
+      var angle = (i / 16) * Math.PI * 2 + Math.random() * 0.5;
+      var dist = 70 + Math.random() * 110;
+      p.style.setProperty("--dx", Math.cos(angle) * dist + "px");
+      p.style.setProperty("--dy", (Math.sin(angle) * dist - 46) + "px");
+      stageEl.appendChild(p);
+      (function (node) {
+        setTimeout(function () { if (node.remove) node.remove(); }, 900);
+      })(p);
+    }
+  }
+  function restartAnimation(className) {
+    boxWrapEl.classList.remove("hit");
+    boxWrapEl.classList.remove("critHit");
+    boxWrapEl.classList.remove("popIn");
+    void boxWrapEl.offsetWidth; /* アニメーション再始動のため */
+    boxWrapEl.classList.add(className);
+  }
+
+  /* ---------- ゲーム本体 ---------- */
+  function setupNextBox() {
+    /* 新しい箱：⑩の割り算を最大耐力に適用し、減った分をお金に換算 */
+    var orig = originalHp();
+    state.maxHp = orig / softenDivisor();
+    state.hp = state.maxHp;
+    var reduced = orig - state.maxHp;
+    var reductionMoney = reduced * moneyPerDamage();
+    if (reductionMoney > 0) state.money += reductionMoney;
+    return reductionMoney;
+  }
+
+  function tapBox(xPct, yPct) {
+    if (typeof xPct !== "number") xPct = 50;
+    if (typeof yPct !== "number") yPct = 52;
+
+    var critMult = 1;
+    var triggered = [];
+    CRIT_IDS.forEach(function (id) {
+      var u = upgradeById(id);
+      var chance = critChance(u);
+      if (chance > 0 && rng() * 100 < chance) {
+        critMult *= u.mult;
+        triggered.push(u.mult);
+      }
+    });
+
+    var damage = baseDamage() * critMult;
+    var moneyGain = damage * moneyPerDamage();
+    state.money += moneyGain;
+    state.hp -= damage;
+    state.taps += 1;
+
+    var broke = state.hp <= 0;
+    var bonus = 0;
+    var reductionMoney = 0;
+    if (broke) {
+      bonus = originalHp() * bonusMult();
+      state.money += bonus;
+      state.broken += 1;
+      state.boxIndex += 1;
+      reductionMoney = setupNextBox();
+    }
+
+    /* 表示 */
+    var jitterX = (Math.random() - 0.5) * 14;
+    if (critMult > 1) {
+      spawnFloat("クリティカル ×" + fmt(critMult) + "！ -" + fmt(damage),
+                 "floatCrit", xPct + jitterX, yPct - 6);
+    } else {
+      spawnFloat("-" + fmt(damage), "floatDamage", xPct + jitterX, yPct - 4);
+    }
+    spawnFloat("+¥" + fmt(moneyGain), "floatMoney", xPct + jitterX, yPct + 7);
+    lastHitEl.textContent = critMult > 1
+      ? "クリティカル ×" + fmt(critMult) + "！ ダメージ " + fmt(damage) + " ／ +¥" + fmt(moneyGain)
+      : "ダメージ " + fmt(damage) + " ／ +¥" + fmt(moneyGain);
+    lastHitEl.style.opacity = "1";
+
+    if (broke) {
+      spawnParticles();
+      var bonusText = "箱がこわれた！ ボーナス +¥" + fmt(bonus);
+      if (reductionMoney > 0) bonusText += " ／ やわらかくなって +¥" + fmt(reductionMoney);
+      spawnFloat(bonusText, "floatBonus", 50, 34);
+      restartAnimation("popIn");
+      playBreak();
+    } else {
+      restartAnimation(critMult > 1 ? "critHit" : "hit");
+      playThump(critMult);
+    }
+
+    updateUI();
+    save();
+    return {
+      damage: damage, critMult: critMult, triggered: triggered,
+      moneyGain: moneyGain, broke: broke, bonus: bonus,
+      reductionMoney: reductionMoney
+    };
+  }
+
+  function buy(id) {
+    var u = upgradeById(id);
+    if (!u || isMaxed(u)) return false;
+    var price = priceOf(u);
+    if (state.money < price) return false;
+    state.money -= price;
+    state.levels[id] += 1;
+    playBuy();
+    updateUI();
+    save();
+    return true;
+  }
+
+  function resetGame() {
+    var muted = state.muted;
+    state = freshState();
+    state.muted = muted;
+    lastHitEl.style.opacity = "0";
+    restartAnimation("popIn");
+    updateUI();
+    save();
+  }
+
+  /* ---------- 入力 ---------- */
+  stageEl.addEventListener("pointerdown", function (ev) {
+    if (ev.preventDefault) ev.preventDefault();
+    var rect = stageEl.getBoundingClientRect
+      ? stageEl.getBoundingClientRect()
+      : { left: 0, top: 0, width: 100, height: 100 };
+    var xPct = rect.width ? ((ev.clientX - rect.left) / rect.width) * 100 : 50;
+    var yPct = rect.height ? ((ev.clientY - rect.top) / rect.height) * 100 : 52;
+    tapBox(Math.max(12, Math.min(88, xPct)), Math.max(18, Math.min(82, yPct)));
+  });
+  stageEl.addEventListener("contextmenu", function (ev) {
+    if (ev.preventDefault) ev.preventDefault();
+  });
+
+  soundBtnEl.addEventListener("click", function () {
+    state.muted = !state.muted;
+    updateUI();
+    save();
+    if (!state.muted) playBuy();
+  });
+  el("resetBtn").addEventListener("click", function () {
+    var ok = true;
+    try { ok = window.confirm("最初からやり直す？ 所持金もアップグレードも消えるよ。"); } catch (e) { ok = true; }
+    if (ok) resetGame();
+  });
+  el("helpBtn").addEventListener("click", function () {
+    el("helpOverlay").classList.add("open");
+  });
+  el("helpClose").addEventListener("click", function () {
+    el("helpOverlay").classList.remove("open");
+  });
+  el("helpOverlay").addEventListener("click", function (ev) {
+    if (ev.target === el("helpOverlay")) el("helpOverlay").classList.remove("open");
+  });
+
+  window.onerror = function (message) {
+    var bar = el("errorBar");
+    if (bar) {
+      bar.style.display = "block";
+      bar.textContent = "エラーが出ました：" + message + "（この表示をスクショして見せてね）";
+    }
+    return false;
+  };
+
+  load();
+  updateUI();
+
+  /* テスト・デバッグ用 */
+  window.MoneyBox = {
+    getState: function () { return JSON.parse(JSON.stringify(state)); },
+    tapBox: tapBox,
+    buy: buy,
+    resetGame: resetGame,
+    priceOf: function (id) { return priceOf(upgradeById(id)); },
+    setRng: function (fn) { rng = fn; },
+    _setState: function (patch) {
+      Object.keys(patch).forEach(function (k) { state[k] = patch[k]; });
+      updateUI();
+    }
+  };
+})();
+</script>
+</body>
+</html>
