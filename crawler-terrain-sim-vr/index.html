@@ -1,0 +1,1914 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>クローラ地形走行シミュレーション VR版（Meta Quest 3対応）</title>
+<style>
+ html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#87aacd;font-family:sans-serif;color:#10202e}
+ #gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+ .panel{position:fixed;z-index:5;background:rgba(255,255,255,.86);border-radius:10px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25);max-width:min(92vw,430px)}
+ #titlePanel{left:10px;top:10px}
+ #titlePanel h1{font-size:17px;margin:0 0 2px}
+ #build{font-size:12px;color:#445}
+ #vrBtn{font-size:18px;font-weight:bold;padding:12px 22px;margin:8px 0 4px;border:0;border-radius:10px;background:#1463b8;color:#fff;cursor:pointer}
+ #vrBtn:disabled{background:#8aa3b8;cursor:default}
+ #xrStatus{font-size:13px;margin-top:4px}
+ #helpPanel{left:10px;bottom:10px;font-size:12.5px;line-height:1.55;max-height:44vh;overflow:auto}
+ #hudPanel{right:10px;top:10px;font-size:13px;line-height:1.6;min-width:190px;white-space:pre-line}
+ select{font-size:15px;padding:4px}
+ @media (max-width:700px){#helpPanel{display:none}#hudPanel{font-size:12px;min-width:150px}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="panel" id="titlePanel">
+ <h1>クローラ地形走行シミュレーション VR版</h1>
+ <div id="build">ビルド：2026-12-20（Meta Quest 3 WebXR版・初版）</div>
+ <button id="vrBtn" disabled>VRで開始</button>
+ <div id="xrStatus">WebXR対応を確認中…</div>
+ <div style="margin-top:6px">地形：
+  <select id="terrainSel">
+   <option value="hills">うねり丘陵</option>
+   <option value="steep">急な山</option>
+   <option value="steps">段差・小山</option>
+   <option value="slopeHills">斜面＋うねり</option>
+   <option value="slope15">一様斜面15°</option>
+   <option value="flat">平坦</option>
+  </select>
+  <button id="resetBtn">リセット</button>
+ </div>
+</div>
+<div class="panel" id="hudPanel">読み込み中…</div>
+<div class="panel" id="helpPanel">
+ <b>Questコントローラ操作</b><br>
+ 左スティック：アーム出入り（前後）／旋回（左右）<br>
+ 右スティック：ブーム上下（前＝下げ）／バケット（左＝巻込・右＝開き）<br>
+ グリップ：前進（左右それぞれ、握り具合で速度比例）<br>
+ トリガー：後進（左右それぞれ、引き具合で速度比例）<br>
+ Aボタン：次の視点／Bボタン：前の視点<br>
+ Xボタン：運転席視点（デフォルト）／Yボタン：デフォルト後方視点<br>
+ 視点の順：運転席→左前→前→右前→左→上方→右→左後ろ→後方→右後ろ<br>
+ <b>PC操作</b>：WASD/IJKL＝フロント、CX/NM＝走行、数字0〜9＝視点、矢印＝視点回転、PageUp/Down＝距離、ドラッグ＝視点、R＝リセット
+</div>
+<script>
+"use strict";
+/* ============================================================
+   クローラ地形走行シミュレーション VR版 (Meta Quest 3 / WebXR)
+   物理は通常版 crawler-terrain-sim/index.html から抽出して流用:
+   地形・Winkler接地(kw既定800kPa/m=地盤剛性2倍、支持圧上限130kPa)・
+   楕円降伏tau・状態ベクトルm・CAT 320油圧モデル/全馬力配分・
+   フロント慣性/車体ピッチ動力学・油圧ブレーキ・掘削/排土/土量保存・
+   アンカー引き込み・接地旋回抵抗・バケット接地摩擦。
+   描画はWebGLで再実装(地形+車体+HUDの3ドローコール)。
+   ============================================================ */
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const smoothstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+const P={mass:20600,L:3.56,gauge:2.2,shoe:0.6,cgH:1.0,rEff:0.318,kwBase:400000,kw:800000,pCap:130000,ca:4900,mu:0.20,longRatio:1.07,v0:0.02,Lc:0.55,Gmag:0.24,Gpar:0.24,tauDecay:20,inertiaYaw:42000,ns:36,nx:3};
+// 地盤支持圧の飽和: 掘削跡の壁際などでWinkler圧が際限なく集中しないよう、
+// p=pCap*tanh(kw*pen/pCap) とする。平均接地圧47kPaの約2.8倍を上限目安とし、
+// 壁際の土が降伏・崩れて圧力が頭打ちになる効果を表す。
+// 既定の地盤剛性は従来kw=400kPa/mの2倍(kw=800kPa/m)と硬めにした。
+// 2.5倍まで上げると片側履帯が縦溝に入ったときにトルク上限へ当たって
+// 進みが悪くなったため、既定は2倍に留める(スライダーでは5倍まで可)。
+// 従来は平坦地で約12cm沈み、掘削反力で接地圧重心が動くたびにピッチが
+// 大きく振れて姿勢が安定しなかったため。支持圧上限130kPaは据え置くので、
+// 掘削溝へ片側履帯が入っても圧力集中で埋まる問題は戻らない。
+// 「地盤の固さ」スライダーで0.5〜5倍(kw=200〜2000kPa/m)に調整できる。
+function bearingP(pen){return pen>0?P.pCap*Math.tanh(P.kw*pen/P.pCap):0}
+function bearingDP(pen){if(pen<=0)return 0;const t=Math.tanh(P.kw*pen/P.pCap);return P.kw*(1-t*t)}
+function setGroundStiffness(f){sim.groundStiff=clamp(f||2,0.5,5);P.kw=P.kwBase*sim.groundStiff;return sim.groundStiff;}
+const NP=2*P.ns*P.nx,dA=(P.L/P.ns)*(P.shoe/P.nx),W=P.mass*9.81;
+const patchS=new Float64Array(NP),patchY=new Float64Array(NP),patchLeft=new Uint8Array(NP);
+for(let tr=0;tr<2;tr++){const yc=(tr===0?-P.gauge/2:P.gauge/2);for(let i=0;i<P.ns;i++)for(let j=0;j<P.nx;j++){const k=(tr*P.ns+i)*P.nx+j;patchS[k]=(i+.5)*P.L/P.ns-P.L/2;patchY[k]=yc+(j+.5)*P.shoe/P.nx-P.shoe/2;patchLeft[k]=tr;}}
+
+const Terrains={
+ flat:{name:"平坦",h:(x,y)=>0},
+ slope15:{name:"一様斜面15°",h:(x,y)=>Math.tan(15*Math.PI/180)*y},
+ hills:{name:"うねり丘陵",h:(x,y)=>0.55*Math.sin(x*0.16+1.3)*Math.cos(y*0.13-0.4)+0.34*Math.sin((x+y)*0.21)+0.18*Math.sin(x*0.43-y*0.31)},
+ slopeHills:{name:"斜面＋うねり",h:(x,y)=>2.8*Math.tanh(y/16)+0.38*Math.sin(x*0.22+0.7)*Math.cos(y*0.18)+0.16*Math.sin((x-y)*0.38)},
+ steep:{name:"急な山",h:(x,y)=>{
+   // 麓は緩く、登るほど急になる山。中心線の斜面角は約4°→22°(y=14m)→30°(y=20m)→最大約32°で、
+   // DEM最大登坂約21°・実用20°を超えるため上部では滑って登れない。横へ回ると緩くなる。
+   const soft=(yy)=>0.85*6*Math.log1p(Math.exp((yy-14)/6));
+   const ridge=soft(y)-0.85*6*Math.log1p(Math.exp((y-36)/6))-soft(0)+0.85*6*Math.log1p(Math.exp(-36/6));
+   const envelope=Math.exp(-((x/20)**2));
+   return ridge*envelope+0.12*Math.sin(x*0.35)*Math.sin(y*0.28)*envelope;
+ }},
+ steps:{name:"段差・小山",h:(x,y)=>0.25*smoothstep(5.8,6.5,y)+0.25*smoothstep(13.8,14.5,y)-0.2*smoothstep(21.8,22.5,y)
+   +0.38*Math.exp(-(((x-4)**2)+((y-10)**2))/7)+0.45*Math.exp(-(((x+5)**2)+((y-18)**2))/9)+0.3*Math.exp(-(((x-7)**2)+((y-25)**2))/6)+0.10*Math.sin(x*0.35)*Math.sin(y*0.3)}
+};
+// 可変高さ場グリッド: 解析関数地形を初期値として格子に焼き込み、掘削/ダンプで書き換える。
+// 範囲±64m、格子0.25m(513x513)。範囲外は解析関数をそのまま使う(掘削不可)。
+const GRID={min:-64,max:64,cell:0.25,n:513,data:null,terrain:null,version:0};
+function analyticTerrainH(x,y){return Terrains[sim.terrain].h(x,y)}
+function bakeTerrain(){
+ const n=GRID.n,data=new Float32Array(n*n);
+ for(let iy=0;iy<n;iy++){const y=GRID.min+iy*GRID.cell;
+  for(let ix=0;ix<n;ix++)data[iy*n+ix]=analyticTerrainH(GRID.min+ix*GRID.cell,y);}
+ GRID.data=data;GRID.terrain=sim.terrain;GRID.version++;
+}
+function gridNode(ix,iy){return GRID.data[iy*GRID.n+ix]}
+function terrainH(x,y){
+ if(!GRID.data||GRID.terrain!==sim.terrain||x<GRID.min||x>GRID.max||y<GRID.min||y>GRID.max)
+  return analyticTerrainH(x,y);
+ const gx=(x-GRID.min)/GRID.cell,gy=(y-GRID.min)/GRID.cell;
+ const ix=Math.min(GRID.n-2,Math.floor(gx)),iy=Math.min(GRID.n-2,Math.floor(gy));
+ const fx=gx-ix,fy=gy-iy,n=GRID.n,d=GRID.data;
+ return (d[iy*n+ix]*(1-fx)+d[iy*n+ix+1]*fx)*(1-fy)+(d[(iy+1)*n+ix]*(1-fx)+d[(iy+1)*n+ix+1]*fx)*fy;
+}
+// 勾配は履帯長スケール(±0.30m)で平滑化する。掘削跡のほぼ垂直な壁を
+// ±0.08mで微分すると重力成分が発散し、穴から出られなくなるため。
+function terrainGrad(x,y){const e=0.30;return [(terrainH(x+e,y)-terrainH(x-e,y))/(2*e),(terrainH(x,y+e)-terrainH(x,y-e))/(2*e)]}
+function terrainVolume(){ // 格子節点高さの総和×セル面積(土量保存の検証用)
+ if(!GRID.data)return 0;let sum=0;for(let i=0;i<GRID.data.length;i++)sum+=GRID.data[i];
+ return sum*GRID.cell*GRID.cell;
+}
+// 土を地形へ配分する(ダンプ/こぼれ)。重み正規化により体積は厳密に保存される(範囲内)。
+function depositSoil(cx,cy,vol,radius=0.55){
+ if(!(vol>0))return 0;
+ if(!GRID.data||cx<GRID.min+1||cx>GRID.max-1||cy<GRID.min+1||cy>GRID.max-1)return 0;
+ const cell=GRID.cell,sigma=radius*0.62,R=radius*1.9;
+ const ix0=Math.max(0,Math.floor((cx-R-GRID.min)/cell)),ix1=Math.min(GRID.n-1,Math.ceil((cx+R-GRID.min)/cell));
+ const iy0=Math.max(0,Math.floor((cy-R-GRID.min)/cell)),iy1=Math.min(GRID.n-1,Math.ceil((cy+R-GRID.min)/cell));
+ let wSum=0;const ws=[];
+ for(let iy=iy0;iy<=iy1;iy++)for(let ix=ix0;ix<=ix1;ix++){
+  const dx=GRID.min+ix*cell-cx,dy=GRID.min+iy*cell-cy;
+  const w=Math.exp(-(dx*dx+dy*dy)/(2*sigma*sigma));ws.push([ix,iy,w]);wSum+=w;}
+ if(wSum<=0)return 0;
+ for(const [ix,iy,w] of ws)GRID.data[iy*GRID.n+ix]+=vol*(w/wSum)/(cell*cell);
+ GRID.version++;
+ reposeSmooth(cx,cy,R+0.6);
+ return vol;
+}
+// 安息角35°を超える勾配を隣接格子間で均す(体積保存)。
+function reposeSmooth(cx,cy,radius){
+ const cell=GRID.cell,limit=cell*Math.tan(35*Math.PI/180),n=GRID.n;
+ const ix0=Math.max(1,Math.floor((cx-radius-GRID.min)/cell)),ix1=Math.min(n-2,Math.ceil((cx+radius-GRID.min)/cell));
+ const iy0=Math.max(1,Math.floor((cy-radius-GRID.min)/cell)),iy1=Math.min(n-2,Math.ceil((cy+radius-GRID.min)/cell));
+ for(let it=0;it<14;it++){
+  let moved=0;
+  for(let iy=iy0;iy<=iy1;iy++)for(let ix=ix0;ix<=ix1;ix++){
+   const i=iy*n+ix;
+   for(const j of[i+1,i+n]){
+    const diff=GRID.data[i]-GRID.data[j];
+    if(Math.abs(diff)>limit){const tr=(Math.abs(diff)-limit)*0.22*Math.sign(diff);
+     GRID.data[i]-=tr;GRID.data[j]+=tr;moved+=Math.abs(tr);}
+   }
+  }
+  if(moved<1e-7)break;
+ }
+}
+
+const sim={terrain:"hills",mode:"combined",paused:false,t:0,X:0,Y:0,psi:Math.PI/2,Vx:0,Vy:0,omega:0,uL:0,uR:0,cmdL:0,cmdR:0,lambda:1,
+ plane:[0,0,0],p:new Float64Array(NP),m:new Float64Array(NP*2),last:null,history:[],trail:[],testCmd:null,powerMaxKW:121,hydPressureMPa:35,hydFlowLmin:429,powerScale:{trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1},systemPower:{trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0},hydraulics:null,torqueMax:20,lastHist:-1,dragL:0,dragR:0,camDist:13,camHeight:5.5,camLag:0.45,camPsi:Math.PI/2,camPos:null,camLookTarget:null,camSnap:true,camYawOffset:0,camHeightOffset:0,camMode:"orbit",camPreset:"2",camPresetName:"デフォルト視点",camTransition:null,camLookYaw:0,camLookPitch:-0.14,camFocalScale:1,camFree:false,padDpad:{up:false,down:false,left:false,right:false},beltPhaseL:0,beltPhaseR:0,padL:0,padR:0,padConnected:false,padId:"",
+ // フロント状態。swing:+左旋回[rad]、boom:ブーム起伏角[deg,+上げ]、
+ // arm:ブーム先端とアームの内角[deg,大きいほど押し出し]、bucket:巻き込み角[deg,大きいほど巻き込み]
+ front:{swing:0,boom:45.5,arm:112,bucket:85},frontVel:{swing:0,boom:0,arm:0,bucket:0},inertiaScale:1,groundStiff:2,frontDyn:null,pitchDyn:{angle:0,rate:0,moment:0},prevFrontCmd:{swing:0,boom:0,arm:0,bucket:0},brakeHold:{swing:0,boom:0,arm:0,bucket:0},brakeBoost:{swing:0,boom:0,arm:0,bucket:0},frontGroundClamp:false,bucketSoil:0,digCut:0,digSpill:0,digDump:0,digSide:0,digResistance:0,digFactor:1,digPen:0,bucketClearance:0,swingFactor:1,swingTorque:0,swingRate:0,frontReaction:0,bucketFriction:0,bucketFrictionFx:0,bucketFrictionFy:0,bucketFrictionCap:0,bucketMuEff:0,bucketSlipSpeed:0,bucketFrictionEnabled:true,anchorForce:0,anchorFx:0,anchorFy:0,anchorMoment:0,anchorCap:0,anchorSoilCap:0,anchorDemand:0,anchorSlip:0,anchorDesiredSpeed:0,anchorYield:0,anchorEnabled:true,lastTeethWorld:null,testFrontCmd:null,padFront:{swing:0,boom:0,arm:0,bucket:0},screenFront:{swing:0,boom:0,arm:0,bucket:0}};
+function resetSim(keepTerrain=true){bakeTerrain();sim.t=0;sim.X=0;sim.Y=0;sim.psi=Math.PI/2;sim.Vx=sim.Vy=sim.omega=sim.uL=sim.uR=0;sim.beltPhaseL=sim.beltPhaseR=0;sim.front={swing:0,boom:45.5,arm:112,bucket:85};sim.frontVel={swing:0,boom:0,arm:0,bucket:0};sim.frontDyn=null;sim.pitchDyn={angle:0,rate:0,moment:0};sim.prevFrontCmd={swing:0,boom:0,arm:0,bucket:0};sim.brakeHold={swing:0,boom:0,arm:0,bucket:0};sim.brakeBoost={swing:0,boom:0,arm:0,bucket:0};sim.bucketSoil=0;sim.digCut=0;sim.digSpill=0;sim.digDump=0;sim.digSide=0;sim.digResistance=0;sim.digFactor=1;sim.digPen=0;sim.bucketClearance=0;sim.swingFactor=1;sim.swingTorque=0;sim.swingRate=0;sim.frontReaction=0;sim.bucketFriction=0;sim.bucketFrictionFx=0;sim.bucketFrictionFy=0;sim.bucketFrictionCap=0;sim.bucketMuEff=0;sim.bucketSlipSpeed=0;sim.anchorForce=0;sim.anchorFx=0;sim.anchorFy=0;sim.anchorMoment=0;sim.anchorCap=0;sim.anchorSoilCap=0;sim.anchorDemand=0;sim.anchorSlip=0;sim.anchorDesiredSpeed=0;sim.anchorYield=0;sim.systemPower={trackL:0,trackR:0,swing:0,boom:0,arm:0,bucket:0,total:0};sim.powerScale={trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1};sim.hydraulics=null;sim.lastTeethWorld=null;sim.m.fill(0);sim.history.length=0;sim.trail.length=0;sim.lastHist=-1;
+ const g0=terrainGrad(0,0); // 初期平面は地形勾配に合わせる(斜面で前部だけ飽和圧になり姿勢が暴れるのを防ぐ)
+ sim.plane=[terrainH(0,0)-47000/P.kw,g0[1],-g0[0]];sim.planeBase=[...sim.plane];sim.camPsi=sim.psi;sim.camSnap=true;sim.camPos=null;sim.camLookTarget=null;sim.camYawOffset=0;sim.camHeightOffset=0;sim.camDist=13;sim.camMode="orbit";sim.camPreset="2";sim.camPresetName="デフォルト視点";sim.camTransition=null;sim.camLookYaw=0;sim.camLookPitch=-0.14;sim.camFocalScale=1;sim.camFree=false;if(typeof syncCamDistUi==="function")syncCamDistUi();if(typeof updateCameraInfo==="function")updateCameraInfo();sim.last=computeForces(0,0,true);}
+function solve3(A,b){const M=A.map((r,i)=>[...r,b[i]]);for(let c=0;c<3;c++){let piv=c;for(let r=c+1;r<3;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;[M[c],M[piv]]=[M[piv],M[c]];const d=M[c][c]||1e-12;for(let j=c;j<4;j++)M[c][j]/=d;for(let r=0;r<3;r++){if(r===c)continue;const f=M[r][c];for(let j=c;j<4;j++)M[r][j]-=f*M[c][j];}}return [M[0][3],M[1][3],M[2][3]]}
+function updatePressure(){
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ const hs=new Float64Array(NP),gxs=new Float64Array(NP),gys=new Float64Array(NP);let meanGF=0,meanGL=0;
+ for(let k=0;k<NP;k++){const wx=sim.X+patchS[k]*fx+patchY[k]*lx,wy=sim.Y+patchS[k]*fy+patchY[k]*ly;hs[k]=terrainH(wx,wy);const g=terrainGrad(wx,wy);gxs[k]=g[0];gys[k]=g[1];meanGF+=g[0]*fx+g[1]*fy;meanGL+=g[0]*lx+g[1]*ly;}
+ meanGF/=NP;meanGL/=NP;
+ const cg=compositeCG();
+ const sT=cg.s-cg.z*meanGF,yT=cg.y-cg.z*meanGL;
+ // フロント反力の車体伝達: バケット接地反力Fz[N]が車重の一部を支え、
+ // 履帯が受け持つ鉛直力と前後・左右モーメントを減らす。強く押し付けると
+ // 接地圧重心が後方へ移り、前部が浮く。反力自体はupdateFrontで状態として更新する。
+ const kinF=frontKinematics(),csF=Math.cos(sim.front.swing),snF=Math.sin(sim.front.swing);
+ const sUp=(kinF.pin[0]+kinF.teeth[0])/2,yUp=kinF.pin[1];
+ const sBucket=sUp*csF-yUp*snF,yBucket=sUp*snF+yUp*csF;
+ const Wtot=cg.mass*9.81;
+ const Fz=clamp((sim.frontReaction||0)*1000,0,0.82*Wtot);
+ const trackForce=Math.max(0.18*Wtot,Wtot-Fz);
+ // 圧力重心が履帯外へ出る強い押し付けでは、後端支持として重心を履帯端で止める。
+ const centroidS=clamp((Wtot*sT-Fz*sBucket)/trackForce,-1.35,1.35);
+ const centroidY=clamp((Wtot*yT-Fz*yBucket)/trackForce,-1.25,1.25);
+ const target=[trackForce,trackForce*centroidS,trackForce*centroidY];
+ // 初期値はピッチ動力学の振れを含まない基準平面から取る。振れ込みの平面を
+ // 次ステップの初期値にすると、硬い地盤では振れが積み上がって姿勢が暴れる。
+ let z=[...(sim.planeBase||sim.plane)];
+ for(let it=0;it<36;it++){let sums=[0,0,0],act=0;const J=[[0,0,0],[0,0,0],[0,0,0]];
+  for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);if(pen>0)act++;
+   const p=bearingP(pen),a=[1,patchS[k],patchY[k]];
+   // ヤコビアンには残留剛性の下限を入れる(準ニュートン)。支持圧が飽和した
+   // パッチでは真の微分がほぼ0になり、硬い地盤で平面の釣り合いが決まらず
+   // 圧力分布が暴れるため。釣り合い条件そのもの(残差)は真の圧力で評価する。
+   const dp=bearingDP(pen)+0.02*P.kw*Math.exp(Math.min(0,pen)/0.08);
+   for(let r=0;r<3;r++){sums[r]+=a[r]*p*dA;for(let c=0;c<3;c++)J[r][c]-=dp*dA*a[r]*a[c];}}
+  if(act<3){let mh=0;for(const h of hs)mh+=h;z=[mh/NP-target[0]/(P.kw*NP*dA),meanGF,meanGL];continue;}
+  const res=sums.map((v,i)=>v-target[i]);if(Math.abs(res[0])<1e-5*W&&Math.abs(res[1])<1e-5*W&&Math.abs(res[2])<1e-5*W)break;
+  const dz=solve3(J,res.map(v=>-v));z[0]+=clamp(dz[0],-0.2,0.2);z[1]+=clamp(dz[1],-0.2,0.2);z[2]+=clamp(dz[2],-0.2,0.2);
+  // Winkler沈下量が大きいため、そのままでは反力でピッチが過大になる。
+  // 地形勾配からの姿勢変化はピッチ±4.3°・ロール±9°程度に抑える。
+  // ロールが以前の±4.3°では片側履帯が掘削溝に入ったときに車体が傾けず、
+  // 反対側へ圧力が集中して動けなくなったため、ロールだけ緩めた。
+  z[1]=clamp(z[1],meanGF-0.075,meanGF+0.075);z[2]=clamp(z[2],meanGL-0.16,meanGL+0.16);}
+ sim.planeBase=[...z];
+ // 車体ピッチ動力学の振れ角を接地平面へ重ねる(重心まわりの回転として高さ補正)。
+ // これにより前部沈下/後部浮き上がりと接地圧重心移動が出る。
+ if(sim.pitchDyn){z[0]-=cg.s*sim.pitchDyn.angle;z[1]+=sim.pitchDyn.angle;}
+ sim.plane=z;let pMax=0,contact=0,penSum=0,wSum=0,mgx=0,mgy=0,momS=0,momY=0,frontForce=0,rearForce=0;
+ for(let k=0;k<NP;k++){const pen=hs[k]-(z[0]+patchS[k]*z[1]+patchY[k]*z[2]);const p=bearingP(pen);sim.p[k]=p;if(p>0){contact++;penSum+=Math.min(pen,0.35);pMax=Math.max(pMax,p);const w=p*dA;wSum+=w;mgx+=w*gxs[k];mgy+=w*gys[k];momS+=w*patchS[k];momY+=w*patchY[k];if(patchS[k]>0)frontForce+=w;else rearForce+=w;}}
+ if(wSum>0){mgx/=wSum;mgy/=wSum;}
+ const gf=mgx*fx+mgy*fy,gl=mgx*lx+mgy*ly,den=Math.sqrt(1+mgx*mgx+mgy*mgy);
+ const halfArea=NP*dA/2;
+ return {pitch:Math.atan(z[1]),roll:Math.atan(z[2]),pMax:pMax/1000,contactFrac:contact/NP,sinkage:contact?penSum/contact:0,gFwd:-9.81*gf/den,gLeft:-9.81*gl/den,
+  trackForce:wSum/1000,pCentroidS:wSum?momS/wSum:0,pCentroidY:wSum?momY/wSum:0,
+  pFrontMean:frontForce/halfArea/1000,pRearMean:rearForce/halfArea/1000,frontReaction:Fz/1000};
+}
+function computeForces(uL,uR,updatePlane=false){
+ const terr=updatePlane?updatePressure():(sim.terr||updatePressure());sim.terr=terr;
+ let FxL=0,FxR=0,FyL=0,FyR=0,Mz=0,gSum=0,gN=0;const slipX=new Float64Array(NP),slipY=new Float64Array(NP);
+ for(let k=0;k<NP;k++){const u=patchLeft[k]?uL:uR,vx=sim.Vx-sim.omega*patchY[k]-u,vy=sim.Vy+sim.omega*patchS[k];slipX[k]=vx;slipY[k]=vy;const p=sim.p[k];if(p<=0)continue;
+  const sp=Math.hypot(vx,vy),ux=sp>0?vx/sp:0,uy=sp>0?vy/sp:0;
+  const Alat=P.ca+P.mu*p,Along=P.longRatio*Alat,den=Math.sqrt((Along*ux)**2+(Alat*uy)**2);if(den<=0)continue;
+  const q=sp>1e-9?(sim.m[2*k]*vx+sim.m[2*k+1]*vy)/sp:0;
+  const g=Math.max(0.5,1+P.Gmag*Math.hypot(sim.m[2*k],sim.m[2*k+1])+P.Gpar*q);gSum+=g;gN++;
+  const scale=Math.tanh(sp/P.v0)*g,tx=-(Along*Along*ux/den)*scale,ty=-(Alat*Alat*uy/den)*scale;
+  if(patchLeft[k]){FxL+=tx*dA;FyL+=ty*dA;}else{FxR+=tx*dA;FyR+=ty*dA;}
+  Mz+=(patchS[k]*ty-patchY[k]*tx)*dA;}
+ const TL=FxL*P.rEff/1000,TR=FxR*P.rEff/1000;
+ const powerKW=(Math.max(0,TL*1000*uL/P.rEff)+Math.max(0,TR*1000*uR/P.rEff))/1000;
+ return {FxL:FxL/1000,FxR:FxR/1000,FyL:FyL/1000,FyR:FyR/1000,Fx:(FxL+FxR)/1000,Fy:(FyL+FyR)/1000,Mz:Mz/1000,TL,TR,powerKW,
+  pitch:terr.pitch,roll:terr.roll,pMax:terr.pMax,contactFrac:terr.contactFrac,sinkage:terr.sinkage,gFwd:terr.gFwd,gLeft:terr.gLeft,gMean:gN?gSum/gN:1,slipX,slipY,
+  trackForce:terr.trackForce,pCentroidS:terr.pCentroidS,pCentroidY:terr.pCentroidY,pFrontMean:terr.pFrontMean,pRearMean:terr.pRearMean,frontReaction:terr.frontReaction};
+}
+function feasible(f,uL,uR){return Math.abs(f.TL)<=sim.torqueMax+1e-9&&Math.abs(f.TR)<=sim.torqueMax+1e-9} // 馬力は系統配分モデルで制限
+function limitLambda(cmdL,cmdR){
+ const f1=computeForces(cmdL,cmdR,false);sim.demand=f1;if(feasible(f1,cmdL,cmdR))return 1;
+ let lo=0,hi=1;for(let i=0;i<12;i++){const mid=(lo+hi)/2,f=computeForces(cmdL*mid,cmdR*mid,false);if(feasible(f,cmdL*mid,cmdR*mid))lo=mid;else hi=mid;}
+ return lo;
+}
+function advectState(dt){
+ const old=Float64Array.from(sim.m),ds=P.L/P.ns;
+ const a=[-(sim.Vx+sim.omega*P.gauge/2),-(sim.Vx-sim.omega*P.gauge/2)]; // right,left
+ for(let tr=0;tr<2;tr++)for(let i=0;i<P.ns;i++){const pos=i-a[tr]*dt/ds,i0=Math.floor(pos),fr=pos-i0;
+  for(let j=0;j<P.nx;j++){const dst=((tr*P.ns+i)*P.nx+j)*2;
+   for(let c=0;c<2;c++){const v0=(i0>=0&&i0<P.ns)?old[((tr*P.ns+i0)*P.nx+j)*2+c]:0;
+    const v1=(i0+1>=0&&i0+1<P.ns)?old[((tr*P.ns+i0+1)*P.nx+j)*2+c]:0;sim.m[dst+c]=v0*(1-fr)+v1*fr;}}}
+}
+// ---------- front linkage (swing / boom / arm / bucket), ISO pattern ----------
+const FRONT_LIMITS={boom:[-20,87],arm:[36,156],bucket:[-24,150]}; // CAT 320作業範囲に合わせた関節リミット
+const FRONT_SPEED={swing:35,boom:22,arm:28,bucket:38}; // deg/s at full lever, machine-like
+function frontKinematics(front=sim.front){
+ const D=Math.PI/180,y=-0.18;
+ // CAT 320側面写真との重ね合わせ(overlay/)で合わせ込んだ寸法:
+ // ブームフットピン(s=0.30,z=1.55)、ブームはくの字2区間2.45m+3.60m・曲がり41°で
+ // 弦長5.72m(諸元5.7m)、アーム(スティック)2.9m。
+ const foot=[0.20,y,1.55]; // 注釈画像: 履帯中心から前方0.17m・地面から1.57m
+ const a1=front.boom*D,bend=[foot[0]+2.45*Math.cos(a1),y,foot[2]+2.45*Math.sin(a1)];
+ const a2=(front.boom-41)*D,tip=[bend[0]+3.60*Math.cos(a2),y,bend[2]+3.60*Math.sin(a2)];
+ const armAbs=(front.boom-41-(180-front.arm))*D;
+ const pin=[tip[0]+2.9*Math.cos(armAbs),y,tip[2]+2.9*Math.sin(armAbs)];
+ // バックホウ: bucketAbs はピン→刃先方向の絶対角。初期姿勢(boom46/arm112/bucket85)で
+ // armAbs=-64°、bucketAbs=-147°となり、刃先はピンより車体側(s小)かつ下、開口部法線は
+ // 車体側〜上を向く。巻き込み(bucket増)で bucketAbs が減り、刃先は車体側・上側へ回り込む。
+ // 開き(bucket減)で刃先は前方・下側へ回ってダンプ姿勢になる。
+ const bucketAbs=armAbs-(front.bucket-2)*D;
+ const teeth=[pin[0]+1.52*Math.cos(bucketAbs),y,pin[2]+1.52*Math.sin(bucketAbs)]; // ピン→刃先1.52m
+ // 開口部法線(s,z): バケット局所v軸。初期姿勢では車体側(-s)かつ上(+z)。
+ const openingNormal=[Math.sin(bucketAbs),-Math.cos(bucketAbs)];
+ return {foot,bend,tip,pin,teeth,boomSeg2Deg:front.boom-41,armAbsDeg:armAbs/D,bucketAbsDeg:bucketAbs/D,openingNormal};
+}
+
+// ---------- フロント慣性: 一般化座標 q=[旋回,ブーム,アーム,バケット] の動力学 ----------
+// フル3D剛体拘束ソルバではなく、関節角を一般化座標とする縮約モデル。
+// 各リンクの質量・重心位置からヤコビアン経由で慣性行列 M(q) を作り、
+// M(q)qdd + C qdot = 油圧サーボトルク + 重力トルク + 土反力トルク を積分する。
+// 部品質量は公開諸元が乏しいため、合計20.6tに合わせた推定配分。
+const LINK_MASSES=[
+ {name:"下部走行体",mass:6650},
+ {name:"旋回体(フロント以外)",mass:10300},
+ {name:"ブーム",mass:2000},
+ {name:"アーム",mass:1000},
+ {name:"バケット",mass:650}]; // 合計20,600kg。バケット内土量は別途加算
+function bodyCenters(front=sim.front){
+ const kin=frontKinematics(front),y=kin.foot[1];
+ const lerp3=(a,b,t)=>[a[0]+(b[0]-a[0])*t,y,a[2]+(b[2]-a[2])*t];
+ const boom1=lerp3(kin.foot,kin.bend,0.45),boom2=lerp3(kin.bend,kin.tip,0.45);
+ const boom=[boom1[0]*0.55+boom2[0]*0.45,y,boom1[2]*0.55+boom2[2]*0.45];
+ const arm=lerp3(kin.tip,kin.pin,0.42);
+ const bA=kin.bucketAbsDeg*Math.PI/180;
+ const bucketLocal=(u,v)=>[kin.pin[0]+u*Math.cos(bA)-v*Math.sin(bA),y,
+   kin.pin[2]+u*Math.sin(bA)+v*Math.cos(bA)];
+ const bodies=[
+  {name:LINK_MASSES[0].name,mass:LINK_MASSES[0].mass,pos:[0,0,0.55],upper:false,rot:0},
+  {name:LINK_MASSES[1].name,mass:LINK_MASSES[1].mass,pos:[-1.35,0.12,1.80],upper:true,rot:16000},
+  {name:LINK_MASSES[2].name,mass:LINK_MASSES[2].mass,pos:boom,upper:true,rot:6500},
+  {name:LINK_MASSES[3].name,mass:LINK_MASSES[3].mass,pos:arm,upper:true,rot:1200},
+  {name:LINK_MASSES[4].name,mass:LINK_MASSES[4].mass,pos:bucketLocal(0.72,0.18),upper:true,rot:450}];
+ const soilMass=(sim.bucketSoil||0)*1600;
+ if(soilMass>1)bodies.push({name:"バケット内土",mass:soilMass,pos:bucketLocal(0.62,0.28),upper:true,rot:soilMass*0.18});
+ const cs=Math.cos(front.swing),sn=Math.sin(front.swing);
+ for(const b of bodies)if(b.upper){
+  const s0=b.pos[0],y0=b.pos[1];
+  b.pos=[s0*cs-y0*sn,s0*sn+y0*cs,b.pos[2]];
+ }
+ return bodies;
+}
+function compositeCG(front=sim.front){
+ const bodies=bodyCenters(front);let mass=0,s=0,y=0,z=0;
+ for(const b of bodies){mass+=b.mass;s+=b.mass*b.pos[0];y+=b.mass*b.pos[1];z+=b.mass*b.pos[2];}
+ return {mass,s:s/mass,y:y/mass,z:z/mass,bodies};
+}
+function frontMassMatrix(){
+ const joints=["swing","boom","arm","bucket"],D=Math.PI/180;
+ const bodies=bodyCenters();const bodyJac=[];
+ const M=Array.from({length:4},()=>Array(4).fill(0));
+ const gravity=[0,0,0,0]; // N·m
+ for(const b of bodies){
+  const J=[]; // J[q]=d(pos)/dq [m/rad]
+  for(let qi=0;qi<4;qi++){
+   const j=joints[qi],delta=j==="swing"?0.001:0.05;
+   const fp={...sim.front},fm={...sim.front};fp[j]+=delta;fm[j]-=delta;
+   const bp=bodyCenters(fp).find(x=>x.name===b.name),bm=bodyCenters(fm).find(x=>x.name===b.name);
+   const dq=j==="swing"?2*delta:2*delta*D;
+   J.push([(bp.pos[0]-bm.pos[0])/dq,(bp.pos[1]-bm.pos[1])/dq,(bp.pos[2]-bm.pos[2])/dq]);
+  }
+  for(let r=0;r<4;r++){
+   gravity[r]+=-b.mass*9.81*J[r][2];
+   for(let c=0;c<4;c++)
+    M[r][c]+=b.mass*(J[r][0]*J[c][0]+J[r][1]*J[c][1]+J[r][2]*J[c][2]);
+  }
+  // リンク自体の回転慣性(点質量ヤコビアンで拾えない分)の対角近似
+  bodyJac.push({name:b.name,mass:b.mass,pos:b.pos,upper:b.upper,J});
+  if(b.name.startsWith("旋回体"))M[0][0]+=b.rot;
+  else if(b.name==="ブーム")M[1][1]+=b.rot;
+  else if(b.name==="アーム")M[2][2]+=b.rot;
+  else if(b.name==="バケット"||b.name==="バケット内土")M[3][3]+=b.rot;
+ }
+ return {M,gravity,cg:compositeCG(),bodyJac};
+}
+function solveLinear(A,b){
+ const n=b.length,M=A.map((r,i)=>[...r,b[i]]);
+ for(let c=0;c<n;c++){let piv=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;
+  [M[c],M[piv]]=[M[piv],M[c]];const d=M[c][c]||1e-12;
+  for(let j=c;j<=n;j++)M[c][j]/=d;
+  for(let r=0;r<n;r++){if(r===c)continue;const f=M[r][c];for(let j=c;j<=n;j++)M[r][j]-=f*M[c][j];}}
+ return M.map(r=>r[n]);
+}
+function frontDynamicsState(){
+ return {vel:{...sim.frontVel},velDeg:{swing:sim.frontVel.swing*180/Math.PI,
+  boom:sim.frontVel.boom*180/Math.PI,arm:sim.frontVel.arm*180/Math.PI,
+  bucket:sim.frontVel.bucket*180/Math.PI},inertiaScale:sim.inertiaScale,
+  cg:compositeCG(),dyn:sim.frontDyn};
+}
+function upperToWorld(s,y,z){
+ const c=Math.cos(sim.front.swing),sn=Math.sin(sim.front.swing);
+ return localToWorld(s*c-y*sn,s*sn+y*c,z);
+}
+function frontAngles(){
+ const f=sim.front;let swing=f.swing*180/Math.PI;
+ swing=((swing+180)%360+360)%360-180;
+ return {swingDeg:swing,boomDeg:f.boom,armDeg:f.arm,bucketDeg:f.bucket};
+}
+// ISO: 左スティック前後=アーム(前=押し出し),左右=旋回 / 右スティック前後=ブーム(前=下げ),左右=バケット(左=巻き込み)
+// 入力は画面/パッド座標(x:右+, y:下+)。出力は swing+左, boom+上げ, arm+押し出し, bucket+巻き込み。
+function isoCommandFromSticks(lx,ly,rx,ry){
+ const dz=v=>{v=clamp(v||0,-1,1);return Math.abs(v)<=0.12?0:Math.sign(v)*(Math.abs(v)-0.12)/0.88;};
+ return {swing:-dz(lx),arm:-dz(ly),boom:dz(ry),bucket:-dz(rx)};
+}
+function gamepadFrontFromAxes(axes){
+ if(!axes||axes.length<4)return {swing:0,boom:0,arm:0,bucket:0};
+ return isoCommandFromSticks(axes[0],axes[1],axes[2],axes[3]);
+}
+function readFrontCommand(){
+ const c={swing:0,boom:0,arm:0,bucket:0};
+ for(const src of[sim.padFront,sim.screenFront])for(const k in c)c[k]+=src[k]||0;
+ if(keys.KeyW)c.arm+=1;if(keys.KeyS)c.arm-=1;          // 左スティック前倒し/後倒し(アーム出/引)
+ if(keys.KeyA)c.swing+=1;if(keys.KeyD)c.swing-=1;      // 左スティック左/右
+ if(keys.KeyI)c.boom-=1;if(keys.KeyK)c.boom+=1;        // 右スティック前倒し/後倒し(ブーム下/上)
+ if(keys.KeyJ)c.bucket+=1;if(keys.KeyL)c.bucket-=1;    // 右スティック左/右
+ for(const k in c)c[k]=clamp(c[k],-1,1);
+ return sim.testFrontCmd?{...c,...sim.testFrontCmd}:c;
+}
+// ---------- bucket excavation / terrain deformation ----------
+// バケット幅0.96m、容量0.80m3(CAT 320標準級)。ピン→刃先1.52m。
+// 掘削抵抗 F = digK * 幅 * 食い込み深さ^1.5 [kN] (digK=180)。
+// フロント速度係数 = clamp(1 - F/160, 0.06, 1)。深く食い込むほど遅くなり、
+// 実効的に固い地面では掘れずに止まる感じになる。旋回は係数を緩める。
+const BUCKET={width:0.96,capacity:0.80,digK:180,forceLimit:160};
+// バケット底面(外側プロファイル)の v 座標。u=ピン→刃先方向(初期姿勢では車体側・下向き)、
+// v=開口部側(初期姿勢では車体側・上向き)。背面は v<0 側で前方へ凸になる。
+const BUCKET_OUTER=[[-0.14,-0.55],[0.00,-0.58],[0.14,-0.59],[0.28,-0.90],[0.42,-0.94],[0.56,-1.00],[0.70,-1.01],[0.84,-1.01],[0.98,-0.96],[1.12,-0.83],[1.26,-0.60],[1.40,-0.36],[1.52,0.00]]; // 注釈画像の赤輪郭トレース(背面弧、深さ約1.0m)
+function bucketUndersideV(u){
+ const pr=BUCKET_OUTER;
+ if(u<=pr[0][0])return pr[0][1];
+ for(let i=0;i+1<pr.length;i++){
+  if(u<=pr[i+1][0]){const t=(u-pr[i][0])/(pr[i+1][0]-pr[i][0]);return pr[i][1]+(pr[i+1][1]-pr[i][1])*t;}
+ }
+ return pr[pr.length-1][1];
+}
+function bucketPointWorld(kin,u,v,yOff){
+ // 局所軸: u=(cos a,sin a) ピン→刃先、v=(sin a,-cos a) 開口部側。
+ const a=kin.bucketAbsDeg*Math.PI/180;
+ return upperToWorld(kin.pin[0]+u*Math.cos(a)+v*Math.sin(a),kin.pin[1]+yOff,
+                     kin.pin[2]+u*Math.sin(a)-v*Math.cos(a));
+}
+function bucketPenetration(front=sim.front){
+ const kin=frontKinematics(front);let penMax=0,penSum=0,cnt=0,signedMax=-Infinity;
+ for(let iu=0;iu<=12;iu++){const u=-0.36+iu*0.155,v=bucketUndersideV(u);
+  for(let iy=0;iy<=4;iy++){const yOff=-BUCKET.width/2+iy*BUCKET.width/4;
+   const w=bucketPointWorld(kin,u,v,yOff);
+   const signed=terrainH(w[0],w[1])-w[2]; // 正=食い込み、負=地形からの高さ
+   signedMax=Math.max(signedMax,signed);
+   if(signed>0){penSum+=signed;cnt++;penMax=Math.max(penMax,signed);}
+  }
+ }
+ const mean=cnt?penSum/cnt:0;
+ return {max:penMax,mean,kin,clearance:-signedMax,contactFrac:cnt/65,
+  effPen:Math.sqrt(penMax*mean)}; // 横抵抗用の代表食い込み深さ
+}
+// バケット底面より上にある格子節点を底面まで削り、削れた体積を返す。
+// 節点高さの低下量×セル面積の総和がそのまま掘削体積になる。
+let lastCarveChanges=[];
+function carveBucket(){
+ lastCarveChanges=[];
+ if(!GRID.data)return 0;
+ const kin=frontKinematics(),a=kin.bucketAbsDeg*Math.PI/180;
+ const corners=[];
+ for(const u of[-0.46,1.56])for(const yo of[-BUCKET.width/2,BUCKET.width/2])
+  corners.push(bucketPointWorld(kin,u,bucketUndersideV(clamp(u,-0.42,1.52)),yo));
+ const xs=corners.map(q=>q[0]),ys=corners.map(q=>q[1]),cell=GRID.cell;
+ const ix0=Math.max(0,Math.floor((Math.min(...xs)-cell-GRID.min)/cell));
+ const ix1=Math.min(GRID.n-1,Math.ceil((Math.max(...xs)+cell-GRID.min)/cell));
+ const iy0=Math.max(0,Math.floor((Math.min(...ys)-cell-GRID.min)/cell));
+ const iy1=Math.min(GRID.n-1,Math.ceil((Math.max(...ys)+cell-GRID.min)/cell));
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ const cs=Math.cos(sim.front.swing),sn=Math.sin(sim.front.swing);
+ let vol=0;
+ for(let iy=iy0;iy<=iy1;iy++)for(let ix=ix0;ix<=ix1;ix++){
+  const wx=GRID.min+ix*cell,wy=GRID.min+iy*cell;
+  const dx=wx-sim.X,dy=wy-sim.Y;
+  const sLoc=dx*fx+dy*fy,yLoc=dx*lx+dy*ly;              // 車体ローカル
+  const sUp=cs*sLoc+sn*yLoc,yUp=-sn*sLoc+cs*yLoc;        // 旋回体ローカル
+  if(Math.abs(yUp-kin.pin[1])>BUCKET.width/2)continue;
+  const ds=sUp-kin.pin[0];
+  // 節点の真下にあるバケット底面高さを求める(uを反復で合わせる)
+  let u=ds*Math.cos(a);
+  if(Math.abs(Math.cos(a))>0.25)for(let it=0;it<3;it++){const v=bucketUndersideV(u);u=clamp((ds-v*Math.sin(a))/Math.cos(a),-1,2.5);}
+  if(u<-0.44||u>1.54)continue;
+  const v=bucketUndersideV(u);
+  const zLocal=kin.pin[2]+u*Math.sin(a)-v*Math.cos(a);
+  const zWorld=sim.plane[0]+sLoc*sim.plane[1]+yLoc*sim.plane[2]+zLocal;
+  const idx=iy*GRID.n+ix,old=GRID.data[idx];
+  if(old>zWorld+0.004){GRID.data[idx]=zWorld;vol+=(old-zWorld)*cell*cell;lastCarveChanges.push([idx,old,zWorld]);}
+ }
+ if(vol>0)GRID.version++;
+ return vol;
+}
+function applyDigging(dt,teethMoved,opts={}){
+ // 掘削: 刃先が動いているときだけ削る(静止したまま無限に削れない)。
+ if(opts.swingOnly?(opts.swingMoved||0)>0.0005:teethMoved>0.002){
+  let vol=carveBucket();
+  if(opts.swingOnly){
+   // 旋回だけの横掃きでは土はバケットへ入らず、進行方向側へ押しのけて盛る。
+   // 深い食い込みでは旋回係数がほぼ0になるため、ここへ来るのは浅い接触が中心。
+   // 押しのけ量に上限を付け、盛った土を繰り返し削って土量が増殖しないようにする。
+   const allowedSide=0.10*dt;
+   if(vol>allowedSide&&vol>0){
+    const frac=(vol-allowedSide)/vol;
+    for(const [idx,oldV,newV] of lastCarveChanges)GRID.data[idx]+=(oldV-newV)*frac;
+    vol=allowedSide;
+   }
+   if(vol>0){
+    sim.digCut+=vol;sim.digSide+=vol;
+    const kin=frontKinematics();
+    const side=bucketPointWorld(kin,0.70,0,(opts.swingDir>=0?1:-1)*(BUCKET.width/2+0.55));
+    depositSoil(side[0],side[1],vol,0.50);
+   }
+  }else{
+   // 満杯後はこぼれ分(0.18m3/sまで)しか掘り進めない。超過分は地形を戻す。
+   // これがないと、こぼれた土を再掘削して土量が増殖してしまう。
+   const room0=Math.max(0,BUCKET.capacity-sim.bucketSoil);
+   const allowed=room0+0.18*dt;
+   if(vol>allowed&&vol>0){
+    const frac=(vol-allowed)/vol;
+    for(const [idx,oldV,newV] of lastCarveChanges)GRID.data[idx]+=(oldV-newV)*frac;
+    vol=allowed;
+   }
+   if(vol>0){
+    sim.digCut+=vol;
+    const room=Math.max(0,BUCKET.capacity-sim.bucketSoil);
+    const add=Math.min(room,vol),spill=vol-add;
+    sim.bucketSoil+=add;
+    if(spill>0){
+     sim.digSpill+=spill;
+     // こぼれはバケット横へ落として盛る(掘削範囲へ戻さない)
+     const kin=frontKinematics();
+     const side=bucketPointWorld(kin,0.2,0.1,BUCKET.width/2+0.55);
+     depositSoil(side[0],side[1],spill,0.45);
+    }
+   }
+  }
+ }
+ // 排土: 開口部が下を向いても、土に接している/近い間は落とさない。
+ // 掘削中に開口姿勢を経由しても土がたまるのはこのため。クリアランス0.30m以下で
+ // 排土ゼロ、0.70m以上で全流量、その間は滑らかに開く。
+ // 強く巻き込んだ姿勢(bucket>=115°)では土を保持し、開くにつれて保持が解ける。
+ const kin=frontKinematics();
+ const penNow=bucketPenetration();
+ sim.bucketClearance=penNow.clearance;
+ const pour=clamp((Math.cos(kin.bucketAbsDeg*Math.PI/180)+0.25)/1.0,0,1);
+ const clearanceGate=penNow.max>0.01?0:smoothstep(0.30,0.70,penNow.clearance);
+ const retainGate=clamp((115-sim.front.bucket)/35,0,1);
+ const gate=clearanceGate*retainGate;
+ if(sim.bucketSoil>0&&pour>0&&gate>0){
+  const fill=sim.bucketSoil/BUCKET.capacity;
+  const vigor=clamp((opts.openingRate||0)/25,0,1); // 勢いよく開くほど速く落ちる
+  const rate=(0.50+3.20*Math.pow(pour,1.20))*(0.70+0.30*fill)*(0.80+0.50*vigor)*gate; // m3/s
+  const vol=Math.min(sim.bucketSoil,rate*dt);
+  if(vol>0){
+   sim.bucketSoil-=vol;sim.digDump+=vol;
+   const teeth=bucketPointWorld(kin,1.52,-0.02,0);
+   depositSoil(teeth[0],teeth[1],vol,0.55);
+  }
+ }
+}
+function bucketSoilState(){
+ return {soil:sim.bucketSoil,capacity:BUCKET.capacity,fill:sim.bucketSoil/BUCKET.capacity,
+  cut:sim.digCut,spill:sim.digSpill,dump:sim.digDump,side:sim.digSide,
+  resistance:sim.digResistance,factor:sim.digFactor,pen:sim.digPen,
+  clearance:sim.bucketClearance,swingFactor:sim.swingFactor,swingTorque:sim.swingTorque,
+  frontReaction:sim.frontReaction,friction:sim.bucketFriction,frictionCap:sim.bucketFrictionCap,
+  muEff:sim.bucketMuEff,slipSpeed:sim.bucketSlipSpeed,
+  frontVelDeg:{swing:sim.frontVel.swing*180/Math.PI,boom:sim.frontVel.boom*180/Math.PI,arm:sim.frontVel.arm*180/Math.PI,bucket:sim.frontVel.bucket*180/Math.PI},cg:compositeCG(),pitchDyn:{angleDeg:sim.pitchDyn.angle*180/Math.PI,rateDeg:sim.pitchDyn.rate*180/Math.PI,moment:sim.pitchDyn.moment},anchorForce:sim.anchorForce,anchorCap:sim.anchorCap,anchorSoilCap:sim.anchorSoilCap,
+  anchorDemand:sim.anchorDemand,anchorSlip:sim.anchorSlip,anchorYield:sim.anchorYield};
+}
+// ---------- バケット接地摩擦 ----------
+// 押し付け反力N=frontReaction[kN]に対するクーロン摩擦上限 mu*N の水平抵抗。
+// mu=0.55(土-鋼)。食い込みが深いと刃先・背面が土にかみ合い、単なる表面摩擦を
+// 超えた受働抵抗になるため、実効muは食い込み0.30→0.85mで0.55→0.90へ上げる。
+// 接地点速度は車体並進+ヨー+旋回による分だけを使い、アーム引き込み等の関節運動に
+// よる刃先の土中移動は掘削として扱って摩擦で止めない(切り分け)。
+// 力として明示的に入れると接地点が中心から約6m先にあるためヨーが数値振動するので、
+// 1ステップ分のインパルスとして静止摩擦の射影で入れる: 接地点速度をゼロにする
+// インパルスを求め、その大きさを mu*N*dt で頭打ちにする。上限内では接地点が止まり、
+// 超えた分だけ滑る。
+const BUCKET_FRICTION={mu:0.55,muBite:0.35};
+function bucketContactPoint(){
+ const kin=frontKinematics(),cs=Math.cos(sim.front.swing),sn=Math.sin(sim.front.swing);
+ const sUp=(kin.pin[0]+kin.teeth[0])/2,yUp=kin.pin[1];
+ return {s:sUp*cs-yUp*sn,y:sUp*sn+yUp*cs,sUp,yUp,kin};
+}
+function bucketFrictionState(){
+ return {force:sim.bucketFriction,fx:sim.bucketFrictionFx,fy:sim.bucketFrictionFy,
+  cap:sim.bucketFrictionCap,muEff:sim.bucketMuEff,slipSpeed:sim.bucketSlipSpeed,
+  normal:sim.frontReaction,enabled:sim.bucketFrictionEnabled};
+}
+function applyBucketFriction(dt){
+ sim.bucketFriction=0;sim.bucketFrictionFx=0;sim.bucketFrictionFy=0;
+ sim.bucketFrictionCap=0;sim.bucketMuEff=0;sim.bucketSlipSpeed=0;
+ if(!sim.bucketFrictionEnabled||dt<=0||sim.anchorForce>0.01)return; // アンカー引き込み中は水平土反力をアンカー側で代表し二重計上しない
+ const pen=sim.digPen||0,N=sim.frontReaction||0; // N[kN]
+ if(pen<=0.01||N<=0.1)return; // 空中・反力なしでは摩擦なし(通常走行に影響しない)
+ const gate=smoothstep(0.01,0.08,pen);
+ const muEff=BUCKET_FRICTION.mu+BUCKET_FRICTION.muBite*smoothstep(0.30,0.85,pen);
+ const cap=muEff*N*gate; // kN
+ const cp=bucketContactPoint();
+ sim.bucketMuEff=muEff;sim.bucketFrictionCap=cap;
+ if(cap<=0)return;
+ // バケット幅方向に分布した接触として、幅の両側2点(±0.36m)に上限を半分ずつ
+ // 配分する。1点だけだと接地点を軸に車体が回るモードが残るが、2点では
+ // ヨーモーメントにも摩擦が抵抗する。逐次射影を3回回して収束させる。
+ const cs=Math.cos(sim.front.swing),sn=Math.sin(sim.front.swing);
+ const points=[-0.36,0.36].map(off=>{
+  const yUp=cp.yUp+off;
+  return {s:cp.sUp*cs-yUp*sn,y:cp.sUp*sn+yUp*cs,accX:0,accY:0};
+ });
+ let sumJx=0,sumJy=0;
+ const im=1/P.mass,ii=1/P.inertiaYaw,jCapEach=cap*1000*dt/points.length;
+ for(let iter=0;iter<3;iter++){
+  for(const pt of points){
+   const s=pt.s,y=pt.y;
+   // 接地点速度(車体ローカル: s前方+, y左+)。旋回分は swingRate*(-y,s)。
+   const vcx=sim.Vx-sim.omega*y-sim.swingRate*y;
+   const vcy=sim.Vy+sim.omega*s+sim.swingRate*s;
+   if(Math.hypot(vcx,vcy)<1e-9)continue;
+   // インパルスJ[N·s]に対する接地点速度変化 Δvc=A*J の行列Aとその逆行列。
+   const a00=im+ii*y*y,a01=-ii*s*y,a11=im+ii*s*s;
+   const det=a00*a11-a01*a01;if(!(det>0))continue;
+   // 接地点速度をゼロにするインパルス J0=-A^{-1}vc
+   let jx=-(a11*vcx-a01*vcy)/det,jy=-(-a01*vcx+a00*vcy)/det;
+   const jMag=Math.hypot(jx,jy);
+   if(jMag>jCapEach){const k=jCapEach/jMag;jx*=k;jy*=k;} // クーロン上限を超えたら滑る
+   // 逐次射影の合計でも1点あたりの上限を超えないようにする
+   const accMag=Math.hypot(pt.accX+jx,pt.accY+jy);
+   if(accMag>jCapEach){const remain=Math.max(0,jCapEach-Math.hypot(pt.accX,pt.accY));
+    const k=jMag>0?Math.min(1,remain/jMag):0;jx*=k;jy*=k;}
+   pt.accX+=jx;pt.accY+=jy;
+   sim.Vx+=jx/P.mass;sim.Vy+=jy/P.mass;
+   sim.omega+=(s*jy-y*jx)/P.inertiaYaw;
+   sumJx+=jx;sumJy+=jy;
+  }
+ }
+ sim.bucketFrictionFx=sumJx/dt/1000;sim.bucketFrictionFy=sumJy/dt/1000; // kN
+ sim.bucketFriction=Math.hypot(sim.bucketFrictionFx,sim.bucketFrictionFy);
+ // 摩擦適用後の中心接地点の残り滑り速度
+ const rvx=sim.Vx-sim.omega*cp.y-sim.swingRate*cp.y;
+ const rvy=sim.Vy+sim.omega*cp.s+sim.swingRate*cp.s;
+ sim.bucketSlipSpeed=Math.hypot(rvx,rvy);
+}
+
+// ---------- バケット・アンカー引き込み ----------
+// バケットを土に挿してアーム引き込み/バケット巻き込みをすると、刃先が土に
+// アンカーされ、シリンダ力が車体をバケット側へ引く。従来は関節運動による
+// 刃先移動を掘削として地形を削るだけで、車体への水平反力が入っておらず、
+// 接地摩擦もブーム下げ押し付け反力Nが立たないと効かなかったため、急坂で
+// スティックインしても這い上がれなかった(むしろ馬力配分で走行が落ちた)。
+// 引き込み力の上限は次の最小値:
+//  (1) 土のアンカー耐力(受働抵抗): kSoil*幅*代表食い込み^1.5。掘削抵抗と
+//      同じ形で、浅いと小さく、深く挿すほど大きい。飽和して刃先が土中を
+//      滑ると土が崩れて耐力が低下する(anchorYield)。
+//  (2) シリンダ力から決まる上限: 関節トルク上限を刃先ヤコビアンで換算。
+//  (3) 配分馬力から決まる上限: F*|刃先相対速度| <= アーム+バケット配分馬力。
+// 力そのものは、刃先が土中で止まる条件(車体接地点速度 = -刃先相対速度)へ
+// 向かう速度誤差に比例させ、上限で頭打ちにする。車体が既に十分速い場合は
+// 引き込み力は出さない(掘削ドラッグは従来通り未モデル化)。
+const BUCKET_ANCHOR={kSoil:220,responseTime:0.35,yieldDecay:0.55};
+function anchorSoilCap(pen){
+ const eff=Math.min(0.45,(pen&&pen.effPen)||0); // 受働くさびの代表深さは0.45mで頭打ち
+ if(eff<=0.03)return 0;
+ return BUCKET_ANCHOR.kSoil*BUCKET.width*Math.pow(eff,1.5)*smoothstep(0.03,0.12,eff); // kN(最大約64kN)
+}
+function teethJacobian(front=sim.front){
+ const D=Math.PI/180,jac={};
+ for(const j of["boom","arm","bucket"]){
+  const fp={...front},fm={...front};fp[j]+=0.05;fm[j]-=0.05;
+  const tp=frontKinematics(fp).teeth,tm=frontKinematics(fm).teeth;
+  jac[j]=[(tp[0]-tm[0])/(0.1*D),(tp[2]-tm[2])/(0.1*D)]; // dteeth/dtheta [m/rad]
+ }
+ return jac;
+}
+function anchorState(){
+ return {force:sim.anchorForce,fx:sim.anchorFx,fy:sim.anchorFy,moment:sim.anchorMoment,
+  cap:sim.anchorCap,soilCap:sim.anchorSoilCap,demand:sim.anchorDemand,
+  slip:sim.anchorSlip,desiredSpeed:sim.anchorDesiredSpeed,yield:sim.anchorYield,
+  enabled:sim.anchorEnabled};
+}
+function computeBucketAnchor(dt,cmd,pen,hyd,alloc,dArmDeg,dBucketDeg){
+ sim.anchorForce=0;sim.anchorFx=0;sim.anchorFy=0;sim.anchorMoment=0;
+ sim.anchorCap=0;sim.anchorSoilCap=0;sim.anchorDemand=0;sim.anchorSlip=0;
+ sim.anchorDesiredSpeed=0;
+ const pulling=(cmd.arm||0)<-0.05||(cmd.bucket||0)>0.05;
+ if(!sim.anchorEnabled||dt<=0||!pulling||!pen||pen.effPen<=0.03){
+  // 引き込みを止める/バケットが抜けると、崩れた土のアンカーは回復する。
+  sim.anchorYield=Math.max(0,sim.anchorYield-dt*0.5);
+  return;
+ }
+ const D=Math.PI/180,jac=(hyd&&hyd.jac)||teethJacobian();
+ const qArm=dArmDeg*D/dt,qBucket=dBucketDeg*D/dt; // 実際の関節角速度[rad/s]
+ const vRelS=jac.arm[0]*qArm+jac.bucket[0]*qBucket; // 刃先の車体相対速度(旋回体s方向)
+ if(vRelS>=-0.05)return; // 刃先が車体側へ動いていない=引き込みになっていない
+ const soilCapRaw=anchorSoilCap(pen);
+ const soilCap=soilCapRaw*(1-BUCKET_ANCHOR.yieldDecay*sim.anchorYield);
+ const cylCap=((hyd?hyd.arm.torqueCap:0)*Math.abs(qArm)+
+               (hyd?hyd.bucket.torqueCap:0)*Math.abs(qBucket))/Math.abs(vRelS); // kN
+ const allocPower=(sim.systemPower?sim.systemPower.arm+sim.systemPower.bucket:0); // kW
+ const powerCap=allocPower>0?allocPower/Math.abs(vRelS):Infinity; // kN
+ const cap=Math.min(soilCap,cylCap,powerCap);
+ const cp=bucketContactPoint();
+ const cs=Math.cos(sim.front.swing),sn=Math.sin(sim.front.swing);
+ // 接地点速度(車体ローカル)を旋回体s方向へ射影。旋回分も含める。
+ const vcx=sim.Vx-sim.omega*cp.y-sim.swingRate*cp.y;
+ const vcy=sim.Vy+sim.omega*cp.s+sim.swingRate*cp.s;
+ const contactVel=vcx*cs+vcy*sn;
+ const desiredSpeed=-vRelS; // 刃先が土中で止まる車体速度
+ const err=desiredSpeed-contactVel;
+ const demand=Math.max(0,P.mass*err/BUCKET_ANCHOR.responseTime/1000); // kN
+ const force=Math.min(cap,demand);
+ sim.anchorSoilCap=soilCap;sim.anchorCap=cap;sim.anchorDemand=demand;
+ sim.anchorDesiredSpeed=desiredSpeed;
+ sim.anchorSlip=contactVel+vRelS; // 刃先の対地速度。負=土中を車体側へ滑って土を崩す
+ sim.anchorForce=force;
+ sim.anchorFx=force*cs;sim.anchorFy=force*sn; // 車体ローカル(s前方+,y左+)
+ sim.anchorMoment=cp.s*sim.anchorFy-cp.y*sim.anchorFx; // kN·m
+ // 土の崩れ: アンカー耐力で飽和し、刃先が土中を滑るほど耐力が落ちる。
+ // 地形の掘削(carveBucket)でも食い込み自体が減るため、両方で抜けていく。
+ if(force>=0.98*soilCap&&sim.anchorSlip<-0.20)
+  sim.anchorYield=clamp(sim.anchorYield+dt*Math.min(1,Math.abs(sim.anchorSlip))*0.35,0,1);
+ else
+  sim.anchorYield=Math.max(0,sim.anchorYield-dt*0.08);
+}
+// ---------- 油圧モデル(CAT 320諸元) ----------
+// シリンダ: ブーム2本 内径120/ロッド85mm、アーム1本140/100mm、バケット1本120/85mm。
+// 既定圧力35MPa(機器最大圧力)、ポンプ最大流量429L/min、エンジン121kW級。
+// 力 F=pA(伸び=キャップ側全面積、縮み=ロッド側環状面積)、速度 v=Q/A、上限400mm/s。
+// 関節トルク上限は仮想仕事から F*|dL/dtheta|。dL/dthetaは注釈画像合わせ込み済みの
+// シリンダ取付位置・リンク形状から数値微分する。
+const HYDRAULICS={
+ boom:{count:2,bore:0.120,rod:0.085,stroke:1.260},
+ arm:{count:1,bore:0.140,rod:0.100,stroke:1.504},
+ bucket:{count:1,bore:0.120,rod:0.085,stroke:1.104},
+ cylSpeedMax:0.400,swingTorqueMax:82,swingSpeedMax:11.3*2*Math.PI/60};
+function cylAreas(spec){
+ const cap=Math.PI*spec.bore*spec.bore/4,rod=Math.PI*spec.rod*spec.rod/4;
+ return {cap,annulus:cap-rod};
+}
+function cylinderLengths(front=sim.front){
+ const kin=frontKinematics(front),D=Math.PI/180;
+ const lerp2=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[2]+(b[2]-a[2])*t];
+ const off2=(a,b,q,d)=>{const ds=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(ds,dz)||1;
+  return [q[0]-dz/len*d,q[1]+ds/len*d];};
+ const boomEnd=off2(kin.foot,kin.bend,[kin.bend[0],kin.bend[2]],0.05);
+ const boomLen=Math.hypot(boomEnd[0]-0.80,boomEnd[1]-1.18);
+ const armBase=off2(kin.bend,kin.tip,lerp2(kin.bend,kin.tip,0.22),0.35);
+ const armA=kin.armAbsDeg*D;
+ const armRear=[kin.tip[0]-0.73*Math.cos(armA)-0.29*Math.sin(armA),
+                kin.tip[2]-0.73*Math.sin(armA)+0.29*Math.cos(armA)];
+ const armLen=Math.hypot(armRear[0]-armBase[0],armRear[1]-armBase[1]);
+ const bA=kin.bucketAbsDeg*D;
+ const ear=[kin.pin[0]-0.09*Math.cos(bA)-0.34*Math.sin(bA),
+            kin.pin[2]-0.09*Math.sin(bA)+0.34*Math.cos(bA)];
+ const idler=off2(kin.tip,kin.pin,lerp2(kin.tip,kin.pin,0.84),0.03);
+ const bucketBase=off2(kin.tip,kin.pin,lerp2(kin.tip,kin.pin,0.11),0.62);
+ const dx=ear[0]-idler[0],dz=ear[1]-idler[1],d=Math.hypot(dx,dz)||1e-6;
+ const r0=0.65,r1=0.58,aa=(r0*r0-r1*r1+d*d)/(2*d),hh=Math.sqrt(Math.max(0,r0*r0-aa*aa));
+ const xm=idler[0]+aa*dx/d,zm=idler[1]+aa*dz/d,rx=-dz*hh/d,rz=dx*hh/d;
+ const j1=[xm+rx,zm+rz],j2=[xm-rx,zm-rz],rodJ=j1[1]>j2[1]?j1:j2;
+ const bucketLen=Math.hypot(rodJ[0]-bucketBase[0],rodJ[1]-bucketBase[1]);
+ return {boom:boomLen,arm:armLen,bucket:bucketLen,kin,ear,rodJ,bucketBase,idler,armBase,armRear,boomEnd};
+}
+function hydraulicDemand(cmd,pen,digForce){
+ const D=Math.PI/180,joints=["boom","arm","bucket"],front=sim.front;
+ const lengths=cylinderLengths(front),out={};
+ const jac={},dL={};
+ for(const j of joints){
+  const fp={...front},fm={...front};fp[j]+=0.05;fm[j]-=0.05;
+  const lp=cylinderLengths(fp),lm=cylinderLengths(fm);
+  dL[j]=(lp[j]-lm[j])/(0.1*D); // m/rad
+  const tp=frontKinematics(fp).teeth,tm=frontKinematics(fm).teeth;
+  jac[j]=[(tp[0]-tm[0])/(0.1*D),(tp[2]-tm[2])/(0.1*D)]; // dteeth/dtheta [m/rad]
+ }
+ // 希望関節速度から刃先速度ベクトルを作り、土反力の向きを決める。
+ let tvx=0,tvz=0;const desiredRate={};
+ for(const j of joints){
+  desiredRate[j]=clamp(cmd[j]||0,-1,1)*FRONT_SPEED[j]*D; // rad/s
+  tvx+=jac[j][0]*desiredRate[j];tvz+=jac[j][1]*desiredRate[j];
+ }
+ const tvMag=Math.hypot(tvx,tvz);
+ // 食い込みが減る脱出方向では土が崩れて逃げるため、掘り進む方向より抵抗を下げる。
+ // これが「深く入っても実機の力で出てこられる」側のモデル化。逆に掘り進むと全抵抗。
+ let yieldFactor=0.65;
+ if(pen.max>0.03&&tvMag>1e-6){
+  const trial={...front};
+  for(const j of joints)trial[j]=clamp(front[j]+desiredRate[j]/D*0.12,...FRONT_LIMITS[j]);
+  const penTrial=bucketPenetration(trial).max;
+  yieldFactor=penTrial<pen.max-0.01?0.35:(penTrial>pen.max+0.01?1.0:0.65);
+ }
+ // アンカー引き込み時は、土が刃先を前方へ引く力(アンカー耐力)を関節必要
+ // トルクと馬力需要に入れる。これがないと配分馬力が実負荷より小さく出る。
+ let anchorForceDemand=0;
+ if(sim.anchorEnabled&&((cmd.arm||0)<-0.05||(cmd.bucket||0)>0.05)&&pen.effPen>0.03){
+  const vRelS=jac.arm[0]*desiredRate.arm+jac.bucket[0]*desiredRate.bucket;
+  if(vRelS<-0.05)anchorForceDemand=anchorSoilCap(pen);
+ }
+ const soilFx=anchorForceDemand>0?anchorForceDemand:
+   (tvMag>1e-6?-digForce*yieldFactor*tvx/tvMag:0); // kN
+ const soilFz=anchorForceDemand>0?0:
+   (tvMag>1e-6?-digForce*yieldFactor*tvz/tvMag:0);
+ const soilWeight=sim.bucketSoil*1600*9.81/1000; // kN
+ const baseTorque={
+  boom:(cmd.boom||0)>0?135:20,
+  arm:(cmd.arm||0)<0?45:25,
+  bucket:(cmd.bucket||0)>0?18+soilWeight*0.8:8}; // kN·m、自重・土重の概算
+ for(const j of joints){
+  let c=clamp(cmd[j]||0,-1,1);
+  // 関節リミット到達後は流量も馬力も消費しない(走行配分を不当に落とさない)。
+  if((front[j]<=FRONT_LIMITS[j][0]+1e-6&&c<0)||(front[j]>=FRONT_LIMITS[j][1]-1e-6&&c>0))c=0;
+  const spec=HYDRAULICS[j],areas=cylAreas(spec);
+  const extending=dL[j]*c>0; // 関節指令でシリンダが伸びるか
+  const area=(extending?areas.cap:areas.annulus)*spec.count;
+  const forceCap=sim.hydPressureMPa*1000*area; // MPa=N/mm2換算で kN
+  const armLen=Math.max(0.03,Math.abs(dL[j]));
+  const torqueCap=forceCap*armLen; // kN·m
+  const soilTorque=-(soilFx*jac[j][0]+soilFz*jac[j][1]); // 一般化トルク
+  const required=c===0?0:Math.max(0,baseTorque[j]+Math.sign(c)*soilTorque);
+  const forceFactor=c===0?1:(required<=torqueCap?1:
+    clamp(1-(required-torqueCap)/(0.35*Math.max(1,torqueCap)),0,1));
+  const cylSpeedDemand=HYDRAULICS.cylSpeedMax*Math.abs(c);
+  const flowDemand=area*cylSpeedDemand*60000; // L/min
+  const loadPressure=c===0?0:clamp(required/(area*armLen)/1000,3,sim.hydPressureMPa); // MPa
+  const powerDemand=loadPressure*flowDemand/60; // kW = MPa*L/min/60
+  const jointRateMax=HYDRAULICS.cylSpeedMax/armLen; // シリンダ速度上限400mm/sから決まる
+  out[j]={cmd:c,length:lengths[j],dLdTheta:dL[j],extending,area,forceCap,torqueCap,
+   requiredTorque:required,soilTorque,forceFactor,cylSpeedDemand,flowDemand,
+   loadPressure,powerDemand,jointRateMax,
+   desiredRate:c*jointRateMax*forceFactor};
+ }
+ out.yieldFactor=yieldFactor;out.soilFx=soilFx;out.soilFz=soilFz;out.soilForce=anchorForceDemand>0?anchorForceDemand:digForce*yieldFactor;
+ out.teethVel=[tvx,tvz];out.jac=jac;out.anchorForceDemand=anchorForceDemand;
+ return out;
+}
+function computePowerAllocation(travelCmd,frontCmd){
+ const pen=bucketPenetration();
+ const digForce=BUCKET.digK*BUCKET.width*Math.pow(Math.max(0,pen.max),1.5);
+ const hyd=hydraulicDemand(frontCmd,pen,digForce);
+ const kin=frontKinematics();
+ const swingRadius=Math.hypot((kin.pin[0]+kin.teeth[0])/2,kin.pin[1]);
+ const lateralForce=200*BUCKET.width*Math.pow(pen.effPen,1.5);
+ const swingTorque=Math.min(HYDRAULICS.swingTorqueMax,Math.max(15,lateralForce*swingRadius));
+ const swingRateDemand=Math.abs(clamp(frontCmd.swing||0,-1,1))*HYDRAULICS.swingSpeedMax;
+ const fDemand=computeForces(travelCmd[0],travelCmd[1],false);
+ const demand={
+  trackL:Math.max(0,fDemand.TL*travelCmd[0]/P.rEff),
+  trackR:Math.max(0,fDemand.TR*travelCmd[1]/P.rEff),
+  swing:swingTorque*swingRateDemand,
+  boom:hyd.boom.powerDemand,arm:hyd.arm.powerDemand,bucket:hyd.bucket.powerDemand};
+ const scale={trackL:1,trackR:1,swing:1,boom:1,arm:1,bucket:1};
+ // ポンプ流量配分: シリンダ3系統の合計流量が入力流量を超えたら比例配分。
+ const flowTotal=hyd.boom.flowDemand+hyd.arm.flowDemand+hyd.bucket.flowDemand;
+ if(flowTotal>sim.hydFlowLmin&&flowTotal>0){
+  const k=sim.hydFlowLmin/flowTotal;
+  scale.boom*=k;scale.arm*=k;scale.bucket*=k;
+ }
+ // 系統上限: バケット・左右クローラ・旋回は各々全馬力の半分まで。
+ // まず需要比で各系統の馬力予算を決め、走行は配分後の速度で再評価して予算に合わせる。
+ const half=sim.powerMaxKW/2;
+ const budget={};
+ for(const k in demand)budget[k]=demand[k]*scale[k];
+ for(const k of["trackL","trackR","swing","bucket"])budget[k]=Math.min(budget[k],half);
+ const budgetTotal=Object.values(budget).reduce((a,v)=>a+v,0);
+ if(budgetTotal>sim.powerMaxKW&&budgetTotal>0){
+  const k=sim.powerMaxKW/budgetTotal;
+  for(const key in budget)budget[key]*=k;
+ }
+ for(const k in demand)if(demand[k]>0)scale[k]=Math.min(scale[k],budget[k]/demand[k]);
+ const actualPower=()=>{
+  const f=computeForces(travelCmd[0]*scale.trackL,travelCmd[1]*scale.trackR,false);
+  return {trackL:Math.max(0,f.TL*travelCmd[0]*scale.trackL/P.rEff),
+   trackR:Math.max(0,f.TR*travelCmd[1]*scale.trackR/P.rEff),
+   swing:demand.swing*scale.swing,boom:demand.boom*scale.boom,
+   arm:demand.arm*scale.arm,bucket:demand.bucket*scale.bucket};
+ };
+ for(let iter=0;iter<24;iter++){
+  const ap=actualPower();let changed=false;
+  for(const k of["trackL","trackR"]){
+   if(budget[k]<=0)continue;
+   if(ap[k]<=0){scale[k]=Math.min(1,scale[k]*1.5+0.02);changed=true;continue;}
+   if(Math.abs(ap[k]-budget[k])>Math.max(0.02,budget[k]*0.01)){
+    scale[k]=clamp(scale[k]*Math.pow(budget[k]/ap[k],0.35),0,1);changed=true;
+   }
+  }
+  if(!changed)break;
+ }
+ // 最終確認で合計が上限を超えたら、フロント/旋回側を少し落として上限内に収める。
+ for(let iter=0;iter<6;iter++){
+  const ap=actualPower(),tot=Object.values(ap).reduce((a,v)=>a+v,0);
+  if(tot<=sim.powerMaxKW*1.001)break;
+  const excess=tot-sim.powerMaxKW;
+  const adjustable=ap.swing+ap.boom+ap.arm+ap.bucket;
+  if(adjustable>excess){
+   const k=Math.max(0,(adjustable-excess)/adjustable);
+   scale.swing*=k;scale.boom*=k;scale.arm*=k;scale.bucket*=k;
+  }else{
+   const k=sim.powerMaxKW/tot;
+   for(const key in scale)scale[key]*=k;
+  }
+ }
+ const power=actualPower();
+ power.total=Object.keys(demand).reduce((a,k)=>a+power[k],0);
+ sim.powerScale=scale;sim.systemPower=power;sim.hydraulics=hyd;
+ return {scale,power,demand,hyd,pen,digForce,swingTorque};
+}
+
+// 車体ピッチ動力学: フロント各リンクの角運動量変化の反作用モーメントで
+// 車体が前後に揺れる。接地はWinkler圧分布から求まる回転ばね+減衰で近似。
+// 満杯バケットをアーム押し出しでブーム下げ→急停止すると、バケットの
+// 下向き運動量を止める反作用が前倒しモーメントになり、つんのめりが出る。
+function updatePitchDynamics(dt,qdd,bodyJac){
+ const pd=sim.pitchDyn;let moment=0;
+ if(qdd&&bodyJac&&sim.inertiaScale>=0.02){
+  for(const b of bodyJac){
+   if(!b.upper)continue;
+   let as=0,az=0;
+   for(let i=0;i<4;i++){as+=b.J[i][0]*qdd[i];az+=b.J[i][2]*qdd[i];}
+   // 鼻上げ正のモーメント = 前部質量の角運動量(ヨー軸まわり)変化率
+   moment+=b.mass*(b.pos[2]*as-b.pos[0]*az);
+  }
+  // 反作用の一部は油圧リリーフ・構造のたわみで吸収される分として落とす。
+  // ブレーキで急停止できるようになった分、そのままだとつんのめりが
+  // ピッチ上限まで振れてしまうため。
+  moment*=sim.inertiaScale*0.70;
+ }
+ pd.moment=moment;
+ // 接地回転ばねはWinkler剛性に比例させる(kw=400kPa/mで2.2e6 N·m/rad)。
+ // 地盤を硬くした分だけ掘削反力でのピッチ振れが小さくなり、減衰比も
+ // 0.40→0.55へ上げてコロコロした揺れを抑える。つんのめりの前振れは
+ // 満杯・アーム押し出しで動的ピッチ約1.4°・全体で約2.4°残る。
+ const I=38000,k=2.2e6*(sim.groundStiff||2),c=2*0.55*Math.sqrt(k*I);
+ const acc=(moment-k*pd.angle-c*pd.rate)/I;
+ pd.rate=clamp(pd.rate+acc*dt,-1.2,1.2);
+ pd.angle=clamp(pd.angle+pd.rate*dt,-0.12,0.12);
+ if(Math.abs(pd.angle)>=0.12)pd.rate=0;
+ return pd;
+}
+function updateFront(dt,cmd=null,alloc=null){
+ const c=cmd||readFrontCommand(),D=Math.PI/180;
+ const cmdSwing=clamp(c.swing||0,-1,1),cmdBoom=clamp(c.boom||0,-1,1);
+ const cmdArm=clamp(c.arm||0,-1,1),cmdBucket=clamp(c.bucket||0,-1,1);
+ // 油圧ブレーキ判定: レバー指令の「戻し速度」で決める。急に離す(指令が
+ // 0.4秒未満で中立へ戻る)とブレーキをラッチして強い減衰で急停止し、
+ // ゆっくり戻すと通常の慣性追従で滑らかに止まる。入力デバイスによらず
+ // 指令値の変化率で見るので、キー・画面スティック・パッドで同じ挙動。
+ const cmdNow={swing:cmdSwing,boom:cmdBoom,arm:cmdArm,bucket:cmdBucket};
+ if(!sim.prevFrontCmd)sim.prevFrontCmd={swing:0,boom:0,arm:0,bucket:0};
+ if(!sim.brakeHold)sim.brakeHold={swing:0,boom:0,arm:0,bucket:0};
+ if(!sim.brakeBoost)sim.brakeBoost={swing:0,boom:0,arm:0,bucket:0};
+ for(const j of["swing","boom","arm","bucket"]){
+  const closing=Math.max(0,(Math.abs(sim.prevFrontCmd[j])-Math.abs(cmdNow[j]))/Math.max(dt,1e-6));
+  if(closing>2.5){ // 全開から0.4秒未満で中立へ戻る速さ=急離し
+   sim.brakeHold[j]=0.45;
+   sim.brakeBoost[j]=Math.max(sim.brakeBoost[j],smoothstep(2.5,8,closing));
+  }else if(closing>0.25){ // ゆっくり戻すときは弱いブレーキで追従を助ける程度
+   sim.brakeHold[j]=Math.max(sim.brakeHold[j],0.25);
+   sim.brakeBoost[j]=Math.max(sim.brakeBoost[j],0.55*clamp(closing/2.5,0,1));
+  }else{
+   sim.brakeHold[j]=Math.max(0,sim.brakeHold[j]-dt);
+   if(sim.brakeHold[j]<=0)sim.brakeBoost[j]=0;
+  }
+  // 逆方向へ倒し直したらブレーキは解除して通常の加速へ
+  if(Math.abs(cmdNow[j])>0.15&&Math.sign(cmdNow[j])!==Math.sign(sim.frontVel[j])&&
+     Math.abs(sim.frontVel[j])<0.02)sim.brakeBoost[j]=0;
+ }
+ sim.prevFrontCmd={...cmdNow};
+ // 油圧モデル: シリンダ力・流量・関節トルク上限と全馬力配分で関節速度を決める。
+ // allocはstep側で走行と合わせて計算済み。直接呼ばれた場合は走行ゼロで配分する。
+ if(!alloc)alloc=computePowerAllocation([0,0],c);
+ const pen=alloc.pen,force=alloc.digForce,hyd=alloc.hyd;
+ let factor=(hyd.boom.forceFactor+hyd.arm.forceFactor+hyd.bucket.forceFactor)/3;
+ if(sim.bucketSoil>BUCKET.capacity*0.98&&pen.max>0.05)factor*=0.35; // 満杯では土が入らず重くなる
+ sim.digPen=pen.max;sim.digResistance=force;sim.digFactor=factor;
+ sim.bucketClearance=pen.clearance;
+ // 旋回抵抗: 食い込んだバケット側面の受働土圧に相当する横力を旋回半径でトルク化し、
+ // 旋回駆動トルク上限(90kN·m級)と比較する。浅い接触では土を押しのけてゆっくり回り、
+ // 代表深さ0.3m級ではほぼ止まる。空中(pen=0)では従来通り。
+ const kin0=frontKinematics();
+ const swingRadius=Math.hypot((kin0.pin[0]+kin0.teeth[0])/2,kin0.pin[1]);
+ const lateralForce=200*BUCKET.width*Math.pow(pen.effPen,1.5); // kN
+ const swingTorque=lateralForce*swingRadius; // kN·m
+ const swingFactor=Math.pow(clamp(1-swingTorque/90,0,1),2);
+ sim.swingTorque=swingTorque;sim.swingFactor=swingFactor;
+ const fullBucketFactor=(sim.bucketSoil>BUCKET.capacity*0.98&&pen.max>0.05)?0.35:1;
+ // 流量・馬力配分・力上限から決まる目標関節速度[rad/s]。慣性モデルでは
+ // この目標へ油圧サーボトルクで追従し、指令を離すと惰性で行き過ぎて止まる。
+ const targetRate={
+  swing:cmdSwing*FRONT_SPEED.swing*swingFactor*alloc.scale.swing*D,
+  boom:hyd.boom.desiredRate*alloc.scale.boom*fullBucketFactor,
+  arm:hyd.arm.desiredRate*alloc.scale.arm*fullBucketFactor,
+  bucket:hyd.bucket.desiredRate*alloc.scale.bucket*fullBucketFactor};
+ // アンカー引き込み中は、土反力で関節が止まるのではなく、シリンダ流量で
+ // 関節が動き、その分だけ車体が引かれる/土が崩れる。力不足はアンカー力の
+ // 上限(シリンダ力・配分馬力)側で効かせるため、関節速度は流量上限側を使う。
+ if(sim.anchorEnabled&&pen.effPen>0.03){
+  if(cmdArm<-0.05)targetRate.arm=cmdArm*hyd.arm.jointRateMax*alloc.scale.arm*fullBucketFactor;
+  if(cmdBucket>0.05)targetRate.bucket=cmdBucket*hyd.bucket.jointRateMax*alloc.scale.bucket*fullBucketFactor;
+ }
+ for(const j of["boom","arm","bucket"]){
+  const cap=FRONT_SPEED[j]*D*1.2;targetRate[j]=clamp(targetRate[j],-cap,cap);
+ }
+ // 食い込み上限への接近でブーム下げ目標速度を落とす。慣性で勢いよく
+ // 入ると上限0.85mを大きく超えて深さ制限に引っかかり、掘削関節まで
+ // 止まってしまう(慣性導入後に掘りにくくなった主因の一つ)ため、
+ // 上限手前で地盤支持力らしく減速させる。アーム引き込み・バケット
+ // 巻き込みの掘削動作はここでは落とさない。
+ if(pen.max>0.45&&targetRate.boom<0)
+  targetRate.boom*=clamp((0.92-pen.max)/0.47,0.06,1);
+ const joints=["swing","boom","arm","bucket"];
+ let dSwing=0,dBoom=0,dArm=0,dBucket=0;
+ const PEN_HARD=0.85;
+ if(sim.inertiaScale<0.02){
+  // 慣性0: 従来の即時追従(速度指令をそのまま積分)
+  dSwing=targetRate.swing*dt;dBoom=targetRate.boom/D*dt;
+  dArm=targetRate.arm/D*dt;dBucket=targetRate.bucket/D*dt;
+  sim.frontVel={...targetRate};sim.frontDyn=null;updatePitchDynamics(dt,null,null);
+ }else{
+  const {M,gravity,cg,bodyJac:frontMassMatrixCache}=frontMassMatrix();
+  // 速度追従の時定数目安[s]。アーム/バケットは掘削の応答が鈍くならない
+  // よう短めに置く(慣性導入直後は0.45/0.38で掘り始めが遅かった)。
+  const tauTime={swing:0.75,boom:0.45,arm:0.22,bucket:0.18};
+  // ブレーキ中は減速方向の時定数を短くし、角加速度上限を上げる。
+  // 加速側は従来通り慣性でゆっくり立ち上がる。
+  // ブームだけブレーキを少し緩める。満杯・アーム押し出しでブーム下げを
+  // 急停止すると、鋭すぎる減速でつんのめりがピッチ上限まで振れてしまうため。
+  const brakeOf=j=>(sim.brakeHold[j]>0?sim.brakeBoost[j]*(j==="boom"?0.30:1):0);
+  // 関節トルク範囲はシリンダ力×dL/dq。伸び側はキャップ側全面積、
+  // 縮み側は環状面積で上限が違うため、トルクの符号ごとに分ける。
+  // 旋回ブレーキ時は駆動トルク上限を超える制動トルクを許す(旋回モーターの
+  // リリーフ+機械ブレーキ相当)。これがないと慣性が大きく数度では止まらない。
+  const swingBrakeTorque=HYDRAULICS.swingTorqueMax*1000*(1+3.0*brakeOf("swing"));
+  const torqueRange={swing:[-swingBrakeTorque,swingBrakeTorque]};
+  for(const j of["boom","arm","bucket"]){
+   const spec=HYDRAULICS[j],areas=cylAreas(spec),dL=hyd[j].dLdTheta;
+   const fMax=sim.hydPressureMPa*1000*areas.cap*spec.count; // 伸び方向最大力[kN]
+   const fMin=-sim.hydPressureMPa*1000*areas.annulus*spec.count; // 縮み方向
+   const t1=fMax*dL*1000,t2=fMin*dL*1000;
+   torqueRange[j]=[Math.min(t1,t2),Math.max(t1,t2)];
+  }
+  const tau=[0,0,0,0],tauHyd=[0,0,0,0],tauSoil=[0,0,0,0];
+  // 土反力トルク: 刃先力(kN)をヤコビアンで一般化トルクへ変換
+  for(let i=1;i<4;i++){
+   const j=joints[i];
+   tauSoil[i]=((hyd.soilFx||0)*hyd.jac[j][0]+(hyd.soilFz||0)*hyd.jac[j][1])*1000;
+  }
+  // 旋回の土抵抗は回転方向と逆向きのトルクとして入れる(目標速度側の
+  // swingFactorと合わせ、深い食い込みではほぼ止まる)
+  if(pen.effPen>0.02)
+   tauSoil[0]=-swingTorque*1000*Math.tanh(sim.frontVel.swing/0.02);
+  for(let i=0;i<4;i++){
+   const j=joints[i];
+   // 油圧サーボ: 重力・土反力の保持分をフィードフォワードし、目標速度との
+   // 差に比例する分を加えたトルクをシリンダ力上限で頭打ちにする。
+   // 力上限を超える姿勢・負荷では保持できずに沈む/止まる。
+   // 計算トルク制御: 希望角加速度を慣性行列全体でトルク化するので、
+   // 関節間結合があっても保持姿勢で勝手に動かない。
+   const accelCap={swing:0.45,boom:0.60,arm:1.50,bucket:2.20}; // rad/s^2、バルブ開度変化の上限概算
+   let ff=0;for(let k=0;k<4;k++){
+    const jk=joints[k],vel=sim.frontVel[jk],dv=targetRate[jk]-vel;
+    const braking=brakeOf(jk)>0&&vel*dv<0; // 速度と逆向きの加速度=減速
+    const tt=braking?tauTime[jk]/(1+6*brakeOf(jk)):tauTime[jk];
+    const cap=accelCap[jk]*(braking?(1+4*brakeOf(jk)):1);
+    const accD=clamp(dv/tt,-cap,cap);ff+=M[i][k]*accD;
+   }
+   tauHyd[i]=clamp(-gravity[i]-tauSoil[i]+ff,torqueRange[j][0],torqueRange[j][1]);
+   tau[i]=tauHyd[i]+gravity[i]+tauSoil[i];
+  }
+  // 粘性減衰(油圧回路・構造減衰の概算)。ブレーキ中は減衰を強める。
+  // 土に食い込んでいる間は土の減衰も加える。土反力トルクは指令方向で
+  // 決まるため、減衰がないとブーム下げで土に当たって跳ね返る振動が出る。
+  const soilDamp=0.28*smoothstep(0.15,0.60,pen.max);
+  for(let i=0;i<4;i++){
+   const j=joints[i];
+   tau[i]-=(0.03+0.30*brakeOf(j)+(i>0?soilDamp:0))*M[i][i]/tauTime[j]*sim.frontVel[j];
+  }
+  const Ms=M.map((row,i)=>row.map((v,j)=>v*sim.inertiaScale+(i===j?1e-6:0)));
+  const qddRaw=solveLinear(Ms,tau);
+  const accelCap2={swing:0.60,boom:0.80,arm:1.5,bucket:2.2};
+  const qdd=qddRaw.map((v,i)=>{
+   const j=joints[i],braking=brakeOf(j)>0&&v*sim.frontVel[j]<0;
+   const cap=accelCap2[j]*(braking?(1+4*brakeOf(j)):1);
+   return clamp(v,-cap,cap);
+  });
+  for(let i=0;i<4;i++){
+   const j=joints[i],maxRate=FRONT_SPEED[j]*D*1.8;
+   sim.frontVel[j]=clamp(sim.frontVel[j]+qdd[i]*dt,-maxRate,maxRate);
+  }
+  // 関節リミットでは跳ね返りなしで速度を消す
+  for(const j of["boom","arm","bucket"]){
+   if((sim.front[j]<=FRONT_LIMITS[j][0]+1e-9&&sim.frontVel[j]<0)||
+      (sim.front[j]>=FRONT_LIMITS[j][1]-1e-9&&sim.frontVel[j]>0))sim.frontVel[j]=0;
+  }
+  dSwing=sim.frontVel.swing*dt;dBoom=sim.frontVel.boom/D*dt;
+  dArm=sim.frontVel.arm/D*dt;dBucket=sim.frontVel.bucket/D*dt;
+  sim.frontDyn={Mdiag:M.map((r,i)=>r[i]),gravity,tauHyd,tauSoil,qdd,cg,targetRate:{...targetRate},brakeBoost:{...sim.brakeBoost},brakeHold:{...sim.brakeHold}};
+  updatePitchDynamics(dt,qdd,frontMassMatrixCache);
+ }
+ // 深さ制限: 食い込みを増やす方向の関節運動だけを、地盤支持力の壁として止める。
+ // 試行姿勢の食い込みが上限0.85mを超える分だけ増分を縮めるので、ブーム下げを
+ // 押し続けても際限なく入らない。食い込みを減らす動き(ブーム上げ、巻き込みで
+ // 抜く等)は止めないため、通常掘削と脱出は従来通りできる。
+ if(pen.max>0.50&&(dBoom||dArm||dBucket)){
+  const trial={...sim.front,
+   boom:clamp(sim.front.boom+dBoom,...FRONT_LIMITS.boom),
+   arm:clamp(sim.front.arm+dArm,...FRONT_LIMITS.arm),
+   bucket:clamp(sim.front.bucket+dBucket,...FRONT_LIMITS.bucket)};
+  const penTrial=bucketPenetration(trial).max;
+  if(penTrial>pen.max+1e-6){
+   const scale=clamp((PEN_HARD-pen.max)/(penTrial-pen.max),0,1);
+   // 既に上限を超えている状態(慣性で入り過ぎた等)では scale=0 になり、
+   // 掘削関節まで凍結して土が全く掘れなくなっていた。ブーム下げ方向は
+   // 止めるが、アーム引き込み・バケット巻き込みの掘削動作は地形を削り
+   // ながら進めるよう最低限の倍率を残す(削れば食い込みは減っていく)。
+   const digging=cmdArm<-0.05||cmdBucket>0.05;
+   const digScale=digging?Math.max(scale,0.45):scale;
+   dBoom*=scale;dArm*=digScale;dBucket*=digScale;
+   sim.frontVel.boom*=scale;sim.frontVel.arm*=digScale;sim.frontVel.bucket*=digScale;
+  }
+ }
+ sim.front.swing+=dSwing;sim.swingRate=dt>0?dSwing/dt:0;
+ const prevBoom=sim.front.boom,prevArm=sim.front.arm,prevBucket=sim.front.bucket;
+ sim.front.boom=clamp(sim.front.boom+dBoom,...FRONT_LIMITS.boom);
+ sim.front.arm=clamp(sim.front.arm+dArm,...FRONT_LIMITS.arm);
+ sim.front.bucket=clamp(sim.front.bucket+dBucket,...FRONT_LIMITS.bucket);
+ dBoom=sim.front.boom-prevBoom;dArm=sim.front.arm-prevArm;dBucket=sim.front.bucket-prevBucket;
+ if(Math.abs(dBoom)<Math.abs(sim.frontVel.boom/D*dt)*0.5)sim.frontVel.boom=0;
+ if(Math.abs(dArm)<Math.abs(sim.frontVel.arm/D*dt)*0.5)sim.frontVel.arm=0;
+ if(Math.abs(dBucket)<Math.abs(sim.frontVel.bucket/D*dt)*0.5)sim.frontVel.bucket=0;
+ // フロント反力: ブーム下げで押し付けると油圧努力に応じて反力が立ち上がり、
+ // updatePressure側で履帯荷重を肩代わりする。指令を離すと支持反力の残りまで戻る。
+ let reactionTarget=0;
+ if(cmdBoom<-0.05&&pen.max>0.03){
+  reactionTarget=Math.min(125,20+105*smoothstep(0.05,PEN_HARD,pen.max))*Math.abs(cmdBoom);
+ }
+ // 指令なしの接地では反力を立てない。初期姿勢のまま走行・登坂する通常条件の
+ // 接地圧分布を従来通り保ち、押し付けたときだけ車体へ伝える。
+ const reactionRate=reactionTarget>sim.frontReaction?35:70; // kN/s
+ sim.frontReaction+=clamp(reactionTarget-sim.frontReaction,-reactionRate*dt,reactionRate*dt);
+ computeBucketAnchor(dt,c,pen,hyd,alloc,dArm,dBucket);
+ const kin=frontKinematics();
+ const teethW=bucketPointWorld(kin,1.52,-0.02,0);
+ const moved=sim.lastTeethWorld?Math.hypot(teethW[0]-sim.lastTeethWorld[0],
+   teethW[1]-sim.lastTeethWorld[1],teethW[2]-sim.lastTeethWorld[2]):0;
+ sim.lastTeethWorld=teethW;
+ const swingOnly=Math.abs(cmdSwing)>0.05&&Math.abs(cmdBoom)<=0.05&&
+   Math.abs(cmdArm)<=0.05&&Math.abs(cmdBucket)<=0.05&&pen.max>0.02;
+ applyDigging(dt,moved,{swingOnly,swingDir:cmdSwing,swingMoved:Math.abs(dSwing)*swingRadius,
+   openingRate:Math.abs(Math.min(0,dBucket))/Math.max(dt,1e-9)});
+ return c;
+}
+function step(dt){
+ sim.terr=updatePressure();
+ const cmd=sim.testCmd||readCommand();sim.cmdL=cmd[0];sim.cmdR=cmd[1];
+ const frontCmd=readFrontCommand();
+ const alloc=computePowerAllocation(cmd,frontCmd);
+ sim.lambda=limitLambda(cmd[0],cmd[1]);
+ const targetL=cmd[0]*sim.lambda*alloc.scale.trackL,targetR=cmd[1]*sim.lambda*alloc.scale.trackR,rate=1.4;
+ sim.uL+=clamp(targetL-sim.uL,-rate*dt,rate*dt);sim.uR+=clamp(targetR-sim.uR,-rate*dt,rate*dt);
+ sim.beltPhaseL+=sim.uL*dt;sim.beltPhaseR+=sim.uR*dt; // ベルト回転位相[m]。縞表示は対地速度でなくこちらで進む
+ updateFront(dt,frontCmd,alloc);
+ const f=computeForces(sim.uL,sim.uR,false);sim.last=f;
+ const ax=(f.Fx+sim.anchorFx)*1000/P.mass+sim.omega*sim.Vy+f.gFwd;
+ const ay=(f.Fy+sim.anchorFy)*1000/P.mass-sim.omega*sim.Vx+f.gLeft;
+ const al=(f.Mz+sim.anchorMoment)*1000/P.inertiaYaw;
+ sim.Vx+=ax*dt;sim.Vy+=ay*dt;sim.omega+=al*dt;
+ applyBucketFriction(dt); // バケット接地摩擦: 平面運動へのインパルス(上限mu*N)
+ sim.psi+=sim.omega*dt;
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ sim.X+=(sim.Vx*fx+sim.Vy*lx)*dt;sim.Y+=(sim.Vx*fy+sim.Vy*ly)*dt;sim.t+=dt;
+ for(let k=0;k<NP;k++){const vx=f.slipX[k],vy=f.slipY[k],sp=Math.hypot(vx,vy);
+  sim.m[2*k]+=((vx-sp*sim.m[2*k])/P.Lc-sim.m[2*k]/P.tauDecay)*dt;
+  sim.m[2*k+1]+=((vy-sp*sim.m[2*k+1])/P.Lc-sim.m[2*k+1]/P.tauDecay)*dt;}
+ advectState(dt);
+ if(sim.t-sim.lastHist>=0.05){sim.lastHist=sim.t;sim.history.push(snapshot());while(sim.history.length&&sim.history[0].t<sim.t-30)sim.history.shift();
+  sim.trail.push([sim.X,sim.Y]);if(sim.trail.length>3000)sim.trail.shift();}
+}
+function snapshot(){const f=sim.last||computeForces(sim.uL,sim.uR,false);
+ const groundL=sim.Vx-sim.omega*P.gauge/2,groundR=sim.Vx+sim.omega*P.gauge/2;
+ const slip=(u,g)=>Math.abs(u)<0.03?0:(u-g)/Math.max(Math.abs(u),0.05)*100;
+ return {t:sim.t,Vx:sim.Vx,Vy:sim.Vy,yawDeg:sim.omega*180/Math.PI,uL:sim.uL,uR:sim.uR,groundL,groundR,TL:f.TL,TR:f.TR,
+  slipL:slip(sim.uL,groundL),slipR:slip(sim.uR,groundR),powerKW:f.powerKW,totalPowerKW:sim.systemPower?sim.systemPower.total:f.powerKW,systemPower:{...(sim.systemPower||{})},powerScale:{...(sim.powerScale||{})},demandKW:sim.demand?sim.demand.powerKW:f.powerKW,lambda:sim.lambda,
+  pitchDeg:f.pitch*180/Math.PI,rollDeg:f.roll*180/Math.PI,pMax:f.pMax,contactFrac:f.contactFrac,X:sim.X,Y:sim.Y,psi:sim.psi,
+  beltPhaseL:sim.beltPhaseL,beltPhaseR:sim.beltPhaseR,pitchDyn:{angleDeg:sim.pitchDyn.angle*180/Math.PI,rateDeg:sim.pitchDyn.rate*180/Math.PI,moment:sim.pitchDyn.moment},bucketSoil:sim.bucketSoil,bucketFill:sim.bucketSoil/BUCKET.capacity,digCut:sim.digCut,digSpill:sim.digSpill,digDump:sim.digDump,digSide:sim.digSide,digResistance:sim.digResistance,digFactor:sim.digFactor,digPen:sim.digPen,bucketClearance:sim.bucketClearance,swingFactor:sim.swingFactor,swingTorque:sim.swingTorque,frontReaction:sim.frontReaction,bucketFriction:sim.bucketFriction,bucketFrictionCap:sim.bucketFrictionCap,bucketMuEff:sim.bucketMuEff,bucketSlipSpeed:sim.bucketSlipSpeed,frontVelDeg:{swing:sim.frontVel.swing*180/Math.PI,boom:sim.frontVel.boom*180/Math.PI,arm:sim.frontVel.arm*180/Math.PI,bucket:sim.frontVel.bucket*180/Math.PI},cg:compositeCG(),anchorForce:sim.anchorForce,anchorCap:sim.anchorCap,anchorSoilCap:sim.anchorSoilCap,anchorDemand:sim.anchorDemand,anchorSlip:sim.anchorSlip,anchorYield:sim.anchorYield,trackForce:f.trackForce,pCentroidS:f.pCentroidS,pCentroidY:f.pCentroidY,pFrontMean:f.pFrontMean,pRearMean:f.pRearMean,...frontAngles(),height:terrainH(sim.X,sim.Y),slopeDeg:Math.atan(Math.hypot(...terrainGrad(sim.X,sim.Y)))*180/Math.PI};}
+
+/* ================= 入力(キーボード / Questコントローラ) ================= */
+const keys={};
+const TRAVEL_MAX=5.7/3.6; // CAT 320最大走行速度5.7km/h = 1.583m/s
+const vrInput={travelL:0,travelR:0,active:false};
+function readCommand(){
+ let cmdL=vrInput.travelL,cmdR=vrInput.travelR;
+ cmdL=clamp(cmdL+(keys.KeyC?TRAVEL_MAX:0)+(keys.KeyX?-TRAVEL_MAX:0),-TRAVEL_MAX,TRAVEL_MAX);
+ cmdR=clamp(cmdR+(keys.KeyN?TRAVEL_MAX:0)+(keys.KeyM?-TRAVEL_MAX:0),-TRAVEL_MAX,TRAVEL_MAX);
+ return [cmdL,cmdR];
+}
+function localToWorld(s,y,z){
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi),lx=-fy,ly=fx;
+ return [sim.X+s*fx+y*lx,sim.Y+s*fy+y*ly,sim.plane[0]+s*sim.plane[1]+y*sim.plane[2]+z];
+}
+const CAB_EYE_LOCAL=[0.92,0.58,2.78]; // 旋回体ローカル(s前方+,y左+,z上+)
+
+/* ================= 視点プリセット ================= */
+// 通常版の数字キー視点と同じ10視点。デフォルトは運転席(0)。
+const VIEW_ORDER=["0","7","8","9","4","5","6","1","2","3"];
+const VIEW_NAMES={"0":"運転席","7":"左前から","8":"前から","9":"右前から","4":"左から","5":"上方から","6":"右から","1":"左後ろから","2":"デフォルト後方","3":"右後ろから"};
+const viewState={key:"0",dist:13,height:5.5,dragYaw:0,dragPitch:0,
+ anchorPos:null,anchorFwd:null,transition:0};
+function applyViewPreset(key){
+ if(!VIEW_NAMES[key])return false;
+ viewState.key=key;viewState.dragYaw=0;viewState.dragPitch=0;viewState.transition=0.65;
+ return true;
+}
+function cycleView(dir){
+ const i=VIEW_ORDER.indexOf(viewState.key);
+ const n=VIEW_ORDER.length;
+ return applyViewPreset(VIEW_ORDER[((i+dir)%n+n)%n]);
+}
+function vehicleBasis(){
+ const fx=Math.cos(sim.psi),fy=Math.sin(sim.psi);
+ return {fwd:[fx,fy,0],left:[-fy,fx,0],up:[0,0,1],
+         center:[sim.X,sim.Y,sim.plane[0]]};
+}
+function viewTarget(){
+ const B=vehicleBasis(),key=viewState.key;
+ if(key==="0"){
+  const eye=upperToWorld(CAB_EYE_LOCAL[0],CAB_EYE_LOCAL[1],CAB_EYE_LOCAL[2]);
+  const a=sim.psi+sim.front.swing;
+  const pitch=-8*Math.PI/180+viewState.dragPitch;
+  const yaw=a+viewState.dragYaw;
+  const fwd=[Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)];
+  return {pos:eye,fwd};
+ }
+ const look=[B.center[0],B.center[1],B.center[2]+1.6];
+ let pos;
+ if(key==="5"){
+  pos=[B.center[0]-B.fwd[0]*7,B.center[1]-B.fwd[1]*7,B.center[2]+14];
+ }else{
+  const ang={"7":45,"8":0,"9":-45,"4":90,"6":-90,"1":135,"2":180,"3":-135}[key]*Math.PI/180
+            +viewState.dragYaw;
+  const dir=[B.fwd[0]*Math.cos(ang)+B.left[0]*Math.sin(ang),
+             B.fwd[1]*Math.cos(ang)+B.left[1]*Math.sin(ang),0];
+  pos=[look[0]+dir[0]*viewState.dist,look[1]+dir[1]*viewState.dist,
+       B.center[2]+viewState.height+viewState.dragPitch*8];
+ }
+ const fwd=[look[0]-pos[0],look[1]-pos[1],look[2]-pos[2]];
+ const l=Math.hypot(fwd[0],fwd[1],fwd[2])||1;
+ return {pos,fwd:[fwd[0]/l,fwd[1]/l,fwd[2]/l]};
+}
+function updateViewAnchor(dt){
+ const t=viewTarget();
+ if(!viewState.anchorPos){viewState.anchorPos=[...t.pos];viewState.anchorFwd=[...t.fwd];return;}
+ // 運転席は旋回へ剛追従寄り(時定数短)、軌道視点は滑らかに遷移
+ const tau=viewState.key==="0"?0.03:0.18;
+ const a=1-Math.exp(-Math.max(dt,0)/tau);
+ for(let i=0;i<3;i++)viewState.anchorPos[i]+=(t.pos[i]-viewState.anchorPos[i])*a;
+ for(let i=0;i<3;i++)viewState.anchorFwd[i]+=(t.fwd[i]-viewState.anchorFwd[i])*a;
+ const l=Math.hypot(...viewState.anchorFwd)||1;
+ viewState.anchorFwd=viewState.anchorFwd.map(v=>v/l);
+ if(viewState.transition>0)viewState.transition-=dt;
+}
+
+/* ================= ベクトル/行列 ================= */
+const V={
+ add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],
+ sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],
+ scale:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],
+ dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+ cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+ norm:a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];}
+};
+function basisFromFwd(fwd){
+ const f=V.norm(fwd);
+ let r=V.cross(f,[0,0,1]);
+ if(Math.hypot(...r)<1e-4)r=V.cross(f,[0,1,0]);
+ r=V.norm(r);
+ const u=V.cross(r,f);
+ return {right:r,up:u,fwd:f};
+}
+function viewMatrix(pos,basis){
+ const r=basis.right,u=basis.up,f=basis.fwd;
+ // 列優先(OpenGL)。行は right / up / -fwd
+ return new Float32Array([
+  r[0],u[0],-f[0],0,
+  r[1],u[1],-f[1],0,
+  r[2],u[2],-f[2],0,
+  -V.dot(r,pos),-V.dot(u,pos),V.dot(f,pos),1]);
+}
+function projMatrix(fovY,aspect,near,far){
+ const t=1/Math.tan(fovY/2);
+ return new Float32Array([t/aspect,0,0,0, 0,t,0,0,
+  0,0,(far+near)/(near-far),-1, 0,0,2*far*near/(near-far),0]);
+}
+function quatToMat3(q){
+ const x=q.x,y=q.y,z=q.z,w=q.w;
+ return [
+  [1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],
+  [2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],
+  [2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]];
+}
+function mat3Vec(m,v){
+ return [m[0][0]*v[0]+m[0][1]*v[1]+m[0][2]*v[2],
+         m[1][0]*v[0]+m[1][1]*v[1]+m[1][2]*v[2],
+         m[2][0]*v[0]+m[2][1]*v[1]+m[2][2]*v[2]];
+}
+
+/* ================= WebGL描画 ================= */
+const canvas=document.getElementById("gl");
+let gl=null;
+try{gl=canvas.getContext("webgl",{antialias:true,alpha:false})||
+       canvas.getContext("experimental-webgl");}catch(_){}
+const renderStats={terrainVerts:0,terrainTris:0,vehicleVerts:0,vehicleTris:0,drawCalls:0};
+let prog=null,progTex=null,bufTerrain=null,bufVehicle=null,bufHud=null,hudTex=null;
+const VSRC=`
+attribute vec3 aPos;attribute vec3 aCol;
+uniform mat4 uView;uniform mat4 uProj;uniform vec3 uCam;
+varying vec3 vCol;varying float vDist;
+void main(){vec4 wp=vec4(aPos,1.0);gl_Position=uProj*uView*wp;
+ vCol=aCol;vDist=distance(aPos,uCam);}`;
+const FSRC=`
+precision mediump float;varying vec3 vCol;varying float vDist;
+void main(){float fog=smoothstep(45.0,110.0,vDist);
+ vec3 col=mix(vCol,vec3(0.62,0.72,0.82),fog);
+ gl_FragColor=vec4(col,1.0);}`;
+const VSRC_TEX=`
+attribute vec3 aPos;attribute vec2 aUv;
+uniform mat4 uView;uniform mat4 uProj;varying vec2 vUv;
+void main(){gl_Position=uProj*uView*vec4(aPos,1.0);vUv=aUv;}`;
+const FSRC_TEX=`
+precision mediump float;varying vec2 vUv;uniform sampler2D uTex;
+void main(){gl_FragColor=texture2D(uTex,vUv);}`;
+function makeProgram(vs,fs){
+ function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);
+  gl.compileShader(s);return s;}
+ const p=gl.createProgram();
+ gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));
+ gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+ gl.linkProgram(p);return p;
+}
+function initGL(){
+ if(!gl)return false;
+ prog=makeProgram(VSRC,FSRC);
+ progTex=makeProgram(VSRC_TEX,FSRC_TEX);
+ bufTerrain=gl.createBuffer();bufVehicle=gl.createBuffer();bufHud=gl.createBuffer();
+ hudTex=gl.createTexture();
+ gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
+ gl.clearColor(0.53,0.68,0.84,1);
+ return true;
+}
+const uploadedRef=new Map();
+function drawColorBuffer(buf,data,view,proj,camPos){
+ gl.useProgram(prog);
+ gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+ if(uploadedRef.get(buf)!==data){ // 同じ形状の両眼描画で再アップロードしない
+  gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
+  uploadedRef.set(buf,data);
+ }
+ const aPos=gl.getAttribLocation(prog,"aPos"),aCol=gl.getAttribLocation(prog,"aCol");
+ gl.enableVertexAttribArray(aPos);gl.enableVertexAttribArray(aCol);
+ gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,24,0);
+ gl.vertexAttribPointer(aCol,3,gl.FLOAT,false,24,12);
+ gl.uniformMatrix4fv(gl.getUniformLocation(prog,"uView"),false,view);
+ gl.uniformMatrix4fv(gl.getUniformLocation(prog,"uProj"),false,proj);
+ gl.uniform3f(gl.getUniformLocation(prog,"uCam"),camPos[0],camPos[1],camPos[2]);
+ gl.drawArrays(gl.TRIANGLES,0,data.length/6);
+ gl.disableVertexAttribArray(aPos);gl.disableVertexAttribArray(aCol);
+ renderStats.drawCalls++;
+}
+
+/* ---- 形状生成ヘルパー(頂点+色を配列へ積む) ---- */
+function hexCol(h){
+ const n=parseInt(h.slice(1),16);
+ return [((n>>16)&255)/255,((n>>8)&255)/255,(n&255)/255];
+}
+function pushTri(arr,a,b,c,col){
+ arr.push(a[0],a[1],a[2],col[0],col[1],col[2],
+          b[0],b[1],b[2],col[0],col[1],col[2],
+          c[0],c[1],c[2],col[0],col[1],col[2]);
+}
+function pushQuad(arr,a,b,c,d,col){pushTri(arr,a,b,c,col);pushTri(arr,a,c,d,col);}
+function shade(col,f){return [clamp(col[0]*f,0,1),clamp(col[1]*f,0,1),clamp(col[2]*f,0,1)];}
+// 箱: center/sizeはローカル座標、tfでワールドへ。面ごとに明暗を変える
+function pushBox(arr,center,size,colHex,tf){
+ const col=hexCol(colHex),[cs,cy,cz]=center,[ls,ly,lz]=size,c=[];
+ for(const ds of[-ls/2,ls/2])for(const dy of[-ly/2,ly/2])for(const dz of[-lz/2,lz/2])
+  c.push(tf(cs+ds,cy+dy,cz+dz));
+ const faces=[[1,3,7,5,1.12],[0,4,6,2,0.55],[4,5,7,6,1.0],
+              [0,2,3,1,0.8],[2,6,7,3,0.92],[0,1,5,4,0.86]];
+ for(const f of faces)pushQuad(arr,c[f[0]],c[f[1]],c[f[2]],c[f[3]],shade(col,f[4]));
+}
+// 梁: 旋回体ローカル(s,z)平面内の2点間。w=横幅(y)、d=断面高さ
+function pushBeam(arr,a,b,w0,w1,d0,d1,colHex){
+ const col=hexCol(colHex);
+ const dir=V.norm([b[0]-a[0],0,b[2]-a[2]]);
+ const nrm=[-dir[2],0,dir[0]]; // 断面高さ方向
+ function corner(p,w,d,sw,sd){
+  return upperToWorld(p[0]+nrm[0]*sd*d/2,p[1]+sw*w/2,p[2]+nrm[2]*sd*d/2);
+ }
+ const A=[corner(a,w0,d0,-1,-1),corner(a,w0,d0,1,-1),corner(a,w0,d0,1,1),corner(a,w0,d0,-1,1)];
+ const B=[corner(b,w1,d1,-1,-1),corner(b,w1,d1,1,-1),corner(b,w1,d1,1,1),corner(b,w1,d1,-1,1)];
+ const C=A.concat(B);
+ const faces=[[0,1,5,4,0.6],[3,7,6,2,1.12],[0,4,7,3,0.92],[1,2,6,5,0.86],[4,5,6,7,1.0],[0,3,2,1,0.8]];
+ for(const f of faces)pushQuad(arr,C[f[0]],C[f[1]],C[f[2]],C[f[3]],shade(col,f[4]));
+}
+// 円筒(8角柱): 旋回体ローカル2点間
+function pushCylinder(arr,a,b,r,colHex){
+ const col=hexCol(colHex),N=8;
+ const axis=V.norm([b[0]-a[0],b[1]-a[1],b[2]-a[2]]);
+ let u=V.cross(axis,[0,1,0]);if(Math.hypot(...u)<1e-4)u=[1,0,0];u=V.norm(u);
+ const v=V.norm(V.cross(axis,u));
+ const ring=p=>{const pts=[];for(let i=0;i<N;i++){const t=i/N*2*Math.PI;
+   const off=V.add(V.scale(u,Math.cos(t)*r),V.scale(v,Math.sin(t)*r));
+   pts.push(upperToWorld(p[0]+off[0],p[1]+off[1],p[2]+off[2]));}return pts;};
+ const A=ring(a),B=ring(b);
+ for(let i=0;i<N;i++){const j=(i+1)%N;
+  pushQuad(arr,A[i],A[j],B[j],B[i],shade(col,0.75+0.35*Math.abs(Math.sin(i/N*Math.PI))));}
+}
+
+/* ---- 地形メッシュ: 車体中心96m四方、1m格子。掘削跡は茶色 ---- */
+const TERRAIN_N=96,TERRAIN_EXT=96;
+let terrainCache={key:"",data:null,builtAt:0,centerKey:""};
+function buildTerrain(){
+ const cx=Math.round(sim.X/2)*2,cy=Math.round(sim.Y/2)*2;
+ const key=cx+","+cy+","+GRID.version+","+sim.terrain;
+ if(terrainCache.key===key&&terrainCache.data)return terrainCache.data;
+ // 掘削中はGRID.versionが毎ステップ変わるため、再構築は150msに1回まで
+ const centerKey=cx+","+cy+","+sim.terrain;
+ const nowMs=(typeof performance!=="undefined"?performance.now():0);
+ if(terrainCache.data&&terrainCache.centerKey===centerKey&&
+    nowMs-terrainCache.builtAt<150)return terrainCache.data;
+ const n=TERRAIN_N,step=TERRAIN_EXT/n,arr=[];
+ const hs=[],cols=[];
+ for(let iy=0;iy<=n;iy++)for(let ix=0;ix<=n;ix++){
+  const x=cx-TERRAIN_EXT/2+ix*step,y=cy-TERRAIN_EXT/2+iy*step;
+  const h=terrainH(x,y);hs.push(h);
+  const dug=analyticTerrainH(x,y)-h; // 掘削で下がった量
+  const g=terrainGrad(x,y),slope=Math.hypot(g[0],g[1]);
+  let col;
+  if(dug>0.04)col=[0.45,0.33,0.20];            // 掘削跡
+  else if(dug<-0.04)col=[0.55,0.42,0.26];      // 盛土
+  else{
+   const t=clamp(0.5+h*0.06,0,1);
+   col=[0.32+0.25*t,0.45+0.18*t,0.26+0.10*t];
+   if(slope>0.45)col=[0.52,0.46,0.36];         // 急斜面は岩肌色
+  }
+  cols.push(col);
+ }
+ for(let iy=0;iy<n;iy++)for(let ix=0;ix<n;ix++){
+  const x0=cx-TERRAIN_EXT/2+ix*step,y0=cy-TERRAIN_EXT/2+iy*step;
+  const i00=iy*(n+1)+ix,i10=i00+1,i01=i00+n+1,i11=i01+1;
+  const p00=[x0,y0,hs[i00]],p10=[x0+step,y0,hs[i10]],
+        p01=[x0,y0+step,hs[i01]],p11=[x0+step,y0+step,hs[i11]];
+  pushTri(arr,p00,p10,p11,cols[i00]);
+  pushTri(arr,p00,p11,p01,cols[i11]);
+ }
+ const data=new Float32Array(arr);
+ terrainCache={key,data,builtAt:nowMs,centerKey};
+ renderStats.terrainVerts=data.length/6;
+ renderStats.terrainTris=data.length/18;
+ return data;
+}
+
+/* ---- 車体形状 ---- */
+const TRACK_R=0.43,TRACK_HALF=1.605;
+function stadiumOutline(){
+ // (s,z)周回点。下面 z=0、上面 z=0.86、前後半円
+ const pts=[],SEG=10;
+ for(let i=0;i<=SEG;i++){const t=-Math.PI/2+i/SEG*Math.PI; // 前半円(下→上)
+  pts.push([TRACK_HALF+TRACK_R*Math.cos(t),TRACK_R+TRACK_R*Math.sin(t)]);}
+ for(let i=1;i<=SEG;i++){const t=Math.PI/2+i/SEG*Math.PI; // 後半円(上→下)
+  pts.push([-TRACK_HALF+TRACK_R*Math.cos(t),TRACK_R+TRACK_R*Math.sin(t)]);}
+ return pts;
+}
+function pressureCol(p){
+ const t=clamp(p/130000,0,1);
+ // 青→緑→黄→赤
+ if(t<0.33)return [0.15,0.35+1.2*t,0.85-1.5*t];
+ if(t<0.66)return [0.15+2.4*(t-0.33),0.75,0.35-1.0*(t-0.33)];
+ return [0.95,0.75-1.9*(t-0.66),0.05];
+}
+function pushTrack(arr,sideSign){
+ const yc=sideSign*P.gauge/2,w=P.shoe;
+ const outline=stadiumOutline();
+ const beltPhase=sideSign<0?sim.beltPhaseL:sim.beltPhaseR;
+ const dark=hexCol("#2e3238"),dark2=hexCol("#454b54"),marker=hexCol("#e07b24");
+ // 周長方向の弧長を近似してシュー縞を付ける
+ let arc=0;const arcs=[0];
+ for(let i=1;i<outline.length;i++){
+  arc+=Math.hypot(outline[i][0]-outline[i-1][0],outline[i][1]-outline[i-1][1]);
+  arcs.push(arc);
+ }
+ const perim=arc+Math.hypot(outline[0][0]-outline[outline.length-1][0],
+                            outline[0][1]-outline[outline.length-1][1]);
+ const shoePitch=perim/32;
+ for(let i=0;i<outline.length;i++){
+  const a=outline[i],b=outline[(i+1)%outline.length];
+  const shoeIdx=Math.floor(((arcs[i]-beltPhase)%perim+perim)%perim/shoePitch);
+  const col=shoeIdx===0?marker:(shoeIdx%2?dark:dark2);
+  // 外側面・内側面・踏面(周回面)
+  const yOut=yc+sideSign*w/2,yIn=yc-sideSign*w/2;
+  pushQuad(arr,localToWorld(a[0],yOut,a[1]),localToWorld(b[0],yOut,b[1]),
+               localToWorld(b[0],yIn,b[1]),localToWorld(a[0],yIn,a[1]),col);
+  // 外側の側面は接地圧色分け(下面付近のみ)。側板として内側へ少し入れた面を描く
+  if(a[1]<0.2&&b[1]<0.2){
+   const sMid=(a[0]+b[0])/2;
+   const idx=clamp(Math.floor((sMid+P.L/2)/P.L*P.ns),0,P.ns-1);
+   const tr=sideSign<0?1:0; // patchLeft: tr=1が左(+y側)
+   let p=0;for(let j=0;j<P.nx;j++)p+=sim.p[(tr*P.ns+idx)*P.nx+j]/P.nx;
+   const ySide=yOut+sideSign*0.012;
+   pushQuad(arr,localToWorld(a[0],ySide,0.02),localToWorld(b[0],ySide,0.02),
+                localToWorld(b[0],ySide,0.30),localToWorld(a[0],ySide,0.30),
+                pressureCol(p));
+  }
+ }
+ // 側面の蓋(扇形分割)
+ const center=[0,yc,TRACK_R];
+ for(const sgn of[-1,1]){
+  const y=yc+sgn*w/2,cw=localToWorld(center[0],y,center[2]);
+  for(let i=0;i<outline.length;i++){
+   const a=outline[i],b=outline[(i+1)%outline.length];
+   pushTri(arr,cw,localToWorld(a[0],y,a[1]),localToWorld(b[0],y,b[1]),
+           shade(dark,0.9));
+  }
+ }
+}
+function pushBucket(arr,kin){
+ const w=BUCKET.width/2;
+ const a=kin.bucketAbsDeg*Math.PI/180;
+ const pt=(u,v,y)=>upperToWorld(kin.pin[0]+u*Math.cos(a)+v*Math.sin(a),
+                                kin.pin[1]+y,
+                                kin.pin[2]+u*Math.sin(a)-v*Math.cos(a));
+ const outer=BUCKET_OUTER;
+ const inner=outer.map(q=>[q[0]*0.94,q[1]+0.16]);
+ const yellow=hexCol("#e8a91f"),steel=hexCol("#3a3f46"),edge=hexCol("#c8ccd2");
+ for(let i=0;i+1<outer.length;i++){
+  const o0=outer[i],o1=outer[i+1],n0=inner[i],n1=inner[i+1];
+  // 背面(外側)
+  pushQuad(arr,pt(o0[0],o0[1],-w),pt(o1[0],o1[1],-w),pt(o1[0],o1[1],w),pt(o0[0],o0[1],w),
+           shade(yellow,0.85+0.15*i/outer.length));
+  // 内面(開口側)
+  pushQuad(arr,pt(n0[0],n0[1],-w),pt(n0[0],n0[1],w),pt(n1[0],n1[1],w),pt(n1[0],n1[1],-w),steel);
+  // 側板
+  for(const sgn of[-1,1]){
+   pushQuad(arr,pt(o0[0],o0[1],sgn*w),pt(o1[0],o1[1],sgn*w),
+                pt(n1[0],n1[1],sgn*w),pt(n0[0],n0[1],sgn*w),shade(yellow,0.95));
+  }
+ }
+ // 刃先+爪
+ const tip=outer[outer.length-1];
+ for(let i=0;i<5;i++){
+  const y=-w+ (i+0.5)*(2*w/5);
+  pushQuad(arr,pt(tip[0]-0.05,tip[1]+0.03,y-0.05),pt(tip[0]+0.22,tip[1]+0.05,y-0.03),
+               pt(tip[0]+0.22,tip[1]+0.05,y+0.03),pt(tip[0]-0.05,tip[1]+0.03,y+0.05),edge);
+ }
+ // 土の盛り上がり
+ if(sim.bucketSoil>0.01){
+  const fill=clamp(sim.bucketSoil/BUCKET.capacity,0,1);
+  const hgt=0.15+0.55*fill,soil=hexCol("#5d4630");
+  const c0=pt(0.25,-0.55+hgt*0.3,-w*0.92),c1=pt(1.25,-0.15+hgt*0.3,-w*0.92),
+        c2=pt(1.25,-0.15+hgt*0.3,w*0.92),c3=pt(0.25,-0.55+hgt*0.3,w*0.92);
+  const top=pt(0.75,-0.35+hgt,0);
+  pushTri(arr,c0,c1,top,soil);pushTri(arr,c1,c2,top,shade(soil,1.1));
+  pushTri(arr,c2,c3,top,soil);pushTri(arr,c3,c0,top,shade(soil,0.9));
+ }
+}
+let vehicleCache={key:"",data:null};
+function buildVehicle(){
+ const cacheKey=sim.t.toFixed(4)+"|"+viewState.key;
+ if(vehicleCache.key===cacheKey&&vehicleCache.data)return vehicleCache.data;
+ const arr=[];
+ pushTrack(arr,-1);pushTrack(arr,1);
+ // 下部走行体
+ pushBox(arr,[0,0,0.98],[2.9,1.9,0.28],"#4a515b",localToWorld);
+ // 旋回体・カウンタウェイト
+ pushBox(arr,[-0.25,0,1.62],[3.0,2.25,1.05],"#f0b53a",upperToWorld);
+ pushBox(arr,[-1.72,0,1.62],[0.45,2.05,1.0],"#d99a18",upperToWorld);
+ // キャブ(運転席視点では描かない)
+ if(viewState.key!=="0"){
+  pushBox(arr,[0.55,0.58,2.55],[1.25,1.05,0.95],"#e8a91f",upperToWorld);
+  pushBox(arr,[1.16,0.58,2.62],[0.06,0.92,0.72],"#24384c",upperToWorld);
+  pushBox(arr,[0.55,1.12,2.62],[1.1,0.05,0.72],"#2d465e",upperToWorld);
+ }
+ const kin=frontKinematics();
+ pushBeam(arr,kin.foot,kin.bend,0.46,0.42,0.72,0.58,"#f2b63e");
+ pushBeam(arr,kin.bend,kin.tip,0.42,0.32,0.58,0.36,"#f2b63e");
+ pushBeam(arr,kin.tip,kin.pin,0.32,0.24,0.55,0.30,"#eeb23a");
+ pushBucket(arr,kin);
+ // シリンダ類(通常版の取付位置)
+ const lerpPt=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+ const offsetNormal=(a,b,q,dist)=>{
+  const dx=b[0]-a[0],dz=b[2]-a[2],l=Math.hypot(dx,dz)||1;
+  return [q[0]-dz/l*dist,q[1],q[2]+dx/l*dist];
+ };
+ for(const sy of[kin.foot[1]-0.36,kin.foot[1]+0.36]){
+  const rodEnd=offsetNormal(kin.foot,kin.bend,lerpPt(kin.foot,kin.bend,1.0),0.05);
+  pushCylinder(arr,[0.80,sy,1.18],[rodEnd[0],sy,rodEnd[2]],0.09,"#6a7078");
+ }
+ const armA=kin.armAbsDeg*Math.PI/180;
+ const armRear=[kin.tip[0]-0.73*Math.cos(armA)-0.29*Math.sin(armA),kin.pin[1],
+                kin.tip[2]-0.73*Math.sin(armA)+0.29*Math.cos(armA)];
+ pushCylinder(arr,offsetNormal(kin.bend,kin.tip,lerpPt(kin.bend,kin.tip,0.22),0.35),
+              armRear,0.08,"#6a7078");
+ const bA=kin.bucketAbsDeg*Math.PI/180;
+ const earE=[kin.pin[0]+(-0.09)*Math.cos(bA)+(-0.34)*Math.sin(bA),kin.pin[1],
+             kin.pin[2]+(-0.09)*Math.sin(bA)-(-0.34)*Math.cos(bA)];
+ const idlerA=offsetNormal(kin.tip,kin.pin,lerpPt(kin.tip,kin.pin,0.84),0.03);
+ const cylBase=offsetNormal(kin.tip,kin.pin,lerpPt(kin.tip,kin.pin,0.11),0.62);
+ let rodJ=earE;
+ {const dx=earE[0]-idlerA[0],dz=earE[2]-idlerA[2],d=Math.hypot(dx,dz)||1e-6;
+  const r0=0.65,r1=0.58,aa=(r0*r0-r1*r1+d*d)/(2*d),hh=Math.sqrt(Math.max(0,r0*r0-aa*aa));
+  const xm=idlerA[0]+aa*dx/d,zm=idlerA[2]+aa*dz/d,rx=-dz*hh/d,rz=dx*hh/d;
+  const j1=[xm+rx,kin.pin[1],zm+rz],j2=[xm-rx,kin.pin[1],zm-rz];
+  rodJ=j1[2]>j2[2]?j1:j2;}
+ pushCylinder(arr,cylBase,rodJ,0.065,"#6a7078");
+ pushBeam(arr,idlerA,rodJ,0.06,0.06,0.10,0.10,"#8a6a20");
+ pushBeam(arr,rodJ,earE,0.06,0.06,0.10,0.10,"#8a6a20");
+ const data=new Float32Array(arr);
+ renderStats.vehicleVerts=data.length/6;
+ renderStats.vehicleTris=data.length/18;
+ vehicleCache={key:cacheKey,data};
+ return data;
+}
+
+/* ---- HUD(キャンバステクスチャの板) ---- */
+const hudCanvas=document.createElement("canvas");
+hudCanvas.width=512;hudCanvas.height=256;
+let hudLastUpdate=0;
+function hudText(){
+ const f=sim.last||{TL:0,TR:0};
+ const kmh=sim.Vx*3.6;
+ return [
+  "視点: "+VIEW_NAMES[viewState.key],
+  "速度 "+kmh.toFixed(1)+" km/h  旋回 "+(sim.omega*180/Math.PI).toFixed(1)+" °/s",
+  "トルク L "+f.TL.toFixed(1)+" / R "+f.TR.toFixed(1)+" kN·m",
+  "馬力 "+(sim.systemPower?sim.systemPower.total:0).toFixed(0)+" / "+sim.powerMaxKW+" kW",
+  "バケット土量 "+sim.bucketSoil.toFixed(2)+" m³ ("+
+    Math.round(sim.bucketSoil/BUCKET.capacity*100)+"%)",
+  "地形: "+Terrains[sim.terrain].name
+ ];
+}
+function updateHudTexture(now){
+ if(now-hudLastUpdate<100)return;
+ hudLastUpdate=now;
+ const ctx=hudCanvas.getContext("2d");
+ ctx.fillStyle="rgba(10,18,26,0.78)";ctx.fillRect(0,0,512,256);
+ ctx.strokeStyle="#7fb0d8";ctx.lineWidth=4;ctx.strokeRect(2,2,508,252);
+ ctx.fillStyle="#eaf3fb";ctx.font="bold 30px sans-serif";
+ hudText().forEach((line,i)=>ctx.fillText(line,22,48+i*38));
+ if(gl&&hudTex){
+  gl.bindTexture(gl.TEXTURE_2D,hudTex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,hudCanvas);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ }
+ const el=document.getElementById("hudPanel");
+ if(el)el.textContent=hudText().join("\n");
+}
+function drawHudQuad(view,proj){
+ if(!viewState.anchorPos)return;
+ const basis=basisFromFwd(viewState.anchorFwd);
+ const center=V.add(viewState.anchorPos,
+   V.add(V.scale(basis.fwd,1.35),
+   V.add(V.scale(basis.right,0.42),V.scale(basis.up,-0.34))));
+ const hw=0.34,hh=0.17;
+ const c=(sr,su)=>V.add(center,V.add(V.scale(basis.right,sr*hw),V.scale(basis.up,su*hh)));
+ const pts=[c(-1,-1),c(1,-1),c(1,1),c(-1,-1),c(1,1),c(-1,1)];
+ const uvs=[[0,1],[1,1],[1,0],[0,1],[1,0],[0,0]];
+ const data=new Float32Array(30);
+ pts.forEach((p,i)=>{data.set(p,i*5);data[i*5+3]=uvs[i][0];data[i*5+4]=uvs[i][1];});
+ gl.useProgram(progTex);
+ gl.bindBuffer(gl.ARRAY_BUFFER,bufHud);
+ gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
+ const aPos=gl.getAttribLocation(progTex,"aPos"),aUv=gl.getAttribLocation(progTex,"aUv");
+ gl.enableVertexAttribArray(aPos);gl.enableVertexAttribArray(aUv);
+ gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,20,0);
+ gl.vertexAttribPointer(aUv,2,gl.FLOAT,false,20,12);
+ gl.uniformMatrix4fv(gl.getUniformLocation(progTex,"uView"),false,view);
+ gl.uniformMatrix4fv(gl.getUniformLocation(progTex,"uProj"),false,proj);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,hudTex);
+ gl.uniform1i(gl.getUniformLocation(progTex,"uTex"),0);
+ gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+ gl.disable(gl.DEPTH_TEST);
+ gl.drawArrays(gl.TRIANGLES,0,6);
+ gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
+ gl.disableVertexAttribArray(aPos);gl.disableVertexAttribArray(aUv);
+ renderStats.drawCalls++;
+}
+function renderScene(view,proj,camPos,now){
+ renderStats.drawCalls=0;
+ drawColorBuffer(bufTerrain,buildTerrain(),view,proj,camPos);
+ drawColorBuffer(bufVehicle,buildVehicle(),view,proj,camPos);
+ updateHudTexture(now);
+ drawHudQuad(view,proj);
+}
+
+/* ================= WebXR ================= */
+const xrState={supported:false,session:null,refSpace:null,headOrigin:null,
+ prevButtons:{},status:"未確認"};
+function setXrStatus(msg){
+ xrState.status=msg;
+ const el=document.getElementById("xrStatus");
+ if(el)el.textContent=msg;
+}
+async function checkXrSupport(){
+ const btn=document.getElementById("vrBtn");
+ if(!navigator.xr||!navigator.xr.isSessionSupported){
+  setXrStatus("このブラウザはWebXR非対応です。通常3D表示で動作します。Quest 3のブラウザで開いてください。");
+  if(btn)btn.disabled=true;
+  return false;
+ }
+ try{
+  const ok=await navigator.xr.isSessionSupported("immersive-vr");
+  xrState.supported=!!ok;
+  if(ok){setXrStatus("VR対応を確認しました。「VRで開始」を押してください。");
+   if(btn)btn.disabled=false;}
+  else{setXrStatus("immersive-vrが使えません。通常3D表示で動作します。");
+   if(btn)btn.disabled=true;}
+  return xrState.supported;
+ }catch(e){
+  setXrStatus("WebXR確認でエラー: "+e.message+"（通常3D表示で動作します）");
+  if(btn)btn.disabled=true;
+  return false;
+ }
+}
+async function startXr(){
+ if(!navigator.xr){setXrStatus("WebXR非対応ブラウザです。");return false;}
+ try{
+  const session=await navigator.xr.requestSession("immersive-vr",{
+   optionalFeatures:["local-floor","bounded-floor"]});
+  xrState.session=session;
+  if(gl&&typeof XRWebGLLayer!=="undefined"){
+   if(typeof gl.makeXRCompatible==="function")await gl.makeXRCompatible();
+   session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl)});
+  }
+  try{xrState.refSpace=await session.requestReferenceSpace("local-floor");}
+  catch(_){xrState.refSpace=await session.requestReferenceSpace("local");}
+  xrState.headOrigin=null;
+  session.addEventListener("end",()=>{
+   xrState.session=null;vrInput.active=false;
+   vrInput.travelL=vrInput.travelR=0;
+   sim.padFront={swing:0,boom:0,arm:0,bucket:0};
+   setXrStatus("VRを終了しました。「VRで開始」で再開できます。");
+   requestAnimationFrame(domFrame);
+  });
+  setXrStatus("VR実行中。A/B=視点切替、X=運転席、Y=後方視点。");
+  session.requestAnimationFrame(xrFrame);
+  return true;
+ }catch(e){
+  setXrStatus("VR開始に失敗: "+e.message);
+  return false;
+ }
+}
+// Questコントローラ: スティック=ISO、グリップ=前進、トリガー=後進(アナログ)
+function pollXrControllers(session){
+ let left=null,right=null;
+ for(const src of session.inputSources||[]){
+  if(!src.gamepad)continue;
+  if(src.handedness==="left")left=src.gamepad;
+  else if(src.handedness==="right")right=src.gamepad;
+ }
+ const dz=v=>{v=clamp(v||0,-1,1);
+  return Math.abs(v)<=0.12?0:Math.sign(v)*(Math.abs(v)-0.12)/0.88;};
+ const stick=pad=>{
+  if(!pad||!pad.axes)return [0,0];
+  // xr-standard: axes[2],[3]がサムスティック。旧形式は[0],[1]
+  if(pad.axes.length>=4)return [dz(pad.axes[2]),dz(pad.axes[3])];
+  return [dz(pad.axes[0]),dz(pad.axes[1])];
+ };
+ const btnVal=(pad,i)=>{
+  if(!pad||!pad.buttons||!pad.buttons[i])return 0;
+  const b=pad.buttons[i];
+  return b.value>0?b.value:(b.pressed?1:0);
+ };
+ const [lx,ly]=stick(left),[rx,ry]=stick(right);
+ // ISO: 左 前後=アーム(前=押し出し) 左右=旋回 / 右 前後=ブーム(前=下げ) 左右=バケット(左=巻込)
+ sim.padFront={swing:-lx,arm:-ly,boom:ry,bucket:-rx};
+ const travel=pad=>{
+  const grip=btnVal(pad,1),trig=btnVal(pad,0); // グリップ=前進、トリガー=後進
+  const g=grip<=0.05?0:(grip-0.05)/0.95;
+  const t=trig<=0.05?0:(trig-0.05)/0.95;
+  return clamp((g-t)*TRAVEL_MAX,-TRAVEL_MAX,TRAVEL_MAX);
+ };
+ vrInput.travelL=travel(left);
+ vrInput.travelR=travel(right);
+ vrInput.active=!!(left||right);
+ // ボタン: A(右4)=次の視点 B(右5)=前の視点 X(左4)=運転席 Y(左5)=後方
+ const edge=(name,pad,i)=>{
+  const now=btnVal(pad,i)>0.5,prev=!!xrState.prevButtons[name];
+  xrState.prevButtons[name]=now;
+  return now&&!prev;
+ };
+ if(edge("A",right,4))cycleView(1);
+ if(edge("B",right,5))cycleView(-1);
+ if(edge("X",left,4))applyViewPreset("0");
+ if(edge("Y",left,5))applyViewPreset("2");
+}
+
+/* ================= メインループ ================= */
+let lastTime=performance.now(),physAcc=0;
+const PHYS_DT=1/120;
+function advancePhysics(now){
+ let frameDt=(now-lastTime)/1000;
+ lastTime=now;
+ frameDt=clamp(frameDt,0,0.1);
+ physAcc+=frameDt;
+ let steps=0;
+ while(physAcc>=PHYS_DT&&steps<24){step(PHYS_DT);physAcc-=PHYS_DT;steps++;}
+ if(steps>=24)physAcc=0;
+ updateViewAnchor(frameDt);
+ return frameDt;
+}
+function resizeCanvas(){
+ const d=Math.min(2,window.devicePixelRatio||1);
+ const w=Math.round(window.innerWidth*d),h=Math.round(window.innerHeight*d);
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+}
+function domFrame(now){
+ if(xrState.session)return; // VR中はXRループ側
+ advancePhysics(now);
+ if(gl){
+  resizeCanvas();
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.viewport(0,0,canvas.width,canvas.height);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const basis=basisFromFwd(viewState.anchorFwd);
+  const view=viewMatrix(viewState.anchorPos,basis);
+  const proj=projMatrix(60*Math.PI/180,canvas.width/canvas.height,0.08,300);
+  renderScene(view,proj,viewState.anchorPos,now);
+ }
+ requestAnimationFrame(domFrame);
+}
+function xrFrame(now,frame){
+ const session=xrState.session;
+ if(!session)return;
+ session.requestAnimationFrame(xrFrame);
+ pollXrControllers(session);
+ advancePhysics(now);
+ if(!gl||!frame)return;
+ const pose=frame.getViewerPose(xrState.refSpace);
+ const layer=session.renderState&&session.renderState.baseLayer;
+ if(!pose||!layer)return;
+ if(!xrState.headOrigin){
+  const p=pose.transform.position;
+  xrState.headOrigin=[p.x,p.y,p.z];
+ }
+ gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
+ gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const anchorBasis=basisFromFwd(viewState.anchorFwd);
+ // XR座標(右+,上+,後+)→物理座標への変換行列(列=右/上/-前)
+ const R=[anchorBasis.right,anchorBasis.up,V.scale(anchorBasis.fwd,-1)];
+ const toWorld=(xrPos)=>{
+  const d=[xrPos.x-xrState.headOrigin[0],
+           xrPos.y-xrState.headOrigin[1],
+           xrPos.z-xrState.headOrigin[2]];
+  return V.add(viewState.anchorPos,
+   V.add(V.scale(R[0],d[0]),V.add(V.scale(R[1],d[1]),V.scale(R[2],d[2]))));
+ };
+ const axisToWorld=(m,v)=>{
+  const local=mat3Vec(m,v);
+  return V.norm(V.add(V.scale(R[0],local[0]),
+                V.add(V.scale(R[1],local[1]),V.scale(R[2],local[2]))));
+ };
+ for(const view of pose.views){
+  const vp=layer.getViewport(view);
+  gl.viewport(vp.x,vp.y,vp.width,vp.height);
+  const eyePos=toWorld(view.transform.position);
+  const m=quatToMat3(view.transform.orientation);
+  const basis={right:axisToWorld(m,[1,0,0]),
+               up:axisToWorld(m,[0,1,0]),
+               fwd:axisToWorld(m,[0,0,-1])};
+  renderScene(viewMatrix(eyePos,basis),
+              new Float32Array(view.projectionMatrix),eyePos,now);
+ }
+}
+
+/* ================= UIイベント ================= */
+const OPERATION_KEYS=new Set(["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL",
+ "KeyC","KeyX","KeyN","KeyM","KeyR","Space","ArrowUp","ArrowDown","ArrowLeft",
+ "ArrowRight","PageUp","PageDown",
+ "Digit0","Digit1","Digit2","Digit3","Digit4","Digit5","Digit6","Digit7","Digit8","Digit9",
+ "Numpad0","Numpad1","Numpad2","Numpad3","Numpad4","Numpad5","Numpad6","Numpad7","Numpad8","Numpad9"]);
+function handleKeyDown(e){
+ if(!OPERATION_KEYS.has(e.code))return;
+ const tag=e.target&&e.target.tagName;
+ if(tag==="TEXTAREA"||tag==="INPUT")return;
+ e.preventDefault();
+ keys[e.code]=true;
+ const digit=e.code.replace("Digit","").replace("Numpad","");
+ if(/^[0-9]$/.test(digit)&&digit.length===1)applyViewPreset(digit);
+ if(e.code==="ArrowLeft")viewState.dragYaw+=0.12;
+ if(e.code==="ArrowRight")viewState.dragYaw-=0.12;
+ if(e.code==="ArrowUp")viewState.dragPitch=clamp(viewState.dragPitch+0.05,-0.6,0.9);
+ if(e.code==="ArrowDown")viewState.dragPitch=clamp(viewState.dragPitch-0.05,-0.6,0.9);
+ if(e.code==="PageUp")viewState.dist=clamp(viewState.dist-1.5,6,22);
+ if(e.code==="PageDown")viewState.dist=clamp(viewState.dist+1.5,6,22);
+ if(e.code==="KeyR")resetSim();
+ if(e.target&&typeof e.target.blur==="function"&&tag==="SELECT")e.target.blur();
+}
+function handleKeyUp(e){keys[e.code]=false;}
+window.addEventListener("keydown",handleKeyDown,true);
+window.addEventListener("keyup",handleKeyUp,true);
+window.addEventListener("blur",()=>{for(const k in keys)keys[k]=false;});
+let dragPointer=null;
+canvas.addEventListener("pointerdown",e=>{
+ dragPointer={x:e.clientX,y:e.clientY};});
+canvas.addEventListener("pointermove",e=>{
+ if(!dragPointer)return;
+ viewState.dragYaw-=(e.clientX-dragPointer.x)*0.005;
+ viewState.dragPitch=clamp(viewState.dragPitch-(e.clientY-dragPointer.y)*0.003,-0.6,0.9);
+ dragPointer={x:e.clientX,y:e.clientY};
+});
+canvas.addEventListener("pointerup",()=>dragPointer=null);
+canvas.addEventListener("pointercancel",()=>dragPointer=null);
+canvas.addEventListener("wheel",e=>{
+ e.preventDefault();
+ viewState.dist=clamp(viewState.dist+Math.sign(e.deltaY)*1.2,6,22);
+},{passive:false});
+document.getElementById("vrBtn").addEventListener("click",()=>{startXr();});
+document.getElementById("terrainSel").addEventListener("change",e=>{
+ sim.terrain=e.target.value;resetSim();e.target.blur();});
+document.getElementById("resetBtn").addEventListener("click",e=>{
+ resetSim();e.target.blur();});
+
+/* ================= 初期化 ================= */
+resetSim();
+viewState.anchorPos=null;updateViewAnchor(0);
+if(!initGL()){
+ setXrStatus("WebGLが使えないため描画できません。");
+}else{
+ checkXrSupport();
+ requestAnimationFrame(domFrame);
+}
+// 検証用エクスポート
+window.__crawlerVR={sim,step,resetSim,snapshot,Terrains,terrainH,GRID,terrainVolume,
+ BUCKET,terrainGrad,viewState,applyViewPreset,cycleView,VIEW_ORDER,VIEW_NAMES,viewTarget,
+ xrState,checkXrSupport,startXr,pollXrControllers,vrInput,keys,handleKeyDown,
+ renderStats,buildTerrain,buildVehicle,hudText,TRAVEL_MAX,P,setGroundStiffness,
+ frontKinematics,readCommand,readFrontCommand};
+</script>
+</body>
+</html>
