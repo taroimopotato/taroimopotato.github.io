@@ -462,7 +462,7 @@
       <span class="coinIcon">¥</span>
       <span id="moneyValue">0</span>
     </div>
-    <span id="buildMark">2026-12-20 バランス調整版</span>
+    <span id="buildMark">2026-12-20 バランス調整版2</span>
     <button class="topBtn" id="soundBtn" type="button">🔊 音</button>
     <button class="topBtn" id="helpBtn" type="button">？ ルール</button>
     <button class="topBtn" id="resetBtn" type="button">最初から</button>
@@ -515,7 +515,7 @@
       <li>箱の耐力は 1、2、4、8… と、壊すごとに2倍ずつ強くなります。壊すとボーナス（箱の元の耐力 × ボーナス倍率）ももらえます。</li>
       <li>クリティカルは重なって発動します。たとえば ×5 と ×2 が同時に出るとダメージは10倍です。</li>
       <li>⑩「箱をやわらかく」は新しい箱になったときに効きます。減った耐力の分は、その場でお金に換算されてもらえます（ボーナスは元の耐力で計算されます）。</li>
-      <li>アップグレードの値段は買うごとに40%アップします（端数は四捨五入）。青いボタンが買えるもの、グレーはお金が足りないものです。⑨ボーナスは×11（Lv.50）、⑩箱をやわらかくは÷10（Lv.90）が最大です。</li>
+      <li>アップグレードの値段は買うごとに40%アップします（端数は四捨五入）。青いボタンが買えるもの、グレーはお金が足りないものです。クリティカルの確率はどれも50%が最大、⑨ボーナスは×5（Lv.20）、⑩箱をやわらかくは÷5（Lv.40）が最大です。</li>
       <li>進行はこの端末に自動で保存されます。「最初から」でリセットできます。</li>
     </ul>
     <button id="helpClose" type="button">とじる</button>
@@ -533,7 +533,7 @@
      - 値段は買うごとに +40%（旧 +10% では稼ぐ力が値段より速く育ちすぎた）
      - 序盤に買えるよう ⑤⑥⑨⑩ の初期価格を半分にした（クリティカルは元のまま）
      - オーバーキル分はお金にならない（tapBox 参照）
-     - ⑨は Lv.50（×11）、⑩は Lv.90（÷10）で最大
+     - クリティカル確率は各50%まで、⑨は Lv.20（×5）、⑩は Lv.40（÷5）で最大（本人の指定）
      シミュレーション（安い順に買う・クリティカル期待値）では
      10こ目まで約140タップ、15こ目まで約216タップで、
      その後は数字が大きく伸びる後半フェーズに入る。 */
@@ -554,9 +554,9 @@
       effect: "ダメージ10倍の確率 +1%", kind: "crit", mult: 10, step: 1 },
     { id: "crit3",  num: "⑧", title: "×3 クリティカル", basePrice: 2000,
       effect: "ダメージ3倍の確率 +3%", kind: "crit", mult: 3, step: 3 },
-    { id: "bonus",  num: "⑨", title: "ボーナスアップ", basePrice: 200, maxLevel: 50,
+    { id: "bonus",  num: "⑨", title: "ボーナスアップ", basePrice: 200, maxLevel: 20,
       effect: "箱を壊したときのボーナス倍率アップ", kind: "bonus" },
-    { id: "soften", num: "⑩", title: "箱をやわらかく", basePrice: 250, maxLevel: 90,
+    { id: "soften", num: "⑩", title: "箱をやわらかく", basePrice: 250, maxLevel: 40,
       effect: "新しい箱の耐力が下がる（次の箱から）", kind: "soften" }
   ];
   var CRIT_IDS = ["crit5", "crit2", "crit10", "crit3"];
@@ -599,11 +599,12 @@
   function originalHp() { return capped(Math.pow(2, state.boxIndex)); }
   function baseDamage() { return capped(Math.pow(1.5, state.levels.damage)); }
   function moneyPerDamage() { return capped(Math.pow(1.1, state.levels.money)); }
-  function bonusMult() { return 1 + 0.2 * Math.min(50, state.levels.bonus); }
-  function softenDivisor() { return 1 + 0.1 * Math.min(90, state.levels.soften); }
-  function critChance(u) { return Math.min(100, u.step * state.levels[u.id]); }
+  function bonusMult() { return 1 + 0.2 * Math.min(20, state.levels.bonus); }
+  function softenDivisor() { return 1 + 0.1 * Math.min(40, state.levels.soften); }
+  var MAX_CRIT_CHANCE = 50;
+  function critChance(u) { return Math.min(MAX_CRIT_CHANCE, u.step * state.levels[u.id]); }
   function isMaxed(u) {
-    if (u.kind === "crit") return critChance(u) >= 100;
+    if (u.kind === "crit") return critChance(u) >= MAX_CRIT_CHANCE;
     return typeof u.maxLevel === "number" && state.levels[u.id] >= u.maxLevel;
   }
   function priceOf(u) {
@@ -652,7 +653,8 @@
         UPGRADES.forEach(function (u) {
           var v = data.levels[u.id];
           if (typeof v === "number" && v >= 0) {
-            var cap = typeof u.maxLevel === "number" ? u.maxLevel : 10000;
+            var cap = u.kind === "crit" ? Math.ceil(MAX_CRIT_CHANCE / u.step)
+              : (typeof u.maxLevel === "number" ? u.maxLevel : 10000);
             base.levels[u.id] = Math.min(cap, Math.floor(v));
           }
         });
@@ -702,8 +704,8 @@
     var lv = state.levels[u.id];
     if (u.kind === "crit") {
       var cur = critChance(u);
-      if (cur >= 100) return "いま 100%（最大！）";
-      var next = Math.min(100, u.step * (lv + 1));
+      if (cur >= MAX_CRIT_CHANCE) return "いま " + MAX_CRIT_CHANCE + "%（最大！）";
+      var next = Math.min(MAX_CRIT_CHANCE, u.step * (lv + 1));
       return "いま " + cur + "% → " + next + "%";
     }
     if (u.kind === "money") {
