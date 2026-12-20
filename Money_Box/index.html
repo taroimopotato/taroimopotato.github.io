@@ -462,7 +462,7 @@
       <span class="coinIcon">¥</span>
       <span id="moneyValue">0</span>
     </div>
-    <span id="buildMark">2026-12-20版</span>
+    <span id="buildMark">2026-12-20 バランス調整版</span>
     <button class="topBtn" id="soundBtn" type="button">🔊 音</button>
     <button class="topBtn" id="helpBtn" type="button">？ ルール</button>
     <button class="topBtn" id="resetBtn" type="button">最初から</button>
@@ -511,11 +511,11 @@
     <h2>📦 Money box のルール</h2>
     <ul>
       <li>左の箱をタップ（PCではクリック）すると、箱にダメージを与えて、同時にお金がもらえます。</li>
-      <li>もらえるお金 ＝ 与えたダメージ ×「1ダメージでもらえるお金」（最初は1）。箱の残り耐力より大きなダメージでも、その分まるごともらえます。</li>
+      <li>もらえるお金 ＝ 与えたダメージ ×「1ダメージでもらえるお金」（最初は1）。ただし箱の残り耐力を超えた分（オーバーキル）はお金になりません。大きなダメージで一気に稼ぎすぎないための調整です。</li>
       <li>箱の耐力は 1、2、4、8… と、壊すごとに2倍ずつ強くなります。壊すとボーナス（箱の元の耐力 × ボーナス倍率）ももらえます。</li>
       <li>クリティカルは重なって発動します。たとえば ×5 と ×2 が同時に出るとダメージは10倍です。</li>
       <li>⑩「箱をやわらかく」は新しい箱になったときに効きます。減った耐力の分は、その場でお金に換算されてもらえます（ボーナスは元の耐力で計算されます）。</li>
-      <li>アップグレードの値段は買うごとに10%アップします（端数は四捨五入）。青いボタンが買えるもの、グレーはお金が足りないものです。</li>
+      <li>アップグレードの値段は買うごとに40%アップします（端数は四捨五入）。青いボタンが買えるもの、グレーはお金が足りないものです。⑨ボーナスは×11（Lv.50）、⑩箱をやわらかくは÷10（Lv.90）が最大です。</li>
       <li>進行はこの端末に自動で保存されます。「最初から」でリセットできます。</li>
     </ul>
     <button id="helpClose" type="button">とじる</button>
@@ -529,23 +529,34 @@
 
   var SAVE_KEY = "money-box-save-v1";
 
+  /* バランス調整（2026-12-20）:
+     - 値段は買うごとに +40%（旧 +10% では稼ぐ力が値段より速く育ちすぎた）
+     - 序盤に買えるよう ⑤⑥⑨⑩ の初期価格を半分にした（クリティカルは元のまま）
+     - オーバーキル分はお金にならない（tapBox 参照）
+     - ⑨は Lv.50（×11）、⑩は Lv.90（÷10）で最大
+     シミュレーション（安い順に買う・クリティカル期待値）では
+     10こ目まで約140タップ、15こ目まで約216タップで、
+     その後は数字が大きく伸びる後半フェーズに入る。 */
+  var PRICE_GROWTH = 1.4;
+  var MAX_VALUE = 1e300; /* 数字が壊れないための上限 */
+
   /* ③〜⑩ の定義（表示順はレイアウト図どおり ③④⑤⑥／⑦⑧⑨⑩） */
   var UPGRADES = [
     { id: "crit5",  num: "③", title: "×5 クリティカル", basePrice: 5000,
       effect: "ダメージ5倍の確率 +2%", kind: "crit", mult: 5, step: 2 },
     { id: "crit2",  num: "④", title: "×2 クリティカル", basePrice: 1000,
       effect: "ダメージ2倍の確率 +5%", kind: "crit", mult: 2, step: 5 },
-    { id: "money",  num: "⑤", title: "お金アップ", basePrice: 100,
+    { id: "money",  num: "⑤", title: "お金アップ", basePrice: 50,
       effect: "1ダメージでもらえるお金 +10%", kind: "money" },
-    { id: "damage", num: "⑥", title: "ダメージアップ", basePrice: 50,
+    { id: "damage", num: "⑥", title: "ダメージアップ", basePrice: 25,
       effect: "1タップのダメージ ×1.5", kind: "damage" },
     { id: "crit10", num: "⑦", title: "×10 クリティカル", basePrice: 15000,
       effect: "ダメージ10倍の確率 +1%", kind: "crit", mult: 10, step: 1 },
     { id: "crit3",  num: "⑧", title: "×3 クリティカル", basePrice: 2000,
       effect: "ダメージ3倍の確率 +3%", kind: "crit", mult: 3, step: 3 },
-    { id: "bonus",  num: "⑨", title: "ボーナスアップ", basePrice: 400,
+    { id: "bonus",  num: "⑨", title: "ボーナスアップ", basePrice: 200, maxLevel: 50,
       effect: "箱を壊したときのボーナス倍率アップ", kind: "bonus" },
-    { id: "soften", num: "⑩", title: "箱をやわらかく", basePrice: 500,
+    { id: "soften", num: "⑩", title: "箱をやわらかく", basePrice: 250, maxLevel: 90,
       effect: "新しい箱の耐力が下がる（次の箱から）", kind: "soften" }
   ];
   var CRIT_IDS = ["crit5", "crit2", "crit10", "crit3"];
@@ -578,14 +589,26 @@
   var rng = Math.random;
 
   /* ---------- 派生値 ---------- */
-  function originalHp() { return Math.pow(2, state.boxIndex); }
-  function baseDamage() { return Math.pow(1.5, state.levels.damage); }
-  function moneyPerDamage() { return Math.pow(1.1, state.levels.money); }
-  function bonusMult() { return 1 + 0.2 * state.levels.bonus; }
-  function softenDivisor() { return 1 + 0.1 * state.levels.soften; }
+  function capped(n) {
+    if (typeof n !== "number" || isNaN(n)) return 0;
+    return Math.min(MAX_VALUE, n);
+  }
+  function addMoney(amount) {
+    state.money = capped(state.money + capped(amount));
+  }
+  function originalHp() { return capped(Math.pow(2, state.boxIndex)); }
+  function baseDamage() { return capped(Math.pow(1.5, state.levels.damage)); }
+  function moneyPerDamage() { return capped(Math.pow(1.1, state.levels.money)); }
+  function bonusMult() { return 1 + 0.2 * Math.min(50, state.levels.bonus); }
+  function softenDivisor() { return 1 + 0.1 * Math.min(90, state.levels.soften); }
   function critChance(u) { return Math.min(100, u.step * state.levels[u.id]); }
-  function isMaxed(u) { return u.kind === "crit" && critChance(u) >= 100; }
-  function priceOf(u) { return Math.round(u.basePrice * Math.pow(1.1, state.levels[u.id])); }
+  function isMaxed(u) {
+    if (u.kind === "crit") return critChance(u) >= 100;
+    return typeof u.maxLevel === "number" && state.levels[u.id] >= u.maxLevel;
+  }
+  function priceOf(u) {
+    return capped(Math.round(u.basePrice * Math.pow(PRICE_GROWTH, state.levels[u.id])));
+  }
   function upgradeById(id) {
     for (var i = 0; i < UPGRADES.length; i++) if (UPGRADES[i].id === id) return UPGRADES[i];
     return null;
@@ -618,17 +641,20 @@
       if (!raw) return;
       var data = JSON.parse(raw);
       var base = freshState();
-      if (typeof data.money === "number" && isFinite(data.money)) base.money = data.money;
+      if (typeof data.money === "number" && isFinite(data.money)) base.money = capped(data.money);
       if (typeof data.boxIndex === "number" && data.boxIndex >= 0) base.boxIndex = Math.floor(data.boxIndex);
-      if (typeof data.hp === "number" && data.hp > 0) base.hp = data.hp;
-      if (typeof data.maxHp === "number" && data.maxHp > 0) base.maxHp = data.maxHp;
+      if (typeof data.hp === "number" && data.hp > 0) base.hp = capped(data.hp);
+      if (typeof data.maxHp === "number" && data.maxHp > 0) base.maxHp = capped(data.maxHp);
       if (typeof data.broken === "number") base.broken = data.broken;
       if (typeof data.taps === "number") base.taps = data.taps;
       base.muted = !!data.muted;
       if (data.levels) {
         UPGRADES.forEach(function (u) {
           var v = data.levels[u.id];
-          if (typeof v === "number" && v >= 0) base.levels[u.id] = Math.floor(v);
+          if (typeof v === "number" && v >= 0) {
+            var cap = typeof u.maxLevel === "number" ? u.maxLevel : 10000;
+            base.levels[u.id] = Math.min(cap, Math.floor(v));
+          }
         });
       }
       state = base;
@@ -689,10 +715,12 @@
              " → " + fmtMult(baseDamage() * 1.5);
     }
     if (u.kind === "bonus") {
+      if (isMaxed(u)) return "いま ボーナス ×" + fmtMult(bonusMult()) + "（最大！）";
       return "いま ボーナス ×" + fmtMult(bonusMult()) +
              " → ×" + fmtMult(bonusMult() + 0.2);
     }
     /* soften */
+    if (isMaxed(u)) return "いま 耐力 ÷" + fmtMult(softenDivisor()) + "（最大！）";
     return "いま 耐力 ÷" + fmtMult(softenDivisor()) +
            " → ÷" + fmtMult(softenDivisor() + 0.1) + "（次の箱から）";
   }
@@ -875,8 +903,8 @@
     state.maxHp = orig / softenDivisor();
     state.hp = state.maxHp;
     var reduced = orig - state.maxHp;
-    var reductionMoney = reduced * moneyPerDamage();
-    if (reductionMoney > 0) state.money += reductionMoney;
+    var reductionMoney = capped(reduced * moneyPerDamage());
+    if (reductionMoney > 0) addMoney(reductionMoney);
     return reductionMoney;
   }
 
@@ -895,9 +923,12 @@
       }
     });
 
-    var damage = baseDamage() * critMult;
-    var moneyGain = damage * moneyPerDamage();
-    state.money += moneyGain;
+    var damage = capped(baseDamage() * critMult);
+    /* オーバーキル分はお金にならない（残り耐力までで打ち切り）。
+       これがないと「ダメージ→お金→ダメージ」の輪が回って数字が暴走する。 */
+    var countedDamage = Math.min(damage, Math.max(0, state.hp));
+    var moneyGain = capped(countedDamage * moneyPerDamage());
+    addMoney(moneyGain);
     state.hp -= damage;
     state.taps += 1;
 
@@ -905,8 +936,8 @@
     var bonus = 0;
     var reductionMoney = 0;
     if (broke) {
-      bonus = originalHp() * bonusMult();
-      state.money += bonus;
+      bonus = capped(originalHp() * bonusMult());
+      addMoney(bonus);
       state.broken += 1;
       state.boxIndex += 1;
       reductionMoney = setupNextBox();
