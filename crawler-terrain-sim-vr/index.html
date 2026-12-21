@@ -24,7 +24,7 @@
 <canvas id="gl"></canvas>
 <div class="panel" id="titlePanel">
  <h1>クローラ地形走行シミュレーション VR版</h1>
- <div id="build">ビルド：2026-12-20（Meta Quest 3 WebXR版・初版）</div>
+ <div id="build">ビルド：2026-12-21（Meta Quest 3 WebXR版・地形グリッド表示版）</div>
  <button id="vrBtn" disabled>VRで開始</button>
  <div id="xrStatus">WebXR対応を確認中…</div>
  <div style="margin-top:6px">地形：
@@ -1286,13 +1286,42 @@ let prog=null,progTex=null,bufTerrain=null,bufVehicle=null,bufHud=null,hudTex=nu
 const VSRC=`
 attribute vec3 aPos;attribute vec3 aCol;
 uniform mat4 uView;uniform mat4 uProj;uniform vec3 uCam;
-varying vec3 vCol;varying float vDist;
+varying vec3 vCol;varying float vDist;varying vec3 vWorld;
 void main(){vec4 wp=vec4(aPos,1.0);gl_Position=uProj*uView*wp;
- vCol=aCol;vDist=distance(aPos,uCam);}`;
+ vCol=aCol;vWorld=aPos;vDist=distance(aPos,uCam);}`;
 const FSRC=`
-precision mediump float;varying vec3 vCol;varying float vDist;
-void main(){float fog=smoothstep(45.0,110.0,vDist);
- vec3 col=mix(vCol,vec3(0.62,0.72,0.82),fog);
+precision mediump float;varying vec3 vCol;varying float vDist;varying vec3 vWorld;
+uniform float uGrid;
+// ワールド座標から地形面に沿うグリッド線を作る。追加の頂点やドローコールは不要。
+float gridLine(vec2 p,float spacing,float halfWidth){
+ vec2 q=abs(fract(p/spacing)-0.5)*spacing;
+ float d=min(q.x,q.y);
+ return 1.0-smoothstep(halfWidth,halfWidth*2.2,d);
+}
+float contourLine(float h,float spacing,float halfWidth){
+ float d=abs(fract(h/spacing)-0.5)*spacing;
+ return 1.0-smoothstep(halfWidth,halfWidth*2.2,d);
+}
+void main(){
+ vec3 col=vCol;
+ if(uGrid>0.5){
+  // 距離に応じて線幅を少し広げ、遠方では細線を消してちらつきを抑える。
+  float minorW=0.025+vDist*0.0012;
+  float majorW=0.055+vDist*0.0018;
+  float minorFade=1.0-smoothstep(28.0,58.0,vDist);
+  float majorFade=1.0-smoothstep(62.0,105.0,vDist);
+  float minor=gridLine(vWorld.xy,2.0,minorW)*minorFade;
+  float major=gridLine(vWorld.xy,10.0,majorW)*majorFade;
+  float contour=contourLine(vWorld.z,0.5,0.012+vDist*0.00045)*minorFade;
+  float contourMajor=contourLine(vWorld.z,2.0,0.022+vDist*0.0007)*majorFade;
+  vec3 lineCol=vec3(0.08,0.11,0.08);
+  col=mix(col,lineCol,minor*0.38);
+  col=mix(col,lineCol,contour*0.20);
+  col=mix(col,lineCol,major*0.58);
+  col=mix(col,lineCol,contourMajor*0.34);
+ }
+ float fog=smoothstep(45.0,110.0,vDist);
+ col=mix(col,vec3(0.62,0.72,0.82),fog);
  gl_FragColor=vec4(col,1.0);}`;
 const VSRC_TEX=`
 attribute vec3 aPos;attribute vec2 aUv;
@@ -1320,7 +1349,7 @@ function initGL(){
  return true;
 }
 const uploadedRef=new Map();
-function drawColorBuffer(buf,data,view,proj,camPos){
+function drawColorBuffer(buf,data,view,proj,camPos,useGrid){
  gl.useProgram(prog);
  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
  if(uploadedRef.get(buf)!==data){ // 同じ形状の両眼描画で再アップロードしない
@@ -1334,6 +1363,7 @@ function drawColorBuffer(buf,data,view,proj,camPos){
  gl.uniformMatrix4fv(gl.getUniformLocation(prog,"uView"),false,view);
  gl.uniformMatrix4fv(gl.getUniformLocation(prog,"uProj"),false,proj);
  gl.uniform3f(gl.getUniformLocation(prog,"uCam"),camPos[0],camPos[1],camPos[2]);
+ gl.uniform1f(gl.getUniformLocation(prog,"uGrid"),useGrid?1:0);
  gl.drawArrays(gl.TRIANGLES,0,data.length/6);
  gl.disableVertexAttribArray(aPos);gl.disableVertexAttribArray(aCol);
  renderStats.drawCalls++;
@@ -1660,8 +1690,8 @@ function drawHudQuad(view,proj){
 }
 function renderScene(view,proj,camPos,now){
  renderStats.drawCalls=0;
- drawColorBuffer(bufTerrain,buildTerrain(),view,proj,camPos);
- drawColorBuffer(bufVehicle,buildVehicle(),view,proj,camPos);
+ drawColorBuffer(bufTerrain,buildTerrain(),view,proj,camPos,true);
+ drawColorBuffer(bufVehicle,buildVehicle(),view,proj,camPos,false);
  updateHudTexture(now);
  drawHudQuad(view,proj);
 }
