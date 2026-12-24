@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>数字のクリスマスツリー</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:radial-gradient(120% 90% at 50% 0%,#1d3a5f 0%,#0b1d33 55%,#061222 100%);color:#fff;min-height:100dvh;overflow-x:hidden}
+.snow{position:fixed;inset:0;pointer-events:none;opacity:.8}
+.snow i{position:absolute;top:-10px;background:#fff;border-radius:50%;animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(110dvh)}}
+main{max-width:520px;margin:0 auto;padding:14px 16px 20px;text-align:center;position:relative}
+h1{font-size:24px;margin:4px 0 2px;letter-spacing:.04em}
+.sub{font-size:13px;color:#cfe3ff;margin:0 0 8px}
+.build{font-size:11px;color:#8fb0d8}
+.goal{font-size:19px;font-weight:700;margin:8px 0 2px}
+.goal b{font-size:34px;color:#ffd75e}
+.sum{font-size:16px;color:#cfe3ff;min-height:24px}
+.sum b{color:#fff;font-size:22px}
+.stage{position:relative;height:min(56dvh,470px);min-height:360px;margin:2px auto 4px;max-width:430px}
+.tree{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);width:0;height:0;
+ border-left:165px solid transparent;border-right:165px solid transparent;border-bottom:330px solid #176b45;
+ filter:drop-shadow(0 10px 18px rgba(0,0,0,.35))}
+.tree:before{content:"";position:absolute;left:-128px;top:78px;border-left:128px solid transparent;border-right:128px solid transparent;border-bottom:250px solid #1d7d51}
+.tree:after{content:"";position:absolute;left:-92px;top:24px;border-left:92px solid transparent;border-right:92px solid transparent;border-bottom:180px solid #23915f}
+.trunk{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);width:42px;height:46px;background:#7a4a24;border-radius:5px}
+.star{position:absolute;left:50%;top:0;transform:translateX(-50%);font-size:44px;color:#ffd75e;text-shadow:0 0 18px #ffbf2e;z-index:3;transition:transform .3s}
+.star.win{transform:translateX(-50%) scale(1.45) rotate(20deg)}
+.orn{position:absolute;z-index:4;width:58px;height:58px;border-radius:50%;border:3px solid rgba(255,255,255,.75);
+ background:#33506e;color:#dbeaff;font-size:19px;font-weight:800;cursor:pointer;transform:translate(-50%,-50%);
+ box-shadow:inset -8px -10px 14px rgba(0,0,0,.25),0 4px 10px rgba(0,0,0,.35);transition:all .15s}
+.orn:active{transform:translate(-50%,-50%) scale(.93)}
+.orn.on{color:#2a1a00;border-color:#fff7cf}
+.msg{min-height:30px;font-size:18px;font-weight:700;color:#ffd75e}
+.row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+button.act{font-size:16px;font-weight:700;padding:11px 20px;border-radius:999px;border:0;cursor:pointer;background:#ffd75e;color:#3a2a00}
+button.ghost{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.4)}
+.hint{font-size:13px;color:#a9c4e6;margin-top:10px;line-height:1.6}
+.err{color:#ffb3b3;font-size:13px;white-space:pre-wrap}
+@media(max-width:420px){.tree{border-left-width:145px;border-right-width:145px}.orn{width:54px;height:54px}}
+</style></head><body>
+<div class="snow" id="snow"></div>
+<main>
+<h1>🎄 数字のクリスマスツリー</h1>
+<p class="sub">オーナメントをタップして、合計をぴったりにしよう</p>
+<div class="goal">もくひょう <b id="target">24</b></div>
+<div class="sum">いまの合計 <b id="sum">0</b>　<span id="diff"></span></div>
+<div class="stage" id="stage">
+ <div class="tree"></div><div class="trunk"></div><div class="star" id="star">★</div>
+</div>
+<div class="msg" id="msg"></div>
+<div class="row">
+ <button class="act" id="next" style="display:none">つぎのもくひょう →</button>
+ <button class="act ghost" id="clear">ぜんぶ消す</button>
+</div>
+<p class="hint">数字は 1・2・4・8・16・32・64・128。<br>この8個で、0から255まで全部作れるよ。</p>
+<div class="build">2026-12-24（クリスマスイブ版）</div>
+<div class="err" id="err"></div>
+</main>
+<script>
+(function(){
+"use strict";
+window.addEventListener("error",function(e){document.getElementById("err").textContent="エラー: "+e.message;});
+var values=[1,2,4,8,16,32,64,128];
+var colors=["#ff6b6b","#ffa94d","#ffd43b","#69db7c","#38d9a9","#4dabf7","#9775fa","#f783ac"];
+// positions on the tree, % of stage (x,y), top to bottom rows
+var pos=[[50,22],[37,38],[63,38],[28,55],[50,53],[72,55],[36,74],[64,74]];
+// order values so small ones are easy to reach at the bottom
+var order=[128,32,64,8,16,4,2,1];
+var targets=[24,25,31,100,200,255];
+var ti=0,on={},btns={};
+var stage=document.getElementById("stage"),sumEl=document.getElementById("sum"),
+    targetEl=document.getElementById("target"),diffEl=document.getElementById("diff"),
+    msgEl=document.getElementById("msg"),nextBtn=document.getElementById("next"),
+    starEl=document.getElementById("star");
+function total(){var s=0;values.forEach(function(v){if(on[v])s+=v;});return s;}
+function render(){
+  var s=total(),t=targets[ti];
+  sumEl.textContent=s;targetEl.textContent=t;
+  values.forEach(function(v){
+    var b=btns[v];if(!b)return;
+    if(on[v]){b.classList.add("on");b.style.background=colors[values.indexOf(v)];
+      b.style.boxShadow="0 0 22px "+colors[values.indexOf(v)]+", inset -8px -10px 14px rgba(0,0,0,.18)";}
+    else{b.classList.remove("on");b.style.background="#33506e";b.style.boxShadow="inset -8px -10px 14px rgba(0,0,0,.25),0 4px 10px rgba(0,0,0,.35)";}
+  });
+  if(s===t){
+    diffEl.textContent="ぴったり！";
+    msgEl.textContent=(ti===0?"🎉 12月24日の 24、できた！":ti===targets.length-1?"🎉 ぜんぶ点いた！255、完成！":"🎉 できた！");
+    starEl.classList.add("win");
+    nextBtn.style.display=(ti<targets.length-1)?"":"none";
+    if(ti===targets.length-1)nextBtn.style.display="none";
+  }else{
+    diffEl.textContent=s<t?("あと "+(t-s)):((s-t)+" 多い");
+    msgEl.textContent="";starEl.classList.remove("win");nextBtn.style.display="none";
+  }
+}
+order.forEach(function(v,i){
+  var b=document.createElement("button");
+  b.className="orn";b.textContent=v;b.setAttribute("aria-label",v+"のオーナメント");
+  b.style.left=pos[i][0]+"%";b.style.top=pos[i][1]+"%";
+  b.addEventListener("click",function(){on[v]=!on[v];render();});
+  stage.appendChild(b);btns[v]=b;
+});
+document.getElementById("clear").addEventListener("click",function(){on={};render();});
+nextBtn.addEventListener("click",function(){if(ti<targets.length-1){ti++;on={};render();}});
+var snow=document.getElementById("snow");
+for(var i=0;i<45;i++){var f=document.createElement("i");var sz=2+Math.random()*4;
+  f.style.width=sz+"px";f.style.height=sz+"px";f.style.left=(Math.random()*100)+"%";
+  f.style.animationDuration=(6+Math.random()*8)+"s";f.style.animationDelay=(-Math.random()*10)+"s";
+  f.style.opacity=.35+Math.random()*.6;snow.appendChild(f);}
+render();
+})();
+</script></body></html>
