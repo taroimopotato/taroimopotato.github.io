@@ -24,7 +24,7 @@
   .sp-main { flex: 1; min-height: 0; display: flex; gap: 12px; justify-content: center; align-items: flex-start; }
   .sp-board-wrap {
     position: relative;
-    width: min(62vw, calc(100vw - 154px), calc((100dvh - 178px) * 0.516), 320px);
+    width: min(62vw, calc(100vw - 154px), calc((100dvh - 228px) * 0.516), 320px);
     aspect-ratio: 320 / 620;
     border-radius: 14px;
     box-shadow: 0 10px 34px rgba(0,0,0,.5), inset 0 0 0 2px rgba(255,255,255,.08);
@@ -64,6 +64,10 @@
   .sp-controls { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }
   .sp-controls .sp-btn { height: 54px; font-size: 21px; padding: 0; }
   .sp-controls .sp-btn small { display: block; font-size: 10px; font-weight: 600; color: #bcb4e6; margin-top: -2px; }
+  .sp-softbar { display: flex; align-items: stretch; gap: 7px; }
+  .sp-softbar-label { font-size: 10.5px; color: #a79fd0; line-height: 1.35; display: flex; align-items: center; white-space: nowrap; }
+  .sp-softbar .sp-btn { flex: 1; height: 42px; font-size: 16px; padding: 0; }
+  .sp-softbar .sp-btn.active { background: #7a4fe0; border-color: #9a74f0; color: #fff; }
   .sp-help { text-align: center; font-size: 11.5px; color: #8f86bd; line-height: 1.5; }
   #sp-error {
     display: none; background: #5a1620; color: #ffd9de; border-radius: 8px;
@@ -78,7 +82,7 @@
     .sp-panel canvas { width: 46px; height: 80px; }
     .sp-btn { font-size: 12.5px; padding: 8px 4px; }
     .sp-help { display: none; }
-    .sp-board-wrap { width: min(64vw, calc(100vw - 122px), calc((100dvh - 168px) * 0.516), 320px); }
+    .sp-board-wrap { width: min(64vw, calc(100vw - 122px), calc((100dvh - 218px) * 0.516), 320px); }
   }
 </style>
 </head>
@@ -123,7 +127,15 @@
     <button class="sp-btn" id="sp-rotr" type="button" aria-label="右回転">↻<small>右回転</small></button>
     <button class="sp-btn" id="sp-drop" type="button" aria-label="落とす">⤓<small>落とす</small></button>
   </div>
-  <div class="sp-help">←→ 移動 ／ Z・X 回転 ／ Space・↓ 落とす ／ P 一時停止 ／ 数字キー3〜6 色数<br>盤面をドラッグで狙って、離すと落下。同じ色が4つ以上くっつくと消える。転がって集まれば連鎖！</div>
+  <div class="sp-softbar">
+    <span class="sp-softbar-label">表面張力<br>よわい→つよい</span>
+    <button class="sp-btn sp-soft-btn" id="sp-soft-1" type="button">1</button>
+    <button class="sp-btn sp-soft-btn" id="sp-soft-2" type="button">2</button>
+    <button class="sp-btn sp-soft-btn" id="sp-soft-3" type="button">3</button>
+    <button class="sp-btn sp-soft-btn" id="sp-soft-4" type="button">4</button>
+    <button class="sp-btn sp-soft-btn" id="sp-soft-5" type="button">5</button>
+  </div>
+  <div class="sp-help">←→ 移動 ／ Z・X 回転 ／ Space・↓ 落とす ／ P 一時停止 ／ 数字キー3〜6 色数<br>ぷよはゆっくり自動で落ちてくる。盤面ドラッグで移動、離すと落下。同じ色は表面張力で引き合って丸く集まり、4つ以上くっつくと消える！</div>
 </div>
 <script>window.SOFT_PUYO_WIDGET = false;</script>
 <script>
@@ -159,20 +171,27 @@
 
   var bodies, particles, queue, aim, score, best, maxChain;
   var colorCount = 4;
+  var tension = 3; // 表面張力 1=よわい .. 5=つよい
+  function tensionFactor() { return (tension - 1) / 4; } // 0..1
   var state = 'ready'; // aiming | settling | paused | over
   var pausedFrom = 'aiming';
   var chain = 0, settleTimer = 0, settleElapsed = 0, statusTimer = 0, lastTs = 0, timeNow = 0;
+  var pairsPlaced = 0;
 
   function loadBest() {
     if (window.SOFT_PUYO_WIDGET) {
       try {
         if (window.hatchWidget && window.hatchWidget.getState) {
-          var got = window.hatchWidget.getState({ best: 0, colors: 4 });
+          var got = window.hatchWidget.getState({ best: 0, colors: 4, tension: 3 });
           var apply = function (v) {
             if (!v) return;
             if (typeof v.best === 'number' && v.best > (best || 0)) {
               best = v.best;
               els.best.textContent = best.toLocaleString('ja-JP');
+            }
+            if (typeof v.tension === 'number' && v.tension >= 1 && v.tension <= 5) {
+              tension = v.tension;
+              updateTensionButtons();
             }
             if (typeof v.colors === 'number' && v.colors >= 3 && v.colors <= 6 && v.colors !== colorCount) {
               colorCount = v.colors;
@@ -188,19 +207,22 @@
     try {
       var savedColors = parseInt(localStorage.getItem('soft-puyo-colors') || '4', 10);
       if (savedColors >= 3 && savedColors <= 6) colorCount = savedColors;
+      var savedTension = parseInt(localStorage.getItem('soft-puyo-tension') || '3', 10);
+      if (savedTension >= 1 && savedTension <= 5) tension = savedTension;
       return parseInt(localStorage.getItem('soft-puyo-best') || '0', 10) || 0;
     } catch (e) { return 0; }
   }
   function saveBest() {
     if (window.SOFT_PUYO_WIDGET) {
       try {
-        if (window.hatchWidget && window.hatchWidget.setState) window.hatchWidget.setState({ best: best, colors: colorCount });
+        if (window.hatchWidget && window.hatchWidget.setState) window.hatchWidget.setState({ best: best, colors: colorCount, tension: tension });
       } catch (e) { /* ignore */ }
       return;
     }
     try {
       localStorage.setItem('soft-puyo-best', String(best));
       localStorage.setItem('soft-puyo-colors', String(colorCount));
+      localStorage.setItem('soft-puyo-tension', String(tension));
     } catch (e) { /* ignore */ }
   }
   best = 0;
@@ -259,6 +281,7 @@
       bodies.push(b);
     });
     aim = null;
+    pairsPlaced++;
     state = 'settling';
     settleTimer = 0;
     settleElapsed = 0;
@@ -268,6 +291,32 @@
   // ---- 物理（位置ベースの円同士の衝突） ----
   function physicsStep(dt) {
     var i, j, b;
+    // 表面張力：同色同士は少し離れていても引き合い、丸く集まろうとする
+    var cohesion = 150 + tensionFactor() * 1750;
+    var cohesionRange = R * 3.2;
+    for (i = 0; i < bodies.length; i++) {
+      for (j = i + 1; j < bodies.length; j++) {
+        var ca = bodies[i], cb = bodies[j];
+        if (ca.color !== cb.color) {
+          // 別色の界面は反発して、混ざらずに押し合う
+          var ddx = cb.x - ca.x, ddy = cb.y - ca.y;
+          var ddist = Math.sqrt(ddx * ddx + ddy * ddy);
+          var interfaceRange = R * 2.15;
+          if (ddist > 0 && ddist < interfaceRange) {
+            var push = (50 + tensionFactor() * 320) * (1 - ddist / interfaceRange) * dt / ddist;
+            ca.vx -= ddx * push; ca.vy -= ddy * push;
+            cb.vx += ddx * push; cb.vy += ddy * push;
+          }
+          continue;
+        }
+        var cdx = cb.x - ca.x, cdy = cb.y - ca.y;
+        var cdist = Math.sqrt(cdx * cdx + cdy * cdy);
+        if (cdist < R * 1.15 || cdist > cohesionRange || cdist === 0) continue;
+        var pull = cohesion * (1 - cdist / cohesionRange) * dt / cdist;
+        ca.vx += cdx * pull; ca.vy += cdy * pull;
+        cb.vx -= cdx * pull; cb.vy -= cdy * pull;
+      }
+    }
     for (i = 0; i < bodies.length; i++) {
       b = bodies[i];
       b.vy += GRAVITY * dt;
@@ -284,7 +333,7 @@
         if (b.y > H - R) {
           b.y = H - R;
           if (b.vy > 0) { hitSquash(b, Math.PI / 2, b.vy); b.vy = b.vy > 260 ? -b.vy * 0.22 : 0; }
-          b.vx *= 0.86; // 床の摩擦
+          b.vx *= 0.76 + tensionFactor() * 0.16; // 床の摩擦（張力が弱いほど粘って広がる）
         }
         if (b.y < R) { b.y = R; if (b.vy < 0) b.vy = 0; }
       }
@@ -292,17 +341,21 @@
         for (j = i + 1; j < bodies.length; j++) {
           var a = bodies[i], c = bodies[j];
           var dx = c.x - a.x, dy = c.y - a.y;
-          var distSq = dx * dx + dy * dy, minDist = R * 2;
+          // 同色は表面張力で融合し、平衡距離が短くなる（別色は直径ぶん離れる）
+          var minDist = R * 2 * (a.color === c.color ? 1 - tensionFactor() * 0.20 : 1.0);
+          var distSq = dx * dx + dy * dy;
           if (distSq >= minDist * minDist || distSq === 0) continue;
           var dist = Math.sqrt(distSq);
           var nx = dx / dist, ny = dy / dist;
-          var overlap = (minDist - dist) / 2;
+          // 同色は表面張力で融合してめり込みを許し、別色は界面でしっかり押し合う
+          var overlap = (minDist - dist) / 2 * (a.color === c.color ? 1 - tensionFactor() * 0.45 : 1.0);
           a.x -= nx * overlap; a.y -= ny * overlap;
           c.x += nx * overlap; c.y += ny * overlap;
           var rvx = c.vx - a.vx, rvy = c.vy - a.vy;
           var rel = rvx * nx + rvy * ny;
           if (rel < 0) {
-            var impulse = -rel * 0.62; // 反発は弱め（柔らかい）
+            var impulse = -rel * (0.42 + tensionFactor() * 0.42) *
+              (a.color === c.color ? 1 - tensionFactor() * 0.75 : 1.0); // 同色は融合して跳ね返らない
             a.vx -= nx * impulse; a.vy -= ny * impulse;
             c.vx += nx * impulse; c.vy += ny * impulse;
             // 接線方向の摩擦で転がりを抑える
@@ -318,14 +371,23 @@
         }
       }
     }
+    // ほぼ止まったぷよは眠らせて、微振動で静止判定が先送りされないようにする
+    for (i = 0; i < bodies.length; i++) {
+      b = bodies[i];
+      var spd = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+      if (spd < 26 && b.y > H - R - 4) { b.vx *= 0.6; if (Math.abs(b.vy) < 26) b.vy = 0; }
+      else if (spd < 14) { b.vx *= 0.8; b.vy *= 0.8; }
+    }
     // 潰れのバネ（ぷるぷる）
     for (i = 0; i < bodies.length; i++) {
       b = bodies[i];
-      var acc = -b.squash * 260 - b.squashV * 14;
+      var sf = tensionFactor();
+      var acc = -b.squash * (170 + sf * 340) - b.squashV * (7 + sf * 11); // 張力が強いほど速く丸に戻る
       b.squashV += acc * dt;
       b.squash += b.squashV * dt;
-      if (b.squash > 0.42) b.squash = 0.42;
-      if (b.squash < -0.25) b.squash = -0.25;
+      var squashCap = 0.68 - tensionFactor() * 0.30;
+      if (b.squash > squashCap) b.squash = squashCap;
+      if (b.squash < -squashCap * 0.65) b.squash = -squashCap * 0.65;
     }
     // パーティクル
     for (i = particles.length - 1; i >= 0; i--) {
@@ -338,7 +400,7 @@
     }
   }
   function hitSquash(b, angle, speed) {
-    var amount = Math.min(0.38, speed / 2400);
+    var amount = Math.min(0.68 - tensionFactor() * 0.30, speed / 2400 * (1.35 - tensionFactor() * 0.75));
     if (amount > b.squash) {
       b.squash = amount;
       b.squashAngle = angle;
@@ -440,13 +502,31 @@
     if (state === 'settling') {
       physicsStep(dt);
       settleElapsed += dt;
-      if (maxSpeed() < 34) settleTimer += dt; else settleTimer = 0;
-      if (settleTimer > 0.32 || settleElapsed > 4.5) {
+      var avgSpeed = 0;
+      bodies.forEach(function (b) { avgSpeed += Math.sqrt(b.vx * b.vx + b.vy * b.vy); });
+      avgSpeed = bodies.length ? avgSpeed / bodies.length : 0;
+      if (maxSpeed() < 85 && avgSpeed < 30) settleTimer += dt; else settleTimer = 0;
+      if (settleTimer > 0.28 || settleElapsed > 2.4) {
         settleTimer = 0;
         settleElapsed = 0;
         evaluate();
       }
-    } else if (state === 'aiming' || state === 'over') {
+    } else if (state === 'aiming') {
+      physicsStep(dt);
+      if (aim) {
+        // ゆっくり自動落下（置くほど少しずつ速くなる）
+        aim.y += Math.min(88, 30 + pairsPlaced * 0.8) * dt;
+        var pos = aimPositions();
+        var landed = pos.some(function (pp) {
+          if (pp.y + R >= H - 2) return true;
+          return bodies.some(function (b) {
+            var dx = b.x - pp.x, dy = b.y - pp.y;
+            return dx * dx + dy * dy < (R * 2 - 3) * (R * 2 - 3);
+          });
+        });
+        if (landed) dropAim();
+      }
+    } else if (state === 'over') {
       physicsStep(dt);
     }
   }
@@ -506,63 +586,225 @@
     reset();
     showStatus(n + '色でスタート');
   }
+  function updateTensionButtons() {
+    [1,2,3,4,5].forEach(function (n) {
+      var el = $('sp-soft-' + n);
+      if (el) el.classList[n === tension ? 'add' : 'remove']('active');
+    });
+  }
+  function setTension(n) {
+    if (n < 1 || n > 5) { updateTensionButtons(); return; }
+    tension = n;
+    updateTensionButtons();
+    saveBest();
+    draw();
+  }
   function reset() {
     bodies = [];
     particles = [];
     queue = [];
-    score = 0; maxChain = 0; chain = 0;
+    score = 0; maxChain = 0; chain = 0; pairsPlaced = 0;
     settleTimer = 0; settleElapsed = 0;
     els.overlay.classList.remove('show');
     els.pauseBtn.textContent = '⏸ 一時停止';
     els.status.textContent = '';
     updateColorButtons();
+    updateTensionButtons();
     spawnAim();
     updateHud();
     draw();
   }
 
   // ---- 描画 ----
-  function drawPuyo(ctx, x, y, r, colorKey, squash, squashAngle, ghost) {
+  function drawPuyo(ctx, x, y, r, colorKey, squash, squashAngle, ghost, sag, wobblePhase) {
     var col = COLORS[colorKey];
+    var sf = tensionFactor();
     ctx.save();
     if (ghost) ctx.globalAlpha = 0.3;
     ctx.translate(x, y);
-    if (squash) ctx.rotate(squashAngle);
-    var sx = 1 + (squash || 0) * 0.75;
-    var sy = 1 - (squash || 0);
-    ctx.scale(sx, sy);
-    if (squash) ctx.rotate(-squashAngle);
-    var grad = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.2, 0, 0, r * 1.15);
+    // スライム状の輪郭：衝突方向に潰れて横に膨らみ、表面が波打つ
+    var wobbleAmp = ghost ? 0 : (0.058 - sf * 0.046); // 張力が強いほど真円に近い
+    var phase = (wobblePhase || 0) + timeNow * (2.2 + sf * 1.6);
+    ctx.beginPath();
+    var SEG = 30;
+    for (var i = 0; i <= SEG; i++) {
+      var t = i / SEG * Math.PI * 2;
+      var u = Math.cos(t - (squashAngle || 0));
+      var rr = r * (1 - squash * 0.85 * u * u + squash * 0.5 * (1 - u * u));
+      rr *= 1 + wobbleAmp * Math.sin(3 * t + phase) + wobbleAmp * 0.6 * Math.sin(5 * t - phase * 1.3);
+      var px = Math.cos(t) * rr;
+      var py = Math.sin(t) * rr;
+      // 重みで下側が平らに広がる（sag: 0..1）
+      if (sag) {
+        if (py > 0) py *= 1 - sag * 0.30;
+        px *= 1 + sag * 0.20;
+      }
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    var grad = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.2, 0, 0, r * 1.2);
     grad.addColorStop(0, col.light);
     grad.addColorStop(0.55, col.main);
     grad.addColorStop(1, col.dark);
     ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.22)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
+    // ハイライト（ゼリーっぽい艶）
     if (!ghost) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.38, -r * 0.52, r * 0.20, r * 0.11, -0.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (!ghost) {
+      var faceY = (sag || 0) * r * 0.10 + squash * r * 0.12;
       ctx.fillStyle = '#fff';
       [-0.34, 0.34].forEach(function (off) {
         ctx.beginPath();
-        ctx.ellipse(off * r, -r * 0.12, r * 0.21, r * 0.27, 0, 0, Math.PI * 2);
+        ctx.ellipse(off * r * (1 + (sag || 0) * 0.15), -r * 0.12 + faceY, r * 0.21, r * 0.27 * (1 - squash * 0.4), 0, 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.fillStyle = '#22223a';
       [-0.34, 0.34].forEach(function (off) {
         ctx.beginPath();
-        ctx.arc(off * r, -r * 0.08, r * 0.105, 0, Math.PI * 2);
+        ctx.arc(off * r * (1 + (sag || 0) * 0.15), -r * 0.08 + faceY, r * 0.105, 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.strokeStyle = 'rgba(34,34,58,0.75)';
       ctx.lineWidth = Math.max(1.5, r * 0.07);
       ctx.beginPath();
-      ctx.arc(0, r * 0.18, r * 0.22, Math.PI * 0.15, Math.PI * 0.85);
+      ctx.arc(0, r * 0.18 + faceY, r * 0.22, Math.PI * 0.15, Math.PI * 0.85);
       ctx.stroke();
     }
     ctx.restore();
+  }
+  // 同色でくっついた塊（見た目は1つのスライムになる単位）
+  function computeClusters(list) {
+    var seen = list.map(function () { return false; });
+    var clusters = [];
+    var touchDist = R * 2.2;
+    for (var i = 0; i < list.length; i++) {
+      if (seen[i]) continue;
+      var stack = [i], group = [];
+      seen[i] = true;
+      while (stack.length) {
+        var cur = stack.pop();
+        group.push(list[cur]);
+        for (var j = 0; j < list.length; j++) {
+          if (seen[j] || list[j].color !== list[cur].color) continue;
+          var dx = list[j].x - list[cur].x, dy = list[j].y - list[cur].y;
+          if (dx * dx + dy * dy <= touchDist * touchDist) {
+            seen[j] = true;
+            stack.push(j);
+          }
+        }
+      }
+      clusters.push(group);
+    }
+    return clusters;
+  }
+  function drawFace(ctx, x, y, r, squash) {
+    ctx.fillStyle = '#fff';
+    [-0.34, 0.34].forEach(function (off) {
+      ctx.beginPath();
+      ctx.ellipse(x + off * r, y - r * 0.12, r * 0.21, r * 0.27 * (1 - (squash || 0) * 0.4), 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.fillStyle = '#22223a';
+    [-0.34, 0.34].forEach(function (off) {
+      ctx.beginPath();
+      ctx.arc(x + off * r, y - r * 0.08, r * 0.105, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.strokeStyle = 'rgba(34,34,58,0.75)';
+    ctx.lineWidth = Math.max(1.5, r * 0.07);
+    ctx.beginPath();
+    ctx.arc(x, y + r * 0.18, r * 0.22, Math.PI * 0.15, Math.PI * 0.85);
+    ctx.stroke();
+  }
+  // メタボール場の等値面をマーチングスクエアで描く：粒の境界が消えて外形だけが滑らかにつながる
+  function drawCluster(ctx, group) {
+    var col = COLORS[group[0].color];
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var cx = 0, cy = 0, squashSum = 0;
+    group.forEach(function (b) {
+      minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.x);
+      minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.y);
+      cx += b.x; cy += b.y;
+      squashSum += b.squash || 0;
+    });
+    cx /= group.length; cy /= group.length;
+    var pad = R * 1.7;
+    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+    var sigma = R * (0.74 + tensionFactor() * 0.14); // 張力が強いほど太く融合
+    var threshold = 1 / (1 + Math.pow(R / sigma, 4));
+    var step = 5;
+    var cols = Math.ceil((maxX - minX) / step);
+    var rows = Math.ceil((maxY - minY) / step);
+    var field = new Float32Array((cols + 1) * (rows + 1));
+    for (var gy = 0; gy <= rows; gy++) {
+      for (var gx = 0; gx <= cols; gx++) {
+        var px = minX + gx * step, py = minY + gy * step;
+        var f = 0;
+        for (var k = 0; k < group.length; k++) {
+          var b = group[k];
+          var dx = px - b.x, dy = py - b.y;
+          var q = (dx * dx + dy * dy) / (sigma * sigma);
+          f += 1 / (1 + q * q);
+        }
+        field[gy * (cols + 1) + gx] = f;
+      }
+    }
+    var grad = ctx.createRadialGradient(cx - R * 0.4, cy - R * 0.6, R * 0.3, cx, cy,
+                                         Math.max(maxX - minX, maxY - minY) * 0.62);
+    grad.addColorStop(0, col.light);
+    grad.addColorStop(0.55, col.main);
+    grad.addColorStop(1, col.dark);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    for (var cyi = 0; cyi < rows; cyi++) {
+      for (var cxi = 0; cxi < cols; cxi++) {
+        var x0 = minX + cxi * step, y0 = minY + cyi * step;
+        var corners = [
+          { x: x0, y: y0, v: field[cyi * (cols + 1) + cxi] },
+          { x: x0 + step, y: y0, v: field[cyi * (cols + 1) + cxi + 1] },
+          { x: x0 + step, y: y0 + step, v: field[(cyi + 1) * (cols + 1) + cxi + 1] },
+          { x: x0, y: y0 + step, v: field[(cyi + 1) * (cols + 1) + cxi] }
+        ];
+        var poly = [];
+        for (var ci = 0; ci < 4; ci++) {
+          var cur = corners[ci], nxt = corners[(ci + 1) % 4];
+          if (cur.v >= threshold) poly.push(cur);
+          if ((cur.v >= threshold) !== (nxt.v >= threshold)) {
+            var t = (threshold - cur.v) / (nxt.v - cur.v);
+            poly.push({ x: cur.x + (nxt.x - cur.x) * t, y: cur.y + (nxt.y - cur.y) * t });
+          }
+        }
+        if (poly.length >= 3) {
+          ctx.moveTo(poly[0].x, poly[0].y);
+          for (var pi = 1; pi < poly.length; pi++) ctx.lineTo(poly[pi].x, poly[pi].y);
+          ctx.closePath();
+        }
+      }
+    }
+    ctx.fill();
+    // 艶ハイライト（塊の左上）
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(minX + pad + (maxX - minX - pad * 2) * 0.28, minY + pad * 0.72,
+                R * 0.34, R * 0.16, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // 顔は塊に1つ（重心、大きさは粒数で少し大きく）
+    var faceR = R * Math.min(1.55, 0.92 + group.length * 0.14);
+    drawFace(ctx, cx, cy, faceR, squashSum / group.length);
   }
   function draw() {
     bctx.clearRect(0, 0, W, H);
@@ -580,26 +822,26 @@
     bctx.lineTo(W, DEAD_Y - R);
     bctx.stroke();
     bctx.setLineDash([]);
-    // 同色でくっついたぷよ同士の橋（柔らかく融合して見える）
-    var touchDist = R * 2 * 1.12;
-    for (var i = 0; i < bodies.length; i++) {
-      for (var j = i + 1; j < bodies.length; j++) {
-        var a = bodies[i], c = bodies[j];
-        if (a.color !== c.color) continue;
-        var dx = c.x - a.x, dy = c.y - a.y;
-        if (dx * dx + dy * dy > touchDist * touchDist) continue;
-        bctx.strokeStyle = COLORS[a.color].main;
-        bctx.lineWidth = R * 1.25;
-        bctx.lineCap = 'round';
-        bctx.beginPath();
-        bctx.moveTo(a.x, a.y);
-        bctx.lineTo(c.x, c.y);
-        bctx.stroke();
+    // 同色でくっついた塊は外形を滑らかにつないで1つのスライムとして描く
+    computeClusters(bodies).forEach(function (group) {
+      if (group.length === 1) {
+        var b = group[0];
+        var idle = Math.sin(timeNow * 2.4 + b.wobble) * (0.036 - tensionFactor() * 0.028);
+        var load = 0;
+        bodies.forEach(function (o) {
+          if (o === b) return;
+          var dx = o.x - b.x, dy = o.y - b.y;
+          if (dy < -R * 0.4 && dx * dx + dy * dy < (R * 2.15) * (R * 2.15)) load++;
+        });
+        var speed = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+        var sag = 0;
+        if (speed < 160) {
+          sag = Math.min(1, load * 0.45 + (b.y > H - R - 3 ? 0.55 : 0)) * (1.15 - tensionFactor() * 0.80);
+        }
+        drawPuyo(bctx, b.x, b.y, R, b.color, b.squash + idle, b.squashAngle, false, sag, b.wobble);
+      } else {
+        drawCluster(bctx, group);
       }
-    }
-    bodies.forEach(function (b) {
-      var idle = Math.sin(timeNow * 2.4 + b.wobble) * 0.012;
-      drawPuyo(bctx, b.x, b.y, R, b.color, b.squash + idle, b.squashAngle, false);
     });
     particles.forEach(function (p) {
       bctx.save();
@@ -624,9 +866,15 @@
       });
       bctx.setLineDash([]);
       var bob = Math.sin(timeNow * 3) * 2;
-      pos.forEach(function (p) {
-        drawPuyo(bctx, p.x, p.y + bob, R, p.color, Math.sin(timeNow * 3) * 0.03, Math.PI / 2, false);
-      });
+      if (pos[0].color === pos[1].color) {
+        drawCluster(bctx, pos.map(function (p) {
+          return { x: p.x, y: p.y + bob, color: p.color, squash: 0, wobble: 0 };
+        }));
+      } else {
+        pos.forEach(function (p) {
+          drawPuyo(bctx, p.x, p.y + bob, R, p.color, Math.sin(timeNow * 3) * (0.07 - tensionFactor() * 0.05), Math.PI / 2, false, 0, p.x);
+        });
+      }
     }
     drawNext();
   }
@@ -699,6 +947,9 @@
   [3,4,5,6].forEach(function (n) {
     $('sp-colors-' + n).addEventListener('click', function () { setColorCount(n); this.blur(); });
   });
+  [1,2,3,4,5].forEach(function (n) {
+    $('sp-soft-' + n).addEventListener('click', function () { setTension(n); this.blur(); });
+  });
   els.pauseBtn.addEventListener('click', function () { setPaused(state !== 'paused'); els.pauseBtn.blur(); });
   $('sp-restart').addEventListener('click', function () { reset(); this.blur(); });
   els.overlayBtn.addEventListener('click', function () {
@@ -744,11 +995,12 @@
       snapshot: function () {
         return {
           state: state, score: score, maxChain: maxChain, chain: chain,
-          colorCount: colorCount,
-          aim: aim ? { x: aim.x, angle: aim.angle, pair: aim.pair.slice() } : null,
+          colorCount: colorCount, tension: tension,
+          aim: aim ? { x: aim.x, y: Math.round(aim.y), angle: aim.angle, pair: aim.pair.slice() } : null,
           bodies: bodies.map(function (b) {
             return { x: Math.round(b.x), y: Math.round(b.y), color: b.color,
-                     speed: Math.round(Math.sqrt(b.vx * b.vx + b.vy * b.vy)) };
+                     speed: Math.round(Math.sqrt(b.vx * b.vx + b.vy * b.vy)),
+                     squash: Math.round(b.squash * 1000) / 1000 };
           })
         };
       },
@@ -767,8 +1019,11 @@
         draw();
       },
       moveAim: moveAim, rotateAim: rotateAim, dropAim: dropAim,
-      reset: reset, setPaused: setPaused, setColorCount: setColorCount,
-      queueColors: function () { refillQueue(); return queue.flat(); }
+      reset: reset, setPaused: setPaused, setColorCount: setColorCount, setTension: setTension,
+      queueColors: function () { refillQueue(); return queue.flat(); },
+      clusters: function () {
+        return computeClusters(bodies).map(function (g) { return g.length; }).sort(function (a, b) { return b - a; });
+      }
     };
   }
 
