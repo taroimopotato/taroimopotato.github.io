@@ -176,6 +176,7 @@
   var state = 'ready'; // aiming | settling | paused | over
   var pausedFrom = 'aiming';
   var chain = 0, settleTimer = 0, settleElapsed = 0, statusTimer = 0, lastTs = 0, timeNow = 0;
+  var evalCooldown = 0;
   var pairsPlaced = 0;
 
   function loadBest() {
@@ -420,7 +421,7 @@
   function findGroups() {
     var seen = bodies.map(function () { return false; });
     var groups = [];
-    var touchDist = R * 2 * 1.12;
+    var touchDist = R * 2.3; // 見た目で融合する距離（2.2R）より少し広く取る
     for (var i = 0; i < bodies.length; i++) {
       if (seen[i]) continue;
       var stack = [i], group = [];
@@ -444,10 +445,14 @@
   function evaluate() {
     var groups = findGroups();
     if (groups.length === 0) {
-      var stacked = bodies.some(function (b) { return b.y < DEAD_Y; });
-      if (stacked) { gameOver(); return; }
-      spawnAim();
-      draw();
+      if (state === 'settling') {
+        var stacked = bodies.some(function (b) { return b.y < DEAD_Y; });
+        if (stacked) { gameOver(); return; }
+        spawnAim();
+        draw();
+      } else {
+        evalCooldown = 0.35; // 狙っている間も定期的に消去判定する
+      }
       return;
     }
     chain++;
@@ -482,6 +487,7 @@
     updateHud();
     settleTimer = 0;
     settleElapsed = 0;
+    evalCooldown = 0;
     draw();
   }
   function spawnParticles(b) {
@@ -499,21 +505,25 @@
   }
   function step(dt) {
     timeNow += dt;
-    if (state === 'settling') {
+    if (state === 'settling' || state === 'aiming') {
       physicsStep(dt);
-      settleElapsed += dt;
-      var avgSpeed = 0;
-      bodies.forEach(function (b) { avgSpeed += Math.sqrt(b.vx * b.vx + b.vy * b.vy); });
-      avgSpeed = bodies.length ? avgSpeed / bodies.length : 0;
-      if (maxSpeed() < 85 && avgSpeed < 30) settleTimer += dt; else settleTimer = 0;
-      if (settleTimer > 0.28 || settleElapsed > 2.4) {
-        settleTimer = 0;
-        settleElapsed = 0;
-        evaluate();
+      if (state === 'settling') settleElapsed += dt;
+      // 落とした直後だけでなく、狙っている間に崩れて・引き合って
+      // 4つ集まった場合も消えるよう、常時判定する
+      if (bodies.length > 0) {
+        var avgSpeed = 0;
+        bodies.forEach(function (b) { avgSpeed += Math.sqrt(b.vx * b.vx + b.vy * b.vy); });
+        avgSpeed /= bodies.length;
+        if (maxSpeed() < 85 && avgSpeed < 30) settleTimer += dt; else settleTimer = 0;
+        evalCooldown -= dt;
+        if ((settleTimer > 0.28 && evalCooldown <= 0) ||
+            (state === 'settling' && settleElapsed > 2.4)) {
+          settleTimer = 0;
+          settleElapsed = 0;
+          evaluate();
+        }
       }
-    } else if (state === 'aiming') {
-      physicsStep(dt);
-      if (aim) {
+      if (state === 'aiming' && aim) {
         // ゆっくり自動落下（置くほど少しずつ速くなる）
         aim.y += Math.min(88, 30 + pairsPlaced * 0.8) * dt;
         var pos = aimPositions();
@@ -1004,10 +1014,12 @@
           })
         };
       },
-      scenario: function (list) {
+      scenario: function (list, keepAim) {
         reset();
-        aim = null;
-        state = 'settling';
+        if (!keepAim) {
+          aim = null;
+          state = 'settling';
+        }
         settleTimer = 0; settleElapsed = 0; chain = 0;
         bodies = list.map(function (item) { return makeBody(item[0], item[1], item[2]); });
         draw();
