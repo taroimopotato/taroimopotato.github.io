@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ロケット着陸</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: radial-gradient(120% 100% at 50% 0%, #1d2a4d 0%, #141c30 55%, #0a0f1c 100%);
+    color: #eef2ff; min-height: 100dvh; overscroll-behavior: none;
+  }
+  .rk-wrap { max-width: 680px; margin: 0 auto; padding: 10px 10px 12px;
+    display: flex; flex-direction: column; gap: 8px; }
+  .rk-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .rk-title { font-size: 20px; font-weight: 800; }
+  .rk-build { font-size: 11px; color: #93a4c8; white-space: nowrap; }
+  .rk-board-wrap { position: relative; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 10px 34px rgba(0,0,0,.5), inset 0 0 0 2px rgba(255,255,255,.08);
+    background: #0a1020; touch-action: none; }
+  #rk-board { display: block; width: 100%; height: auto; aspect-ratio: 640 / 520; }
+  .rk-row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+  .rk-btn { appearance: none; border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.09); color: #eef2ff; border-radius: 10px;
+    padding: 12px 10px; font-size: 15px; font-weight: 700; cursor: pointer;
+    touch-action: none; user-select: none; flex: 1; min-width: 80px; }
+  .rk-btn.on, .rk-btn:active { background: rgba(255,255,255,.26); }
+  .rk-btn.thrust { background: rgba(245,150,66,.30); flex: 1.4; }
+  .rk-btn.stage.on { background: rgba(90,160,255,.45); }
+  .rk-status { min-height: 22px; font-size: 14px; color: #c8d4ef; font-weight: 700; }
+  .rk-help { font-size: 11.5px; color: #7f8fba; line-height: 1.55; }
+  #rk-error { display: none; background: #5a1620; color: #ffd9de; border-radius: 8px;
+    padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<div class="rk-wrap">
+  <div class="rk-head">
+    <div class="rk-title">ロケット着陸</div>
+    <div class="rk-build">2026-12-27版</div>
+  </div>
+  <div id="rk-error"></div>
+  <div class="rk-board-wrap">
+    <canvas id="rk-board" width="640" height="520" tabindex="0" aria-label="ゲーム画面（クリックしてから矢印キーで操作）"></canvas>
+  </div>
+  <div class="rk-status" id="rk-status"></div>
+  <div class="rk-row">
+    <button class="rk-btn" id="rk-left" type="button">← 左回転</button>
+    <button class="rk-btn thrust" id="rk-thrust" type="button">↑ 噴射</button>
+    <button class="rk-btn" id="rk-right" type="button">右回転 →</button>
+    <button class="rk-btn" id="rk-reset" type="button">↺ やり直し</button>
+  </div>
+  <div class="rk-row">
+    <button class="rk-btn stage" id="rk-stage-0" type="button">🌕 月（重力小）</button>
+    <button class="rk-btn stage" id="rk-stage-1" type="button">🌍 地球</button>
+    <button class="rk-btn stage" id="rk-stage-2" type="button">🪐 風あり</button>
+  </div>
+  <div class="rk-help">操作は ← 左回転、→ 右回転、↑ 噴射（Spaceでも噴射）。キーが効かないときは画面を一度クリックしてから。スマホはボタン長押し。
+  着陸台の上に、傾き12°以内・横速度と降下速度を小さくして降りると成功。
+  燃料が残っているほど、そっと降りるほど高得点。傾いたまま噴射すると横に加速するので、姿勢と推力の連動が勝負どころ。</div>
+</div>
+<script>window.ROCKET_WIDGET = false;</script>
+<script>
+(function () {
+  'use strict';
+  var W = 640, H = 520;
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('rk-board'), ctx = canvas.getContext('2d');
+  var els = { status: $('rk-status'), error: $('rk-error') };
+  window.addEventListener('error', function (e) {
+    els.error.style.display = 'block';
+    els.error.textContent = 'エラー: ' + (e.message || e.type);
+  });
+
+  var STAGES = [
+    { name: '月', gravity: 55, wind: 0, fuel: 100, startX: 150, startVx: 38, padX: 430 },
+    { name: '地球', gravity: 105, wind: 0, fuel: 100, startX: 120, startVx: 55, padX: 450 },
+    { name: '風あり', gravity: 105, wind: 16, fuel: 115, startX: 110, startVx: 45, padX: 470 }
+  ];
+  var stageIndex = 0;
+  var rocket = null;
+  var input = { left: false, right: false, thrust: false };
+  var particles = [];
+  var state = 'flying'; // flying | landed | crashed
+  var score = 0, best = 0;
+  var message = '';
+  var lastTs = 0, timeNow = 0;
+  var stars = [];
+  for (var si = 0; si < 90; si++) {
+    stars.push({ x: Math.random() * W, y: Math.random() * 380, r: Math.random() * 1.6 + 0.4 });
+  }
+
+  function stage() { return STAGES[stageIndex]; }
+  function padHalf() { return 46; }
+  function groundY(x) {
+    var padX = stage().padX;
+    if (Math.abs(x - padX) <= padHalf()) return 472;
+    // なだらかな丘（着陸台の周りは平らに寄せる）
+    var base = 486 - 26 * Math.exp(-Math.pow((x - 150) / 130, 2))
+                    - 18 * Math.exp(-Math.pow((x - 560) / 110, 2))
+                    + 6 * Math.sin(x / 57);
+    var blend = Math.min(1, Math.max(0, (Math.abs(x - padX) - padHalf()) / 70));
+    return 472 + (base - 472) * blend;
+  }
+  function reset(idx) {
+    if (typeof idx === 'number') stageIndex = idx;
+    var st = stage();
+    rocket = {
+      x: st.startX, y: 84, vx: st.startVx, vy: 6,
+      angle: 0, angVel: 0, fuel: st.fuel, thrusting: false
+    };
+    particles = [];
+    state = 'flying';
+    score = 0;
+    message = st.name + '：着陸台を目指して降りよう';
+    [0, 1, 2].forEach(function (i) {
+      var btn = $('rk-stage-' + i);
+      if (btn && btn.classList) btn.classList.toggle('on', i === stageIndex);
+    });
+    updateStatus();
+    draw();
+  }
+  function updateStatus() {
+    els.status.textContent = message +
+      (best > 0 ? '　ベスト ' + best + '点' : '');
+  }
+  function explode() {
+    for (var i = 0; i < 70; i++) {
+      var a = Math.random() * Math.PI * 2;
+      var sp = 30 + Math.random() * 170;
+      particles.push({
+        x: rocket.x, y: rocket.y,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40,
+        life: 0.7 + Math.random() * 0.9,
+        color: ['#ffd166', '#f4842c', '#ef5b6a', '#c8d4ef'][i % 4]
+      });
+    }
+  }
+  function landOrCrash() {
+    var st = stage();
+    var onPad = Math.abs(rocket.x - st.padX) <= padHalf() - 8;
+    var angleDeg = Math.abs(rocket.angle * 180 / Math.PI);
+    var soft = Math.abs(rocket.vx) <= 20 && rocket.vy <= 30;
+    var upright = angleDeg <= 12;
+    if (onPad && soft && upright) {
+      state = 'landed';
+      score = Math.round(400 + rocket.fuel * 6 +
+        Math.max(0, 200 - Math.abs(rocket.vx) * 4 - rocket.vy * 3) +
+        Math.max(0, 100 - angleDeg * 6));
+      if (score > best) best = score;
+      message = '着陸成功！ ' + score + '点（燃料残り ' + Math.round(rocket.fuel) + '）';
+    } else {
+      state = 'crashed';
+      explode();
+      var reason = !onPad ? '着陸台の外だった'
+        : !upright ? '傾きすぎていた（' + Math.round(angleDeg) + '°）'
+        : '速すぎた（横 ' + Math.round(Math.abs(rocket.vx)) +
+          '・降下 ' + Math.round(rocket.vy) + '）';
+      message = '墜落… ' + reason;
+    }
+    rocket.thrusting = false;
+    updateStatus();
+  }
+  function step(dt) {
+    timeNow += dt;
+    // 粒子
+    particles = particles.filter(function (p) {
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 130 * dt;
+      return p.life > 0;
+    });
+    if (state !== 'flying') return;
+    var st = stage();
+    var sub = 4;
+    var sdt = dt / sub;
+    for (var i = 0; i < sub; i++) {
+      if (state !== 'flying') break;
+      // 姿勢回転（RCSトルク＋角速度の減衰）
+      var torque = 0;
+      if (input.left) torque -= 2.6;
+      if (input.right) torque += 2.6;
+      rocket.angVel += torque * sdt;
+      rocket.angVel *= Math.pow(0.35, sdt);
+      rocket.angle += rocket.angVel * sdt;
+      // 推力
+      rocket.thrusting = input.thrust && rocket.fuel > 0;
+      var ax = st.wind;
+      var ay = st.gravity;
+      if (rocket.thrusting) {
+        var thrustAcc = 215;
+        ax += Math.sin(rocket.angle) * thrustAcc;
+        ay -= Math.cos(rocket.angle) * thrustAcc;
+        rocket.fuel = Math.max(0, rocket.fuel - 13 * sdt);
+        if (Math.random() < 0.85) {
+          particles.push({
+            x: rocket.x - Math.sin(rocket.angle) * 20,
+            y: rocket.y + Math.cos(rocket.angle) * 20,
+            vx: -Math.sin(rocket.angle) * (90 + Math.random() * 70) + rocket.vx * 0.4,
+            vy: Math.cos(rocket.angle) * (90 + Math.random() * 70) + rocket.vy * 0.4,
+            life: 0.35 + Math.random() * 0.3,
+            color: Math.random() < 0.5 ? '#ffd166' : '#f4842c'
+          });
+        }
+      }
+      rocket.vx += ax * sdt;
+      rocket.vy += ay * sdt;
+      rocket.x += rocket.vx * sdt;
+      rocket.y += rocket.vy * sdt;
+      if (rocket.x < 18) { rocket.x = 18; rocket.vx = Math.abs(rocket.vx) * 0.4; }
+      if (rocket.x > W - 18) { rocket.x = W - 18; rocket.vx = -Math.abs(rocket.vx) * 0.4; }
+      if (rocket.y < 26) { rocket.y = 26; rocket.vy = Math.abs(rocket.vy) * 0.4; }
+      // 接地判定（脚先）
+      var footY = rocket.y + 19;
+      if (footY >= groundY(rocket.x)) {
+        rocket.y = groundY(rocket.x) - 19;
+        landOrCrash();
+      }
+    }
+  }
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    var bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0a1026');
+    bg.addColorStop(0.7, '#16223f');
+    bg.addColorStop(1, '#1d2c4a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    stars.forEach(function (s) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    // 地面
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (var x = 0; x <= W; x += 8) ctx.lineTo(x, groundY(x));
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    var gGrad = ctx.createLinearGradient(0, 430, 0, H);
+    gGrad.addColorStop(0, '#5a6a86');
+    gGrad.addColorStop(1, '#2c3850');
+    ctx.fillStyle = gGrad;
+    ctx.fill();
+    // 着陸台
+    var padX = stage().padX;
+    ctx.fillStyle = state === 'landed' ? '#57c785' : '#e8c85a';
+    ctx.fillRect(padX - padHalf(), 466, padHalf() * 2, 7);
+    ctx.fillStyle = '#24304a';
+    for (var sx = -padHalf(); sx < padHalf(); sx += 16) {
+      ctx.fillRect(padX + sx + 3, 468, 7, 3);
+    }
+    // 着陸台の目印ライト
+    var blink = Math.sin(timeNow * 5) > 0;
+    ctx.fillStyle = blink ? '#ffe9a8' : '#8a7a3a';
+    [-padHalf(), padHalf()].forEach(function (off) {
+      ctx.beginPath();
+      ctx.arc(padX + off, 460, 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    // 粒子
+    particles.forEach(function (p) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 1.6));
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    // ロケット
+    if (state !== 'crashed') drawRocket();
+    drawHud();
+  }
+  function drawRocket() {
+    ctx.save();
+    ctx.translate(rocket.x, rocket.y);
+    ctx.rotate(rocket.angle);
+    if (rocket.thrusting) {
+      var flame = 22 + Math.random() * 14;
+      var fGrad = ctx.createLinearGradient(0, 16, 0, 16 + flame);
+      fGrad.addColorStop(0, '#fff3b0');
+      fGrad.addColorStop(0.5, '#f4842c');
+      fGrad.addColorStop(1, 'rgba(239,91,106,0)');
+      ctx.fillStyle = fGrad;
+      ctx.beginPath();
+      ctx.moveTo(-6, 16);
+      ctx.lineTo(0, 16 + flame);
+      ctx.lineTo(6, 16);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // 脚
+    ctx.strokeStyle = '#aebdd8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-7, 8); ctx.lineTo(-14, 19);
+    ctx.moveTo(7, 8); ctx.lineTo(14, 19);
+    ctx.stroke();
+    // 本体
+    var bodyGrad = ctx.createLinearGradient(-10, 0, 10, 0);
+    bodyGrad.addColorStop(0, '#c8d4ef');
+    bodyGrad.addColorStop(0.5, '#ffffff');
+    bodyGrad.addColorStop(1, '#93a4c8');
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.quadraticCurveTo(10, -12, 10, 6);
+    ctx.lineTo(10, 14);
+    ctx.lineTo(-10, 14);
+    ctx.lineTo(-10, 6);
+    ctx.quadraticCurveTo(-10, -12, 0, -24);
+    ctx.closePath();
+    ctx.fill();
+    // フィン
+    ctx.fillStyle = '#ef5b6a';
+    ctx.beginPath();
+    ctx.moveTo(-10, 2); ctx.lineTo(-17, 16); ctx.lineTo(-10, 16);
+    ctx.closePath();
+    ctx.moveTo(10, 2); ctx.lineTo(17, 16); ctx.lineTo(10, 16);
+    ctx.closePath();
+    ctx.fill();
+    // 窓
+    ctx.fillStyle = '#2c5da6';
+    ctx.beginPath();
+    ctx.arc(0, -6, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath();
+    ctx.arc(-1.6, -7.6, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  function gauge(x, y, w, h, min, max, value, okMin, okMax) {
+    function px(v) {
+      var t = (v - min) / (max - min);
+      return x + w * Math.max(0, Math.min(1, t));
+    }
+    // 背景（許容外=赤み）
+    ctx.fillStyle = 'rgba(239,91,106,0.30)';
+    ctx.fillRect(x, y, w, h);
+    // 許容範囲（緑）
+    ctx.fillStyle = 'rgba(87,199,133,0.55)';
+    ctx.fillRect(px(okMin), y, px(okMax) - px(okMin), h);
+    // 枠
+    ctx.strokeStyle = 'rgba(200,212,239,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, w, h);
+    // 現在値マーカー
+    var ok = value >= okMin && value <= okMax;
+    ctx.fillStyle = ok ? '#ffffff' : '#ffb3ba';
+    var mx = px(value);
+    ctx.beginPath();
+    ctx.moveTo(mx, y - 3);
+    ctx.lineTo(mx - 5, y - 10);
+    ctx.lineTo(mx + 5, y - 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(mx - 1.5, y - 2, 3, h + 4);
+  }
+  function drawHud() {
+    var st = stage();
+    var altitude = Math.max(0, Math.round(groundY(rocket.x) - (rocket.y + 19)));
+    var angleDeg = Math.round(rocket.angle * 180 / Math.PI);
+    ctx.fillStyle = 'rgba(8,14,28,0.66)';
+    ctx.fillRect(10, 10, 216, 208);
+    ctx.strokeStyle = 'rgba(160,190,240,0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(10, 10, 216, 208);
+    ctx.font = '700 14px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    function line(label, value, ok, row) {
+      ctx.fillStyle = '#93a4c8';
+      ctx.fillText(label, 20, 34 + row * 21);
+      ctx.fillStyle = ok ? '#7fe0a8' : '#ffb3ba';
+      ctx.fillText(value, 108, 34 + row * 21);
+    }
+    line('高度', altitude + ' m', true, 0);
+    line('降下速度', Math.round(rocket.vy) + ' / 30', rocket.vy <= 30, 1);
+    line('横速度', Math.round(rocket.vx) + ' / ±20', Math.abs(rocket.vx) <= 20, 2);
+    line('傾き', angleDeg + '° / ±12°', Math.abs(angleDeg) <= 12, 3);
+    // 降下速度ゲージ（0〜60、30以下が許容=緑）
+    gauge(20, 104, 186, 11, 0, 60, rocket.vy, 0, 30);
+    ctx.fillStyle = '#93a4c8';
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.fillText('降下 0', 20, 128);
+    ctx.fillText('30', 20 + 186 * 30 / 60 - 7, 128);
+    ctx.fillText('60', 20 + 186 - 14, 128);
+    // 横速度ゲージ（-40〜+40、±20以内が許容=緑）
+    gauge(20, 136, 186, 11, -40, 40, rocket.vx, -20, 20);
+    ctx.fillStyle = '#93a4c8';
+    ctx.fillText('横 -40', 20, 160);
+    ctx.fillText('-20', 20 + 186 * 20 / 80 - 10, 160);
+    ctx.fillText('0', 20 + 186 / 2 - 3, 160);
+    ctx.fillText('+20', 20 + 186 * 60 / 80 - 12, 160);
+    ctx.fillText('+40', 20 + 186 - 20, 160);
+    // 傾きゲージ（-30〜+30°、±12°以内が許容=緑）
+    gauge(20, 168, 186, 11, -30, 30, angleDeg, -12, 12);
+    ctx.fillStyle = '#93a4c8';
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.fillText('傾き -30°', 20, 192);
+    ctx.fillText('-12°', 20 + 186 * 18 / 60 - 12, 192);
+    ctx.fillText('0°', 20 + 186 / 2 - 6, 192);
+    ctx.fillText('+12°', 20 + 186 * 42 / 60 - 12, 192);
+    ctx.fillText('+30°', 20 + 186 - 26, 192);
+    // 燃料バー
+    ctx.font = '700 14px system-ui, sans-serif';
+    ctx.fillStyle = '#93a4c8';
+    ctx.fillText('燃料', 20, 34 + 4 * 21 + 94);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(108, 34 + 4 * 21 + 83, 84, 10);
+    ctx.fillStyle = rocket.fuel > 25 ? '#57c785' : '#ef5b6a';
+    ctx.fillRect(108, 34 + 4 * 21 + 83, 84 * Math.max(0, rocket.fuel / st.fuel), 10);
+    if (st.wind !== 0) {
+      ctx.fillStyle = '#c8d4ef';
+      ctx.fillText('風 → ' + st.wind, W - 96, 34);
+    }
+    if (state !== 'flying') {
+      ctx.fillStyle = 'rgba(8,14,28,0.55)';
+      ctx.fillRect(0, 196, W, 92);
+      ctx.textAlign = 'center';
+      ctx.font = '800 30px system-ui, sans-serif';
+      ctx.fillStyle = state === 'landed' ? '#7fe0a8' : '#ffb3ba';
+      ctx.fillText(state === 'landed' ? '着陸成功！' : '墜落…', W / 2, 238);
+      ctx.font = '700 15px system-ui, sans-serif';
+      ctx.fillStyle = '#eef2ff';
+      ctx.fillText('「やり直し」か R キーでもう一度', W / 2, 266);
+      ctx.textAlign = 'left';
+    }
+  }
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(0.033, (ts - lastTs) / 1000);
+    lastTs = ts;
+    step(dt);
+    draw();
+  }
+
+  function bindHold(id, key) {
+    var btn = $(id);
+    function on(e) { e.preventDefault(); input[key] = true; btn.classList.add('on'); }
+    function off() { input[key] = false; btn.classList.remove('on'); btn.blur(); }
+    btn.addEventListener('pointerdown', on);
+    btn.addEventListener('pointerup', off);
+    btn.addEventListener('pointerleave', off);
+    btn.addEventListener('pointercancel', off);
+  }
+  canvas.addEventListener('pointerdown', function () { canvas.focus(); });
+  bindHold('rk-left', 'left');
+  bindHold('rk-right', 'right');
+  bindHold('rk-thrust', 'thrust');
+  $('rk-reset').addEventListener('click', function () { reset(); this.blur(); });
+  [0, 1, 2].forEach(function (i) {
+    $('rk-stage-' + i).addEventListener('click', function () { reset(i); this.blur(); });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { input.left = true; e.preventDefault(); }
+    if (e.key === 'ArrowRight') { input.right = true; e.preventDefault(); }
+    if (e.key === 'ArrowUp' || e.key === ' ') { input.thrust = true; e.preventDefault(); }
+    if (e.key === 'r' || e.key === 'R') reset();
+  });
+  document.addEventListener('keyup', function (e) {
+    if (e.key === 'ArrowLeft') input.left = false;
+    if (e.key === 'ArrowRight') input.right = false;
+    if (e.key === 'ArrowUp' || e.key === ' ') input.thrust = false;
+  });
+
+  if (/[?&]test=1/.test(location.search)) {
+    window.__rocket = {
+      snapshot: function () {
+        return {
+          state: state, score: score, stage: stageIndex,
+          x: Math.round(rocket.x), y: Math.round(rocket.y),
+          vx: Math.round(rocket.vx), vy: Math.round(rocket.vy),
+          angleDeg: Math.round(rocket.angle * 180 / Math.PI),
+          angVel: Math.round(rocket.angVel * 100) / 100,
+          fuel: Math.round(rocket.fuel), message: message
+        };
+      },
+      reset: reset,
+      setInput: function (patch) {
+        Object.keys(patch).forEach(function (k) { input[k] = patch[k]; });
+      },
+      setRocket: function (patch) {
+        Object.keys(patch).forEach(function (k) { rocket[k] = patch[k]; });
+        state = 'flying';
+      },
+      stepSeconds: function (seconds) {
+        var dt = 1 / 60;
+        var n = Math.round(seconds / dt);
+        for (var i = 0; i < n; i++) step(dt);
+        draw();
+      }
+    };
+  }
+
+  reset(0);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
