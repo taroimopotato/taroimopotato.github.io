@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>軌道スリングショット</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: radial-gradient(120% 100% at 50% 0%, #1d2a4d 0%, #141c30 55%, #0a0f1c 100%);
+    color: #eef2ff; min-height: 100dvh; overscroll-behavior: none;
+  }
+  .os-wrap { max-width: 680px; margin: 0 auto; padding: 10px 10px 12px;
+    display: flex; flex-direction: column; gap: 8px; }
+  .os-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .os-title { font-size: 20px; font-weight: 800; }
+  .os-build { font-size: 11px; color: #93a4c8; white-space: nowrap; }
+  .os-board-wrap { position: relative; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 10px 34px rgba(0,0,0,.5), inset 0 0 0 2px rgba(255,255,255,.08);
+    background: #0a1020; touch-action: none; }
+  #os-board { display: block; width: 100%; height: auto; aspect-ratio: 640 / 520; cursor: crosshair; }
+  .os-row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+  .os-btn { appearance: none; border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.09); color: #eef2ff; border-radius: 10px;
+    padding: 12px 10px; font-size: 15px; font-weight: 700; cursor: pointer;
+    touch-action: none; user-select: none; flex: 1; min-width: 80px; }
+  .os-btn.on, .os-btn:active { background: rgba(255,255,255,.26); }
+  .os-btn.stage.on { background: rgba(90,160,255,.45); }
+  .os-status { min-height: 22px; font-size: 14px; color: #c8d4ef; font-weight: 700; }
+  .os-help { font-size: 11.5px; color: #7f8fba; line-height: 1.55; }
+  #os-error { display: none; background: #5a1620; color: #ffd9de; border-radius: 8px;
+    padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<div class="os-wrap">
+  <div class="os-head">
+    <div class="os-title">軌道スリングショット</div>
+    <div class="os-build">2026-12-27版・試作</div>
+  </div>
+  <div id="os-error"></div>
+  <div class="os-board-wrap">
+    <canvas id="os-board" width="640" height="520" tabindex="0"
+      aria-label="ゲーム画面（ドラッグで狙って離すと発射）"></canvas>
+  </div>
+  <div class="os-status" id="os-status"></div>
+  <div class="os-row">
+    <button class="os-btn" id="os-reset" type="button">↺ やり直し</button>
+    <button class="os-btn stage" id="os-stage-0" type="button">1 惑星ひとつ</button>
+    <button class="os-btn stage" id="os-stage-1" type="button">2 惑星ふたつ</button>
+    <button class="os-btn stage" id="os-stage-2" type="button">3 重い惑星</button>
+    <button class="os-btn stage" id="os-stage-3" type="button">4 三つ巴</button>
+  </div>
+  <div class="os-row">
+    <button class="os-btn stage" id="os-stage-4" type="button">5 まわり道</button>
+    <button class="os-btn stage" id="os-stage-5" type="button">6 双子星</button>
+    <button class="os-btn stage" id="os-stage-6" type="button">7 小惑星帯</button>
+    <button class="os-btn stage" id="os-stage-7" type="button">8 最終面</button>
+  </div>
+  <div class="os-help">探査機からドラッグして方向と強さを決め、離すと発射。点線が軌道予測で、
+  惑星の重力で曲がる様子が見える。緑のゴールリングを通れば成功、星を集めるほど高得点。
+  惑星にぶつかるか画面外へ飛ぶと失敗。矢印キーで角度と強さの微調整、Spaceで発射、Rでやり直しもできる。
+  惑星のそばを通すと加速する（スリングショット）ので、まっすぐ届かない配置でも回り込める。</div>
+</div>
+<script>window.SLINGSHOT_WIDGET = false;</script>
+<script>
+(function () {
+  'use strict';
+  var W = 640, H = 520;
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('os-board'), ctx = canvas.getContext('2d');
+  var els = { status: $('os-status'), error: $('os-error') };
+  window.addEventListener('error', function (e) {
+    els.error.style.display = 'block';
+    els.error.textContent = 'エラー: ' + (e.message || e.type);
+  });
+
+  var STAGES = [
+    {
+      name: '惑星ひとつ',
+      start: { x: 76, y: 390 },
+      goal: { x: 556, y: 128, r: 36 },
+      planets: [{ x: 322, y: 262, r: 34, mu: 2400000, color: '#e08a4c', name: '惑星' }],
+      stars: [{ x: 145, y: 282 }, { x: 330, y: 168 }, { x: 462, y: 150 }]
+    },
+    {
+      name: '惑星ふたつ',
+      start: { x: 70, y: 440 },
+      goal: { x: 566, y: 84, r: 34 },
+      planets: [
+        { x: 238, y: 330, r: 28, mu: 1700000, color: '#5aa0ff', name: '青い惑星' },
+        { x: 430, y: 196, r: 30, mu: 1900000, color: '#c86ad8', name: '紫の惑星' }
+      ],
+      stars: [{ x: 170, y: 330 }, { x: 338, y: 238 }, { x: 500, y: 140 }]
+    },
+    {
+      name: '重い惑星',
+      start: { x: 72, y: 92 },
+      goal: { x: 560, y: 430, r: 34 },
+      planets: [
+        { x: 320, y: 262, r: 42, mu: 4200000, color: '#ef5b6a', name: '重い惑星' },
+        { x: 512, y: 140, r: 22, mu: 1100000, color: '#57c785', name: '緑の惑星' }
+      ],
+      stars: [{ x: 205, y: 98 }, { x: 320, y: 118 }, { x: 470, y: 330 }]
+    },
+    {
+      name: '三つ巴',
+      start: { x: 70, y: 452 },
+      goal: { x: 568, y: 76, r: 34 },
+      planets: [
+        { x: 205, y: 345, r: 26, mu: 1500000, color: '#5aa0ff', name: '青い惑星' },
+        { x: 360, y: 225, r: 28, mu: 1700000, color: '#e08a4c', name: '橙の惑星' },
+        { x: 478, y: 330, r: 24, mu: 1300000, color: '#57c785', name: '緑の惑星' }
+      ],
+      stars: [{ x: 227, y: 402 }, { x: 373, y: 294 }, { x: 487, y: 153 }]
+    },
+    {
+      name: 'まわり道',
+      start: { x: 72, y: 260 },
+      goal: { x: 568, y: 260, r: 34 },
+      planets: [{ x: 320, y: 260, r: 40, mu: 3600000, color: '#c86ad8', name: '紫の惑星' }],
+      stars: [{ x: 211, y: 202 }, { x: 387, y: 193 }, { x: 500, y: 240 }]
+    },
+    {
+      name: '双子星',
+      start: { x: 70, y: 96 },
+      goal: { x: 566, y: 438, r: 34 },
+      planets: [
+        { x: 268, y: 190, r: 30, mu: 2100000, color: '#5aa0ff', name: '青い惑星' },
+        { x: 392, y: 330, r: 30, mu: 2100000, color: '#ef5b6a', name: '赤い惑星' }
+      ],
+      stars: [{ x: 223, y: 104 }, { x: 329, y: 255 }, { x: 471, y: 429 }]
+    },
+    {
+      name: '小惑星帯',
+      start: { x: 68, y: 438 },
+      goal: { x: 570, y: 92, r: 32 },
+      planets: [
+        { x: 190, y: 300, r: 20, mu: 900000, color: '#93a4c8', name: '小惑星' },
+        { x: 310, y: 380, r: 22, mu: 1000000, color: '#e08a4c', name: '小惑星' },
+        { x: 330, y: 170, r: 22, mu: 1000000, color: '#57c785', name: '小惑星' },
+        { x: 465, y: 265, r: 20, mu: 900000, color: '#c86ad8', name: '小惑星' }
+      ],
+      stars: [{ x: 230, y: 343 }, { x: 345, y: 253 }, { x: 498, y: 121 }]
+    },
+    {
+      name: '最終面',
+      start: { x: 66, y: 452 },
+      goal: { x: 574, y: 70, r: 30 },
+      planets: [
+        { x: 250, y: 300, r: 36, mu: 3200000, color: '#ef5b6a', name: '重い惑星' },
+        { x: 455, y: 330, r: 26, mu: 1600000, color: '#5aa0ff', name: '青い惑星' },
+        { x: 430, y: 130, r: 24, mu: 1400000, color: '#e08a4c', name: '橙の惑星' }
+      ],
+      stars: [{ x: 268, y: 393 }, { x: 399, y: 280 }, { x: 520, y: 172 }]
+    }
+  ];
+  var stageIndex = 0;
+  var probe = null;
+  var state = 'aiming'; // aiming | flying | goal | crashed | lost
+  var aimAngle = -0.5; // rad, screen coords (y down)
+  var aimPower = 190;
+  var dragging = false;
+  var trail = [];
+  var starsGot = [];
+  var launches = 0;
+  var score = 0;
+  var message = '';
+  var lastTs = 0, timeNow = 0;
+  var bgStars = [];
+  for (var si = 0; si < 110; si++) {
+    bgStars.push({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.5 + 0.4 });
+  }
+
+  function stage() { return STAGES[stageIndex]; }
+  function reset(idx) {
+    if (typeof idx === 'number') stageIndex = idx;
+    var st = stage();
+    probe = { x: st.start.x, y: st.start.y, vx: 0, vy: 0 };
+    state = 'aiming';
+    trail = [];
+    starsGot = st.stars.map(function () { return false; });
+    score = 0;
+    message = st.name + '：ドラッグで狙って、ゴールリングへ';
+    [0, 1, 2, 3, 4, 5, 6, 7].forEach(function (i) {
+      var btn = $('os-stage-' + i);
+      if (btn && btn.classList) btn.classList.toggle('on', i === stageIndex);
+    });
+    updateStatus();
+    draw();
+  }
+  function updateStatus() {
+    var got = starsGot.filter(Boolean).length;
+    els.status.textContent = message +
+      '　★' + got + '/' + starsGot.length + '　発射' + launches + '回';
+  }
+  function accel(x, y) {
+    var ax = 0, ay = 0;
+    stage().planets.forEach(function (p) {
+      var dx = p.x - x, dy = p.y - y;
+      var r2 = dx * dx + dy * dy;
+      var r = Math.sqrt(r2) || 1;
+      var a = p.mu / Math.max(r2, 900);
+      ax += a * dx / r;
+      ay += a * dy / r;
+    });
+    return { ax: ax, ay: ay };
+  }
+  // 1ステップ進める。結果: null | 'goal' | 'crashed' | 'lost'
+  function physicsStep(body, dt, collect) {
+    var a = accel(body.x, body.y);
+    body.vx += a.ax * dt;
+    body.vy += a.ay * dt;
+    body.x += body.vx * dt;
+    body.y += body.vy * dt;
+    var st = stage();
+    for (var i = 0; i < st.planets.length; i++) {
+      var p = st.planets[i];
+      var dx = body.x - p.x, dy = body.y - p.y;
+      if (dx * dx + dy * dy < (p.r + 5) * (p.r + 5)) return 'crashed';
+    }
+    var gdx = body.x - st.goal.x, gdy = body.y - st.goal.y;
+    if (gdx * gdx + gdy * gdy < st.goal.r * st.goal.r) return 'goal';
+    if (collect) {
+      st.stars.forEach(function (s, i) {
+        var dx = body.x - s.x, dy = body.y - s.y;
+        if (dx * dx + dy * dy < 22 * 22) starsGot[i] = true;
+      });
+    }
+    if (body.x < -60 || body.x > W + 60 || body.y < -60 || body.y > H + 60) return 'lost';
+    return null;
+  }
+  function simulate(angle, power, seconds) {
+    var st = stage();
+    var body = {
+      x: st.start.x, y: st.start.y,
+      vx: Math.cos(angle) * power, vy: Math.sin(angle) * power
+    };
+    var points = [{ x: body.x, y: body.y }];
+    var dt = 1 / 240;
+    var steps = Math.round((seconds || 14) / dt);
+    var minGoal = Infinity;
+    var starsHit = st.stars.map(function () { return false; });
+    var outcome = 'timeout';
+    var maxSpeed = power;
+    for (var i = 0; i < steps; i++) {
+      var r = physicsStep(body, dt, false);
+      var gdx = body.x - st.goal.x, gdy = body.y - st.goal.y;
+      minGoal = Math.min(minGoal, Math.sqrt(gdx * gdx + gdy * gdy));
+      st.stars.forEach(function (s, j) {
+        var dx = body.x - s.x, dy = body.y - s.y;
+        if (dx * dx + dy * dy < 22 * 22) starsHit[j] = true;
+      });
+      maxSpeed = Math.max(maxSpeed,
+        Math.sqrt(body.vx * body.vx + body.vy * body.vy));
+      if (i % 16 === 0) points.push({ x: body.x, y: body.y });
+      if (r) { outcome = r; break; }
+    }
+    points.push({ x: body.x, y: body.y });
+    return {
+      outcome: outcome, points: points, minGoalDist: Math.round(minGoal),
+      stars: starsHit.filter(Boolean).length,
+      endSpeed: Math.round(Math.sqrt(body.vx * body.vx + body.vy * body.vy)),
+      maxSpeed: Math.round(maxSpeed)
+    };
+  }
+  function launch() {
+    if (state !== 'aiming') return;
+    probe.vx = Math.cos(aimAngle) * aimPower;
+    probe.vy = Math.sin(aimAngle) * aimPower;
+    state = 'flying';
+    launches++;
+    trail = [{ x: probe.x, y: probe.y }];
+    message = '飛行中…';
+    updateStatus();
+  }
+  function finish(result) {
+    state = result;
+    var got = starsGot.filter(Boolean).length;
+    if (result === 'goal') {
+      score = 500 + got * 200;
+      message = 'ゴール！ ' + score + '点（★' + got + '個）';
+    } else if (result === 'crashed') {
+      message = '惑星に衝突… 軌道を少しずらしてみよう';
+    } else {
+      message = '宇宙の彼方へ… 強さか角度を変えてみよう';
+    }
+    updateStatus();
+  }
+  function step(dt) {
+    timeNow += dt;
+    if (state !== 'flying') return;
+    var sub = Math.max(1, Math.round(dt / (1 / 240)));
+    var sdt = dt / sub;
+    for (var i = 0; i < sub; i++) {
+      var r = physicsStep(probe, sdt, true);
+      if (r) { finish(r); break; }
+    }
+    trail.push({ x: probe.x, y: probe.y });
+    if (trail.length > 900) trail.shift();
+    updateStatus();
+  }
+  function drawStarShape(x, y, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var ang = -Math.PI / 2 + i * Math.PI / 5;
+      var rad = i % 2 === 0 ? r : r * 0.45;
+      var px = x + Math.cos(ang) * rad;
+      var py = y + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  function draw() {
+    var st = stage();
+    ctx.clearRect(0, 0, W, H);
+    var bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0a1026');
+    bg.addColorStop(1, '#16223f');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    bgStars.forEach(function (s) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    // 軌道予測
+    if (state === 'aiming') {
+      var sim = simulate(aimAngle, aimPower, 14);
+      ctx.fillStyle = sim.outcome === 'goal'
+        ? 'rgba(127,224,168,0.95)' : 'rgba(200,212,239,0.75)';
+      sim.points.forEach(function (pt, i) {
+        if (i % 2 !== 0) return;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      // 狙い矢印
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(probe.x, probe.y);
+      ctx.lineTo(probe.x + Math.cos(aimAngle) * aimPower * 0.45,
+                 probe.y + Math.sin(aimAngle) * aimPower * 0.45);
+      ctx.stroke();
+      ctx.fillStyle = '#c8d4ef';
+      ctx.font = '700 13px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('角度 ' + Math.round(-aimAngle * 180 / Math.PI) + '°　強さ ' +
+        Math.round(aimPower), 14, H - 14);
+    }
+    // 軌跡
+    if (trail.length > 1) {
+      ctx.strokeStyle = 'rgba(255,209,102,0.8)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(trail[0].x, trail[0].y);
+      trail.forEach(function (pt) { ctx.lineTo(pt.x, pt.y); });
+      ctx.stroke();
+    }
+    // 星
+    st.stars.forEach(function (s, i) {
+      drawStarShape(s.x, s.y, 11, starsGot[i] ? 'rgba(255,209,102,0.25)' : '#ffd166');
+    });
+    // 惑星
+    st.planets.forEach(function (p) {
+      var grad = ctx.createRadialGradient(
+        p.x - p.r * 0.35, p.y - p.r * 0.35, p.r * 0.2, p.x, p.y, p.r);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.35, p.color);
+      grad.addColorStop(1, '#1c2742');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r + 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(200,212,239,0.85)';
+      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.name, p.x, p.y + p.r + 26);
+    });
+    // ゴールリング
+    var pulse = 1 + Math.sin(timeNow * 4) * 0.05;
+    ctx.strokeStyle = state === 'goal' ? '#7fe0a8' : '#57c785';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(st.goal.x, st.goal.y, st.goal.r * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#7fe0a8';
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('GOAL', st.goal.x, st.goal.y + 5);
+    // 発射台
+    ctx.strokeStyle = 'rgba(160,190,240,0.6)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(st.start.x, st.start.y, 16, 0, Math.PI * 2);
+    ctx.stroke();
+    // 探査機
+    if (state !== 'crashed') {
+      var heading = state === 'flying'
+        ? Math.atan2(probe.vy, probe.vx) : aimAngle;
+      ctx.save();
+      ctx.translate(probe.x, probe.y);
+      ctx.rotate(heading);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(-7, -6);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-7, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#5aa0ff';
+      ctx.fillRect(-8, -11, 5, 22);
+      ctx.restore();
+    }
+    if (state === 'goal' || state === 'crashed' || state === 'lost') {
+      ctx.fillStyle = 'rgba(8,14,28,0.55)';
+      ctx.fillRect(0, 212, W, 84);
+      ctx.textAlign = 'center';
+      ctx.font = '800 28px system-ui, sans-serif';
+      ctx.fillStyle = state === 'goal' ? '#7fe0a8' : '#ffb3ba';
+      ctx.fillText(state === 'goal' ? 'ゴール！ ' + score + '点'
+        : state === 'crashed' ? '衝突…' : '彼方へ…', W / 2, 250);
+      ctx.font = '700 14px system-ui, sans-serif';
+      ctx.fillStyle = '#eef2ff';
+      ctx.fillText('「やり直し」か R キーでもう一度', W / 2, 276);
+      ctx.textAlign = 'left';
+    }
+  }
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(0.033, (ts - lastTs) / 1000);
+    lastTs = ts;
+    step(dt);
+    draw();
+  }
+
+  function pointerPos(e) {
+    var rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) * W / rect.width,
+      y: (e.clientY - rect.top) * H / rect.height
+    };
+  }
+  function updateAimFromPointer(e) {
+    var pos = pointerPos(e);
+    var dx = pos.x - probe.x, dy = pos.y - probe.y;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < 8) return;
+    aimAngle = Math.atan2(dy, dx);
+    aimPower = Math.max(60, Math.min(330, dist * 1.5));
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    canvas.focus();
+    if (state !== 'aiming') return;
+    dragging = true;
+    updateAimFromPointer(e);
+    draw();
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!dragging || state !== 'aiming') return;
+    updateAimFromPointer(e);
+    draw();
+  });
+  canvas.addEventListener('pointerup', function (e) {
+    if (!dragging) return;
+    dragging = false;
+    updateAimFromPointer(e);
+    launch();
+  });
+  canvas.addEventListener('pointercancel', function () { dragging = false; });
+  $('os-reset').addEventListener('click', function () { reset(); this.blur(); });
+  [0, 1, 2, 3, 4, 5, 6, 7].forEach(function (i) {
+    $('os-stage-' + i).addEventListener('click', function () {
+      launches = 0; reset(i); this.blur();
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { aimAngle -= 0.02; e.preventDefault(); }
+    if (e.key === 'ArrowRight') { aimAngle += 0.02; e.preventDefault(); }
+    if (e.key === 'ArrowUp') { aimPower = Math.min(330, aimPower + 4); e.preventDefault(); }
+    if (e.key === 'ArrowDown') { aimPower = Math.max(60, aimPower - 4); e.preventDefault(); }
+    if (e.key === ' ') { launch(); e.preventDefault(); }
+    if (e.key === 'r' || e.key === 'R') reset();
+    draw();
+  });
+
+  if (/[?&]test=1/.test(location.search)) {
+    window.__slingshot = {
+      snapshot: function () {
+        return {
+          state: state, stage: stageIndex, score: score, launches: launches,
+          x: Math.round(probe.x), y: Math.round(probe.y),
+          speed: Math.round(Math.sqrt(probe.vx * probe.vx + probe.vy * probe.vy)),
+          stars: starsGot.filter(Boolean).length, message: message
+        };
+      },
+      reset: reset,
+      setAim: function (angleDeg, power) {
+        aimAngle = angleDeg * Math.PI / 180;
+        aimPower = power;
+        draw();
+      },
+      simulate: function (angleDeg, power) {
+        var sim = simulate(angleDeg * Math.PI / 180, power, 16);
+        return {
+          outcome: sim.outcome, minGoalDist: sim.minGoalDist,
+          stars: sim.stars, points: sim.points.length, endSpeed: sim.endSpeed,
+          maxSpeed: sim.maxSpeed
+        };
+      },
+      launch: launch,
+      stepSeconds: function (seconds) {
+        var dt = 1 / 60;
+        var n = Math.round(seconds / dt);
+        for (var i = 0; i < n; i++) step(dt);
+        draw();
+      }
+    };
+  }
+
+  reset(0);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
