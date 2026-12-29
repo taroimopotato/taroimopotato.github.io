@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文字認識テスト（OCR）</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    background: #f4f6f8; color: #1c2430;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #161a20; color: #e8ecf1; }
+    .card { background: #20262f !important; border-color: #39424f !important; }
+    textarea, select { background: #171c23; color: #e8ecf1; border-color: #39424f; }
+    .note, .status { color: #aab4c2 !important; }
+    #dropzone { border-color: #4a5566 !important; }
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .build { font-size: 12px; color: #7a8494; margin-bottom: 12px; }
+  .card {
+    background: #fff; border: 1px solid #d9dee6; border-radius: 14px;
+    padding: 14px; margin-bottom: 14px;
+  }
+  .note { font-size: 13px; color: #5a6472; line-height: 1.6; margin: 6px 0 0; }
+  #dropzone {
+    border: 2px dashed #b9c2d0; border-radius: 12px; padding: 18px 12px;
+    text-align: center; cursor: pointer; transition: background .15s;
+  }
+  #dropzone.drag { background: rgba(46, 120, 246, .12); }
+  #dropzone .big { font-size: 16px; font-weight: 700; }
+  #dropzone .small { font-size: 12px; color: #7a8494; margin-top: 4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  .row label { font-size: 13px; font-weight: 600; }
+  select {
+    font-size: 15px; padding: 8px; border-radius: 8px;
+    border: 1px solid #c4ccd8; max-width: 100%;
+  }
+  button {
+    font-size: 15px; font-weight: 700; padding: 10px 18px; border-radius: 10px;
+    border: 1px solid #c4ccd8; background: #eef1f6; color: inherit; cursor: pointer;
+  }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .45; cursor: default; }
+  #runBtn { background: #2e78f6; border-color: #2e78f6; color: #fff; font-size: 17px; padding: 12px 26px; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+  .check input { width: 18px; height: 18px; }
+  #previewWrap { display: none; margin-top: 12px; text-align: center; }
+  #preview { max-width: 100%; max-height: 340px; border-radius: 8px; border: 1px solid #d9dee6; }
+  #fileName { font-size: 12px; color: #7a8494; margin-top: 4px; word-break: break-all; }
+  .barOuter { height: 10px; background: rgba(128,140,160,.25); border-radius: 5px; overflow: hidden; margin-top: 12px; display: none; }
+  #bar { height: 100%; width: 0%; background: #2e78f6; transition: width .2s; }
+  .status { font-size: 13px; color: #5a6472; margin-top: 8px; min-height: 18px; }
+  #errorBox {
+    display: none; margin-top: 10px; padding: 10px; border-radius: 8px;
+    background: rgba(220, 60, 60, .12); color: #c22; font-size: 13px; white-space: pre-wrap;
+  }
+  textarea {
+    width: 100%; min-height: 200px; font-size: 16px; line-height: 1.7;
+    padding: 10px; border-radius: 10px; border: 1px solid #c4ccd8; resize: vertical;
+  }
+  .meta { font-size: 13px; color: #7a8494; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>文字認識テスト（OCR）</h1>
+  <div class="build">ビルド 2026-12-29 ・ Tesseract.js 使用</div>
+
+  <div class="card">
+    <div id="dropzone">
+      <div class="big">画像を選ぶ / 写真を撮る</div>
+      <div class="small">タップして選択、ドラッグ＆ドロップ、貼り付け（Ctrl+V）にも対応</div>
+    </div>
+    <input type="file" id="fileInput" accept="image/*" hidden>
+    <div id="previewWrap">
+      <img id="preview" alt="選択した画像">
+      <div id="fileName"></div>
+    </div>
+
+    <div class="row">
+      <label for="langSel">言語</label>
+      <select id="langSel">
+        <option value="jpn+eng" selected>日本語＋英語</option>
+        <option value="jpn">日本語のみ</option>
+        <option value="eng">英語のみ</option>
+        <option value="jpn_vert">日本語（縦書き）</option>
+      </select>
+      <label for="psmSel">読み方</label>
+      <select id="psmSel">
+        <option value="3" selected>通常（自動）</option>
+        <option value="6">1つの文章ブロック</option>
+        <option value="11">まばらな文字（看板・画面など）</option>
+        <option value="7">1行だけ</option>
+      </select>
+      <label class="check"><input type="checkbox" id="preChk"> 白黒・コントラスト補正</label>
+    </div>
+
+    <div class="row">
+      <button id="runBtn" disabled>文字を読み取る</button>
+      <button id="sampleBtn">サンプル画像で試す</button>
+    </div>
+
+    <div class="barOuter" id="barOuter"><div id="bar"></div></div>
+    <div class="status" id="statusText">画像を選ぶか、サンプル画像で試してください。</div>
+    <div id="errorBox"></div>
+
+    <p class="note">
+      認識はこの端末の中だけで行われ、画像はどこにも送信されません。
+      初回だけ、認識エンジンと言語モデル（数MB）をダウンロードします。
+      印刷された文字が得意で、手書きは苦手です。
+    </p>
+  </div>
+
+  <div class="card">
+    <textarea id="resultText" placeholder="認識結果がここに出ます"></textarea>
+    <div class="meta" id="metaText"></div>
+    <div class="row">
+      <button id="copyBtn">結果をコピー</button>
+      <button id="saveBtn">テキストで保存</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  var dropzone = document.getElementById("dropzone");
+  var fileInput = document.getElementById("fileInput");
+  var previewWrap = document.getElementById("previewWrap");
+  var preview = document.getElementById("preview");
+  var fileNameEl = document.getElementById("fileName");
+  var langSel = document.getElementById("langSel");
+  var psmSel = document.getElementById("psmSel");
+  var preChk = document.getElementById("preChk");
+  var runBtn = document.getElementById("runBtn");
+  var sampleBtn = document.getElementById("sampleBtn");
+  var barOuter = document.getElementById("barOuter");
+  var bar = document.getElementById("bar");
+  var statusText = document.getElementById("statusText");
+  var errorBox = document.getElementById("errorBox");
+  var resultText = document.getElementById("resultText");
+  var metaText = document.getElementById("metaText");
+  var copyBtn = document.getElementById("copyBtn");
+  var saveBtn = document.getElementById("saveBtn");
+
+  var currentBlob = null;
+  var previewUrl = null;
+  var ocrWorker = null;
+  var workerLang = "";
+  var busy = false;
+
+  function setStatus(msg) { statusText.textContent = msg; }
+  function showError(msg) {
+    errorBox.style.display = msg ? "block" : "none";
+    errorBox.textContent = msg || "";
+  }
+  function setProgress(pct) {
+    barOuter.style.display = pct === null ? "none" : "block";
+    if (pct !== null) bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  }
+
+  function setImage(blob, label) {
+    currentBlob = blob;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(blob);
+    preview.src = previewUrl;
+    previewWrap.style.display = "block";
+    fileNameEl.textContent = label || "";
+    runBtn.disabled = busy ? true : false;
+    showError("");
+    setStatus("「文字を読み取る」を押してください。");
+  }
+
+  dropzone.addEventListener("click", function () { fileInput.click(); });
+  fileInput.addEventListener("change", function () {
+    var f = fileInput.files && fileInput.files[0];
+    if (f) setImage(f, f.name);
+    fileInput.value = "";
+  });
+  ["dragenter", "dragover"].forEach(function (ev) {
+    dropzone.addEventListener(ev, function (e) { e.preventDefault(); dropzone.classList.add("drag"); });
+  });
+  ["dragleave", "drop"].forEach(function (ev) {
+    dropzone.addEventListener(ev, function (e) { e.preventDefault(); dropzone.classList.remove("drag"); });
+  });
+  dropzone.addEventListener("drop", function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) setImage(f, f.name);
+  });
+  document.addEventListener("paste", function (e) {
+    var items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image/") === 0) {
+        setImage(items[i].getAsFile(), "貼り付けた画像");
+        break;
+      }
+    }
+  });
+
+  sampleBtn.addEventListener("click", function () {
+    var cv = document.createElement("canvas");
+    cv.width = 1240; cv.height = 760;
+    var ctx = cv.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#111111";
+    ctx.font = "700 54px 'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif";
+    ctx.fillText("文字認識のテストです。", 60, 110);
+    ctx.font = "44px 'Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif";
+    ctx.fillText("今日は2026年12月29日、火曜日です。", 60, 210);
+    ctx.fillText("明石市から、こんにちは。", 60, 300);
+    ctx.fillText("価格は1,980円（税込）です。", 60, 390);
+    ctx.font = "44px sans-serif";
+    ctx.fillText("OCR Test 12345", 60, 490);
+    ctx.fillText("The quick brown fox jumps", 60, 580);
+    ctx.fillText("over the lazy dog.", 60, 665);
+    cv.toBlob(function (blob) {
+      if (blob) setImage(blob, "サンプル画像（この端末で生成）");
+    }, "image/png");
+  });
+
+  function statusLabel(s) {
+    var map = {
+      "loading tesseract core": "認識エンジンを読み込み中…",
+      "initializing tesseract": "認識エンジンを初期化中…",
+      "loading language traineddata": "言語モデルをダウンロード中…（初回のみ）",
+      "initializing api": "準備中…",
+      "recognizing text": "文字を読み取り中…"
+    };
+    return map[s] || s;
+  }
+
+  async function ensureWorker(lang) {
+    if (ocrWorker && workerLang === lang) return ocrWorker;
+    if (ocrWorker) { try { await ocrWorker.terminate(); } catch (e) {} ocrWorker = null; }
+    if (typeof Tesseract === "undefined") {
+      throw new Error("認識エンジンの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。");
+    }
+    ocrWorker = await Tesseract.createWorker(lang, 1, {
+      logger: function (m) {
+        if (m && m.status) {
+          setStatus(statusLabel(m.status));
+          if (typeof m.progress === "number") setProgress(Math.round(m.progress * 100));
+        }
+      }
+    });
+    workerLang = lang;
+    return ocrWorker;
+  }
+
+  async function prepareCanvas(blob) {
+    var bmp;
+    try { bmp = await createImageBitmap(blob, { imageOrientation: "from-image" }); }
+    catch (e) { bmp = await createImageBitmap(blob); }
+    var w = bmp.width, h = bmp.height;
+    var maxDim = Math.max(w, h);
+    var scale = 1;
+    if (maxDim > 2400) scale = 2400 / maxDim;
+    else if (maxDim < 1400) scale = Math.min(2.5, 1400 / maxDim);
+    var cv = document.createElement("canvas");
+    cv.width = Math.round(w * scale);
+    cv.height = Math.round(h * scale);
+    var ctx = cv.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+    if (bmp.close) bmp.close();
+    if (preChk.checked) {
+      var img = ctx.getImageData(0, 0, cv.width, cv.height);
+      var d = img.data;
+      for (var i = 0; i < d.length; i += 4) {
+        var v = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        v = (v - 128) * 1.45 + 128;
+        v = v < 0 ? 0 : (v > 255 ? 255 : v);
+        d[i] = d[i + 1] = d[i + 2] = v;
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+    return cv;
+  }
+
+  // Tesseract's Japanese output inserts spaces between characters; remove
+  // the ones inside Japanese text and around Japanese punctuation.
+  function cleanupText(text) {
+    var jp = "\\u3040-\\u30ff\\u3400-\\u9fff";
+    var out = text;
+    var prev;
+    do {
+      prev = out;
+      out = out.replace(new RegExp("([" + jp + "0-9、。！？])\\s+([" + jp + "、。！？])", "g"), "$1$2");
+      out = out.replace(new RegExp("([" + jp + "])\\s+([0-9])", "g"), "$1$2");
+    } while (out !== prev);
+    out = out.replace(/（\s+/g, "（").replace(/\s+）/g, "）");
+    out = out.replace(/\(\s+/g, "(").replace(/\s+\)/g, ")");
+    out = out.replace(/\n{3,}/g, "\n\n");
+    return out.trim();
+  }
+
+  runBtn.addEventListener("click", async function () {
+    if (!currentBlob || busy) return;
+    busy = true;
+    runBtn.disabled = true;
+    sampleBtn.disabled = true;
+    showError("");
+    setProgress(0);
+    var t0 = performance.now();
+    try {
+      var worker = await ensureWorker(langSel.value);
+      await worker.setParameters({ tessedit_pageseg_mode: psmSel.value });
+      var cv = await prepareCanvas(currentBlob);
+      setStatus("文字を読み取り中…");
+      var ret = await worker.recognize(cv);
+      var text = (ret && ret.data && ret.data.text) || "";
+      resultText.value = cleanupText(text);
+      var sec = ((performance.now() - t0) / 1000).toFixed(1);
+      var conf = ret && ret.data && typeof ret.data.confidence === "number"
+        ? Math.round(ret.data.confidence) : null;
+      metaText.textContent =
+        "処理時間 " + sec + " 秒" +
+        (conf !== null ? " ／ 平均信頼度 " + conf + "%" : "") +
+        " ／ " + resultText.value.length + " 文字";
+      setStatus(resultText.value ? "読み取り完了。" : "文字が見つかりませんでした。言語や読み方を変えて試してみてください。");
+    } catch (err) {
+      showError("読み取りに失敗しました。\n" + (err && err.message ? err.message : String(err)));
+      setStatus("失敗しました。");
+      ocrWorker = null; workerLang = "";
+    } finally {
+      busy = false;
+      runBtn.disabled = !currentBlob;
+      sampleBtn.disabled = false;
+      setProgress(null);
+    }
+  });
+
+  copyBtn.addEventListener("click", async function () {
+    if (!resultText.value) { setStatus("コピーする結果がまだありません。"); return; }
+    try {
+      await navigator.clipboard.writeText(resultText.value);
+      setStatus("結果をコピーしました。");
+    } catch (e) {
+      resultText.select();
+      document.execCommand("copy");
+      setStatus("結果をコピーしました。");
+    }
+  });
+
+  saveBtn.addEventListener("click", function () {
+    if (!resultText.value) { setStatus("保存する結果がまだありません。"); return; }
+    var blob = new Blob([resultText.value], { type: "text/plain;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "ocr-result.txt";
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  });
+
+  window.addEventListener("error", function (e) {
+    showError("エラー: " + (e.message || "不明なエラー"));
+  });
+})();
+</script>
+</body>
+</html>
