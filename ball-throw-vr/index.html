@@ -1,0 +1,1427 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>鉄球投げで積み木くずし VR版</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #101828; color: #eef3fb;
+    font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 14px 14px 28px; box-sizing: border-box; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .build { color: #9fb2d0; font-size: 13px; margin-bottom: 10px; }
+  .board-wrap { position: relative; }
+  canvas#bt-gl { display: block; width: 100%; aspect-ratio: 16 / 10; background: #87b5dd;
+    border-radius: 14px; touch-action: none; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .btn { appearance: none; border: 1px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.10); color: #eef3fb; border-radius: 12px;
+    padding: 12px 18px; font-size: 16px; font-weight: 800; cursor: pointer; }
+  .btn.primary { background: rgba(64,180,110,.55); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  #bt-status { margin-top: 10px; font-size: 15px; font-weight: 700; line-height: 1.6; }
+  #bt-error { display: none; margin-top: 10px; background: #5b1f28; color: #ffd7dc;
+    border-radius: 10px; padding: 10px 12px; font-size: 14px; white-space: pre-wrap; }
+  .help { color: #b9c7de; font-size: 14px; line-height: 1.7; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>鉄球投げで積み木くずし VR版</h1>
+  <div class="build">2026-12-30版・Meta Quest 3（WebXR）対応</div>
+  <div class="board-wrap">
+    <canvas id="bt-gl" width="960" height="600" tabindex="0"
+      aria-label="ゲーム画面（ドラッグで視点、クリックで鉄球を投げる）"></canvas>
+  </div>
+  <div class="row">
+    <button class="btn primary" id="bt-vr" type="button">🥽 VRで開始</button>
+    <button class="btn" id="bt-again" type="button">もう一回</button>
+    <button class="btn" id="bt-next" type="button">次の面 ▶</button>
+    <button class="btn" id="bt-prev" type="button">◀ 前の面</button>
+  </div>
+  <div id="bt-status"></div>
+  <div id="bt-error"></div>
+  <div class="help">
+    Quest 3のブラウザで開いて「VRで開始」を押してください。トリガーを握ると手に鉄球が出ます。
+    そのまま振ってトリガーを離すと、離した瞬間の手の速度と方向（1.4倍に増幅）で鉄球が飛びます。鉄球は6個。
+    台座の上の全パーツが44cm以下に収まって静止したらクリア（台座の外・はみ出しは対象外、周りは一段低い）。全30面。
+    クリア後は目の前のパネルをコントローラーで指してトリガーで「次へ／もう一回」を選べます。
+    通常ブラウザではドラッグで視点移動、クリックで鉄球を投げる簡易プレビューになります。
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var GRAV = 13;
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('bt-gl');
+  var els = { status: $('bt-status'), error: $('bt-error'), vr: $('bt-vr') };
+  window.addEventListener('error', function (e) {
+    els.error.style.display = 'block';
+    els.error.textContent = 'エラー: ' + (e.message || e.type);
+  });
+
+  // ---------- スケール換算 ----------
+  // 物理は流用元（大砲3D版）の単位系のまま解く。VR表示は長さ1/5。
+  // 時間も相似変換（dt物理 = dt実時間 / sqrt(1/5)）にすると、
+  // VR空間での重力は元の13 m/s^2相当になり、落下が自然な速さになる。
+  var SCALE = 0.2;                    // 物理単位 -> VRメートル
+  var TIME_SCALE = 1 / Math.sqrt(SCALE); // 約2.236
+  var PLAYER_Z_PHYS = 5;              // プレイヤー位置（物理z）。建物中心z=30が5m先になる
+  var THROW_BOOST = 1.4;              // 手の速度の増幅
+  function physToVR(p) {
+    return [p.x * SCALE, p.y * SCALE, -(p.z - PLAYER_Z_PHYS) * SCALE];
+  }
+  function vrToPhys(p) {
+    return v3(p[0] / SCALE, p[1] / SCALE, PLAYER_Z_PHYS - p[2] / SCALE);
+  }
+  // VR速度(m/s) -> 物理速度。v_vr = v_phys * SCALE * TIME_SCALE、zは符号反転
+  function vrVelToPhys(v) {
+    var k = 1 / (SCALE * TIME_SCALE);
+    return v3(v[0] * k, v[1] * k, -v[2] * k);
+  }
+  function v3(x, y, z) { return { x: x, y: y, z: z }; }
+  function add(a, b) { return v3(a.x + b.x, a.y + b.y, a.z + b.z); }
+  function sub(a, b) { return v3(a.x - b.x, a.y - b.y, a.z - b.z); }
+  function scale(a, s) { return v3(a.x * s, a.y * s, a.z * s); }
+  function dot(a, b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+  function cross(a, b) {
+    return v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+  }
+  function len(a) { return Math.sqrt(dot(a, a)); }
+  function norm(a) {
+    var l = len(a) || 1;
+    return scale(a, 1 / l);
+  }
+  // クォータニオン [x,y,z,w]
+  function qMul(a, b) {
+    return [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+    ];
+  }
+  function qNorm(q) {
+    var l = Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]) || 1;
+    return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+  }
+  function qAxes(q) {
+    var x = q[0], y = q[1], z = q[2], w = q[3];
+    return [
+      v3(1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)),
+      v3(2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)),
+      v3(2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y))
+    ];
+  }
+  function qRotate(q, v) {
+    var axes = qAxes(q);
+    return add(add(scale(axes[0], v.x), scale(axes[1], v.y)), scale(axes[2], v.z));
+  }
+  function qInvRotate(q, v) {
+    var axes = qAxes(q);
+    return v3(dot(axes[0], v), dot(axes[1], v), dot(axes[2], v));
+  }
+
+
+  // ---------- ゲーム状態 ----------
+  var bodies = [];
+  var balls = [];
+  var stageIndex = 0;
+  var TOTAL_STAGES = 30;
+  var CLEAR_HEIGHT = 2.2; // 物理単位。VRでは44cm
+  var cleared = false;
+  var clearTimer = 0;
+  var shotsFired = 0;
+  var ballsLeft = 6;
+  var message = '';
+  var PLATFORM = { minX: -8.5, maxX: 8.5, minZ: 21, maxZ: 40 };
+  var OUTSIDE_Y = -1.5;
+  function groundYAt(x, z) {
+    return (x >= PLATFORM.minX && x <= PLATFORM.maxX &&
+            z >= PLATFORM.minZ && z <= PLATFORM.maxZ) ? 0 : OUTSIDE_Y;
+  }
+  function inPlatform(pos) {
+    return pos.x >= PLATFORM.minX && pos.x <= PLATFORM.maxX &&
+           pos.z >= PLATFORM.minZ && pos.z <= PLATFORM.maxZ;
+  }
+  var COLORS = [
+    [232, 161, 58], [217, 108, 71], [201, 168, 106],
+    [169, 113, 75], [229, 193, 92], [120, 160, 200]
+  ];
+  function addBox(x, y, z, w, h, d, opts) {
+    opts = opts || {};
+    var mass = opts.mass || w * h * d * 0.9;
+    var b = {
+      pos: v3(x, y, z), vel: v3(0, 0, 0), av: v3(0, 0, 0),
+      q: [0, 0, 0, 1], half: v3(w / 2, h / 2, d / 2),
+      mass: mass, invM: 1 / mass,
+      invI: 6 / (mass * (w * w + h * h + d * d)),
+      color: opts.color || COLORS[bodies.length % COLORS.length],
+      star: !!opts.star, startY: y, startPos: v3(x, y, z), asleep: true
+    };
+    bodies.push(b);
+    return b;
+  }
+  function buildProcedural(idx, cz) {
+    var seed = idx * 7919 + 13;
+    function rnd() {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    }
+    function pick(arr) { return arr[Math.floor(rnd() * arr.length)]; }
+    var type = idx % 10;
+    var level = Math.floor(idx / 10); // 0..2
+    var i, j, r;
+    var palette = [[232, 122, 90], [90, 160, 232], [120, 200, 120],
+      [240, 190, 90], [180, 130, 220], [240, 140, 170]];
+    function star(x, y, z) {
+      addBox(x, y, z, 1.1, 1.1, 1.1, { star: true, color: [255, 209, 102] });
+    }
+    if (type === 0) {
+      // 塔（柱間隔・段数・板の張り出しが変わる）
+      var levels = 3 + level + Math.floor(rnd() * 2);
+      var spread = 1.3 + rnd() * 1.1;
+      var overhang = 0.6 + rnd() * 1.4;
+      for (i = 0; i < levels; i++) {
+        var y = 1.1 + i * 2.55;
+        [[-spread, -spread], [spread, -spread], [-spread, spread], [spread, spread]]
+          .forEach(function (o) { addBox(o[0], y, cz + o[1], 0.65, 2.2, 0.65); });
+        addBox(0, y + 1.28, cz, spread * 2 + overhang, 0.35, spread * 2 + overhang);
+      }
+      star(0, 1.1 + (levels - 1) * 2.55 + 2.01, cz);
+    } else if (type === 1) {
+      // 城（前後の壁の高さが違う・門がある）
+      var frontRows = 3 + level + Math.floor(rnd() * 2);
+      var backRows = frontRows + 1 + Math.floor(rnd() * 2);
+      var halfW = 2.4 + rnd() * 1.4;
+      for (r = 0; r < frontRows; r++) {
+        if (r < 2) {
+          addBox(-halfW - 0.6, 0.55 + r * 1.1, cz - 2, 2.4, 1.1, 1.2);
+          addBox(halfW + 0.6, 0.55 + r * 1.1, cz - 2, 2.4, 1.1, 1.2);
+        } else {
+          addBox(0, 0.55 + r * 1.1, cz - 2, halfW * 2 + 3.4, 1.1, 1.2);
+        }
+      }
+      for (r = 0; r < backRows; r++) {
+        addBox(-halfW, 0.55 + r * 1.1, cz + 2.6, 2.0, 1.1, 1.2);
+        addBox(halfW, 0.55 + r * 1.1, cz + 2.6, 2.0, 1.1, 1.2);
+      }
+      addBox(0, backRows * 1.1 + 0.2, cz + 2.6, halfW * 2 + 2, 0.4, 1.4);
+      star(-halfW, backRows * 1.1 + 0.95, cz + 2.6);
+      star(halfW, backRows * 1.1 + 0.95, cz + 2.6);
+    } else if (type === 2) {
+      // ピラミッド（段数・ブロック寸法が変わる）
+      var rows2 = Math.min(6, 4 + level + Math.floor(rnd() * 2));
+      var bw = 1.3 + rnd() * 0.5;
+      for (r = 0; r < rows2; r++) {
+        var count = rows2 - r;
+        for (i = 0; i < count; i++) {
+          for (j = 0; j < count; j++) {
+            addBox((i - (count - 1) / 2) * (bw + 0.05), 0.55 + r * 1.1,
+              cz + (j - (count - 1) / 2) * (bw + 0.05), bw, 1.1, bw);
+          }
+        }
+      }
+      star(0, 0.55 + rows2 * 1.1 + 0.55, cz);
+    } else if (type === 3) {
+      // 橋（支柱位置が非対称・デッキ枚数が変わる）
+      var decks = 2 + level + Math.floor(rnd() * 2);
+      var leftX = -(2.4 + rnd() * 1.6);
+      var rightX = 2.4 + rnd() * 1.6;
+      for (i = 0; i < decks; i++) {
+        var by = 1.1 + i * 2.55;
+        addBox(leftX, by, cz, 0.7, 2.2, 2.6);
+        addBox(rightX, by, cz, 0.7, 2.2, 2.6);
+        if (rnd() < 0.5) addBox(0, by, cz + 1.6, 0.7, 2.2, 0.7);
+        addBox((leftX + rightX) / 2, by + 1.28, cz,
+          rightX - leftX + 1.6, 0.35, 3.0);
+      }
+      star((leftX + rightX) / 2, 1.1 + (decks - 1) * 2.55 + 2.01, cz);
+    } else if (type === 4) {
+      // 双子塔（左右で高さが違う）
+      var heights = [3 + level + Math.floor(rnd() * 2),
+                     3 + level + Math.floor(rnd() * 2)];
+      var gap = 3.0 + rnd() * 1.2;
+      [-gap, gap].forEach(function (tx, ti) {
+        var twinLevels = heights[ti];
+        for (var li = 0; li < twinLevels; li++) {
+          var ty = 1.1 + li * 2.55;
+          [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]].forEach(function (o) {
+            addBox(tx + o[0], ty, cz + o[1], 0.6, 2.2, 0.6);
+          });
+          addBox(tx, ty + 1.28, cz, 3.2, 0.35, 3.2);
+        }
+        star(tx, 1.1 + (twinLevels - 1) * 2.55 + 2.01, cz);
+      });
+    } else if (type === 5) {
+      // レンガ壁（窓の穴あき）
+      var brickRows = 5 + level + Math.floor(rnd() * 2);
+      var cols = 4 + (rnd() < 0.5 ? 1 : 0);
+      var holeCol = 1 + Math.floor(rnd() * (cols - 2));
+      var holeRow = 2 + Math.floor(rnd() * 2);
+      for (r = 0; r < brickRows; r++) {
+        var offset = (r % 2) * 0.8;
+        for (i = 0; i < cols; i++) {
+          if (i === holeCol && (r === holeRow || r === holeRow + 1)) continue;
+          addBox((i - (cols - 1) / 2) * 1.65 + offset - 0.4,
+            0.55 + r * 1.1, cz, 1.6, 1.1, 1.1);
+        }
+      }
+      star(0, brickRows * 1.1 + 0.55, cz);
+    } else if (type === 6) {
+      // 階段タワー（段々に高くなる）
+      var steps = 4 + level + Math.floor(rnd() * 2);
+      for (i = 0; i < steps; i++) {
+        var height = i + 1;
+        for (r = 0; r < height; r++) {
+          addBox((i - (steps - 1) / 2) * 1.7, 0.55 + r * 1.1, cz, 1.6, 1.1, 2.4);
+        }
+      }
+      star(((steps - 1) / 2) * 1.7, steps * 1.1 + 0.55, cz);
+    } else if (type === 7) {
+      // アーチ門（柱2本＋まぐさ＋上の小屋）
+      var pillarH = 3 + level;
+      var archGap = 2.2 + rnd() * 1.0;
+      [-archGap, archGap].forEach(function (px) {
+        for (r = 0; r < pillarH; r++) {
+          addBox(px, 0.55 + r * 1.1, cz, 1.2, 1.1, 1.6);
+        }
+      });
+      addBox(0, pillarH * 1.1 + 0.25, cz, archGap * 2 + 2.2, 0.5, 3.4);
+      var hutLevels = 1 + level;
+      for (i = 0; i < hutLevels; i++) {
+        var hy = pillarH * 1.1 + 0.5 + 1.1 + i * 2.55;
+        [[-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2], [1.2, 1.2]].forEach(function (o) {
+          addBox(o[0], hy, cz + o[1], 0.6, 2.2, 0.6);
+        });
+        addBox(0, hy + 1.28, cz, 3.4, 0.35, 3.4);
+      }
+      star(0, pillarH * 1.1 + 0.5 + 1.1 + (hutLevels - 1) * 2.55 + 2.01, cz);
+    } else if (type === 8) {
+      // L字ビル（2棟が直角に）
+      var wingA = 4 + level + Math.floor(rnd() * 2);
+      var wingB = 3 + level + Math.floor(rnd() * 2);
+      for (r = 0; r < wingA; r++) {
+        addBox(-3.4, 0.55 + r * 1.1, cz - 1.5, 2.2, 1.1, 2.2);
+        addBox(-1.1, 0.55 + r * 1.1, cz - 1.5, 2.2, 1.1, 2.2);
+      }
+      for (r = 0; r < wingB; r++) {
+        addBox(-3.4, 0.55 + r * 1.1, cz + 0.9, 2.2, 1.1, 2.2);
+        addBox(-3.4, 0.55 + r * 1.1, cz + 3.2, 2.2, 1.1, 2.2);
+        addBox(1.6, 0.55 + r * 1.1, cz - 1.5, 2.2, 1.1, 2.2);
+      }
+      star(-2.2, wingA * 1.1 + 0.55, cz - 1.5);
+    } else {
+      // ドミノ壁＋塔の複合
+      var dominoCount = 5 + level + Math.floor(rnd() * 3);
+      for (i = 0; i < dominoCount; i++) {
+        addBox((i - (dominoCount - 1) / 2) * 1.5, 1.6, cz - 3.2,
+          1.3, 3.2, 0.5, { color: pick(palette) });
+      }
+      var towerLevels = 3 + level;
+      for (i = 0; i < towerLevels; i++) {
+        var dy = 1.1 + i * 2.55;
+        [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]].forEach(function (o) {
+          addBox(o[0], dy, cz + 1.8 + o[1], 0.65, 2.2, 0.65);
+        });
+        addBox(0, dy + 1.28, cz + 1.8, 4.0, 0.35, 4.0);
+      }
+      star(0, 1.1 + (towerLevels - 1) * 2.55 + 2.01, cz + 1.8);
+    }
+  }
+  function corners(b) {
+    var pts = [];
+    [-1, 1].forEach(function (sx) {
+      [-1, 1].forEach(function (sy) {
+        [-1, 1].forEach(function (sz) {
+          pts.push(add(b.pos, qRotate(b.q,
+            v3(sx * b.half.x, sy * b.half.y, sz * b.half.z))));
+        });
+      });
+    });
+    return pts;
+  }
+  function effInvM(b) { return b.asleep ? 0 : b.invM; }
+  function effInvI(b) { return b.asleep ? 0 : b.invI; }
+  function applyImpulse(b, imp, point) {
+    if (b.asleep) return;
+    b.vel = add(b.vel, scale(imp, b.invM));
+    var torque = cross(sub(point, b.pos), imp);
+    b.av = add(b.av, scale(torque, b.invI));
+  }
+  function pointVel(b, point) {
+    return add(b.vel, cross(b.av, sub(point, b.pos)));
+  }
+  var STATIC = { pos: v3(0, 0, 0), vel: v3(0, 0, 0), av: v3(0, 0, 0),
+                 invM: 0, invI: 0, asleep: true };
+  function contactImpulse(a, b, normal, point, restitution) {
+    var rv = sub(pointVel(b, point), pointVel(a, point));
+    var vn = dot(rv, normal);
+    if (vn > 0) return;
+    var ra = sub(point, a.pos), rb = sub(point, b.pos);
+    var ran = cross(ra, normal), rbn = cross(rb, normal);
+    var kn = effInvM(a) + effInvM(b) +
+      dot(ran, ran) * effInvI(a) + dot(rbn, rbn) * effInvI(b);
+    if (kn === 0) return;
+    var jn = -(1 + restitution) * vn / kn;
+    applyImpulse(a, scale(normal, -jn), point);
+    applyImpulse(b, scale(normal, jn), point);
+    // 摩擦
+    rv = sub(pointVel(b, point), pointVel(a, point));
+    var tangent = sub(rv, scale(normal, dot(rv, normal)));
+    var tl = len(tangent);
+    if (tl < 0.001) return;
+    tangent = scale(tangent, 1 / tl);
+    var rat = cross(ra, tangent), rbt = cross(rb, tangent);
+    var kt = effInvM(a) + effInvM(b) +
+      dot(rat, rat) * effInvI(a) + dot(rbt, rbt) * effInvI(b);
+    if (kt === 0) return;
+    var jt = -tl / kt;
+    var maxF = 0.32 * Math.abs(jn);
+    jt = Math.max(-maxF, Math.min(maxF, jt));
+    applyImpulse(a, scale(tangent, -jt), point);
+    applyImpulse(b, scale(tangent, jt), point);
+  }
+  function collideGround(b) {
+    corners(b).forEach(function (p) {
+      var gy = groundYAt(p.x, p.z);
+      if (p.y < gy) {
+        b.pos.y -= (p.y - gy) * 0.9;
+        contactImpulse(STATIC, b, v3(0, 1, 0), v3(p.x, gy, p.z), 0.08);
+      }
+    });
+  }
+  function projRadius(b, axes, axis) {
+    return b.half.x * Math.abs(dot(axes[0], axis)) +
+           b.half.y * Math.abs(dot(axes[1], axis)) +
+           b.half.z * Math.abs(dot(axes[2], axis));
+  }
+  function collideBoxes(a, b) {
+    var delta = sub(b.pos, a.pos);
+    var reach = len(a.half) + len(b.half);
+    if (dot(delta, delta) > reach * reach) return;
+    var axesA = qAxes(a.q), axesB = qAxes(b.q);
+    var testAxes = axesA.concat(axesB);
+    axesA.forEach(function (aa) {
+      axesB.forEach(function (bb) {
+        var cr = cross(aa, bb);
+        if (len(cr) > 0.05) testAxes.push(norm(cr));
+      });
+    });
+    var minPen = Infinity, bestAxis = null;
+    for (var i = 0; i < testAxes.length; i++) {
+      var axis = testAxes[i];
+      var dist = Math.abs(dot(delta, axis));
+      var pen = projRadius(a, axesA, axis) + projRadius(b, axesB, axis) - dist;
+      if (pen <= 0) return;
+      if (pen < minPen) { minPen = pen; bestAxis = axis; }
+    }
+    var normal = bestAxis;
+    if (dot(delta, normal) < 0) normal = scale(normal, -1);
+    if (a.asleep && (len(b.vel) > 0.02 || len(b.av) > 0.01)) a.asleep = false;
+    if (b.asleep && (len(a.vel) > 0.02 || len(a.av) > 0.01)) b.asleep = false;
+    var totalInv = effInvM(a) + effInvM(b);
+    if (totalInv === 0) return;
+    var corr = Math.max(0, minPen - 0.01) * 0.45;
+    a.pos = sub(a.pos, scale(normal, corr * effInvM(a) / totalInv));
+    b.pos = add(b.pos, scale(normal, corr * effInvM(b) / totalInv));
+    var contacts = [];
+    corners(a).forEach(function (p) {
+      var local = qInvRotate(b.q, sub(p, b.pos));
+      if (Math.abs(local.x) <= b.half.x + 0.03 &&
+          Math.abs(local.y) <= b.half.y + 0.03 &&
+          Math.abs(local.z) <= b.half.z + 0.03) contacts.push(p);
+    });
+    corners(b).forEach(function (p) {
+      var local = qInvRotate(a.q, sub(p, a.pos));
+      if (Math.abs(local.x) <= a.half.x + 0.03 &&
+          Math.abs(local.y) <= a.half.y + 0.03 &&
+          Math.abs(local.z) <= a.half.z + 0.03) contacts.push(p);
+    });
+    if (!contacts.length) {
+      contacts.push(scale(add(a.pos, b.pos), 0.5));
+    }
+    contacts.forEach(function (p) {
+      contactImpulse(a, b, normal, p, 0.05);
+    });
+  }
+  function collideBallBox(ball, b) {
+    var local = qInvRotate(b.q, sub(ball.pos, b.pos));
+    var clamped = v3(
+      Math.max(-b.half.x, Math.min(b.half.x, local.x)),
+      Math.max(-b.half.y, Math.min(b.half.y, local.y)),
+      Math.max(-b.half.z, Math.min(b.half.z, local.z)));
+    var diff = sub(local, clamped);
+    var d2 = dot(diff, diff);
+    if (d2 > ball.r * ball.r) return;
+    // 砲弾が当たったら構造物全体を起こし、支えの有無を物理に判定させる
+    bodies.forEach(function (body) { body.asleep = false; });
+    // 着弾の衝撃で周囲のパーツも弾く（瓦礫に埋もれたパーツが残らないように）
+    if (!ball.blasted) {
+      ball.blasted = true;
+      bodies.forEach(function (body) {
+        var delta = sub(body.pos, ball.pos);
+        var dist = len(delta);
+        if (dist < 3.2 && dist > 0.01) {
+          var strength = (1 - dist / 3.2) * 2.6;
+          body.vel = add(body.vel, scale(norm(delta), strength));
+          body.vel.y += strength * 0.45;
+        }
+      });
+    }
+    var contact = add(b.pos, qRotate(b.q, clamped));
+    var normal;
+    if (d2 > 0.0001) {
+      var d = Math.sqrt(d2);
+      normal = qRotate(b.q, scale(diff, 1 / d));
+      ball.pos = add(ball.pos, scale(normal, ball.r - d));
+    } else {
+      normal = norm(sub(ball.pos, b.pos));
+    }
+    contactImpulse(b, ball, normal, contact, 0.25);
+  }
+  function stepPhysics(dt) {
+    var subSteps = 6;
+    var sdt = dt / subSteps;
+    for (var s = 0; s < subSteps; s++) {
+      // 少しでも動いているブロックに接しているブロックは全部起こす（連鎖）
+      var wokeAny = true;
+      while (wokeAny) {
+        wokeAny = false;
+        bodies.forEach(function (b) {
+          if (!b.asleep) return;
+          for (var t = 0; t < bodies.length; t++) {
+            var o = bodies[t];
+            if (o === b || o.asleep) continue;
+            if (len(o.vel) < 0.02 && len(o.av) < 0.01 && !o.justWoke) continue;
+            if (Math.abs(o.pos.x - b.pos.x) < o.half.x + b.half.x + 0.15 &&
+                Math.abs(o.pos.y - b.pos.y) < o.half.y + b.half.y + 0.15 &&
+                Math.abs(o.pos.z - b.pos.z) < o.half.z + b.half.z + 0.15) {
+              b.asleep = false;
+              b.justWoke = true;
+              wokeAny = true;
+              break;
+            }
+          }
+        });
+      }
+      bodies.forEach(function (b) { b.justWoke = false; });
+      bodies.forEach(function (b) {
+        if (b.asleep) {
+          for (var t = 0; t < bodies.length; t++) {
+            var touching = bodies[t];
+            if (touching === b || touching.asleep) continue;
+            if (len(touching.vel) < 0.02 && len(touching.av) < 0.01) continue;
+            if (Math.abs(touching.pos.x - b.pos.x) < touching.half.x + b.half.x + 0.12 &&
+                Math.abs(touching.pos.y - b.pos.y) < touching.half.y + b.half.y + 0.12 &&
+                Math.abs(touching.pos.z - b.pos.z) < touching.half.z + b.half.z + 0.12) {
+              b.asleep = false;
+              break;
+            }
+          }
+          if (!b.asleep) {
+            b.vel.y -= GRAV * sdt;
+            b.pos = add(b.pos, scale(b.vel, sdt));
+            return;
+          }
+          var bottom = b.pos.y - b.half.y;
+          var supported = bottom < groundYAt(b.pos.x, b.pos.z) + 0.06;
+          if (!supported) {
+            for (var k = 0; k < bodies.length; k++) {
+              var o = bodies[k];
+              if (o === b) continue;
+              var overlapX = Math.min(o.pos.x + o.half.x, b.pos.x + b.half.x) -
+                Math.max(o.pos.x - o.half.x, b.pos.x - b.half.x);
+              var overlapZ = Math.min(o.pos.z + o.half.z, b.pos.z + b.half.z) -
+                Math.max(o.pos.z - o.half.z, b.pos.z - b.half.z);
+              if (overlapX > 0.18 && overlapZ > 0.18 &&
+                  Math.abs((o.pos.y + o.half.y) - bottom) < 0.16) {
+                // 支えているブロック自体が動いた・傾いたら、上のブロックも起きる
+                var supportMoved = len(sub(o.pos, o.startPos)) > 0.22 ||
+                  qAxes(o.q)[1].y < 0.92 || !o.asleep;
+                if (supportMoved) { supported = false; break; }
+                supported = true;
+              }
+            }
+          }
+          if (!supported) b.asleep = false;
+          else return;
+        }
+        b.vel.y -= GRAV * sdt;
+        b.pos = add(b.pos, scale(b.vel, sdt));
+        var wq = [b.av.x, b.av.y, b.av.z, 0];
+        var dq = qMul(wq, b.q);
+        b.q = qNorm([
+          b.q[0] + 0.5 * sdt * dq[0],
+          b.q[1] + 0.5 * sdt * dq[1],
+          b.q[2] + 0.5 * sdt * dq[2],
+          b.q[3] + 0.5 * sdt * dq[3]
+        ]);
+        b.vel = scale(b.vel, 0.999);
+        b.av = scale(b.av, 0.995);
+      });
+      balls.forEach(function (ball) {
+        ball.vel.y -= GRAV * sdt;
+        ball.pos = add(ball.pos, scale(ball.vel, sdt));
+      });
+      for (var iter = 0; iter < 2; iter++) {
+        bodies.forEach(function (b) { if (!b.asleep) collideGround(b); });
+        for (var i = 0; i < bodies.length; i++) {
+          for (var j = i + 1; j < bodies.length; j++) {
+            if (bodies[i].asleep && bodies[j].asleep) continue;
+            collideBoxes(bodies[i], bodies[j]);
+          }
+        }
+        balls.forEach(function (ball) {
+          var ballGround = groundYAt(ball.pos.x, ball.pos.z);
+          if (ball.pos.y - ball.r < ballGround) {
+            ball.pos.y = ballGround + ball.r;
+            if (ball.vel.y < 0) ball.vel.y = 0; // 地面ではバウンドしない
+            ball.vel.x *= 0.82;
+            ball.vel.z *= 0.82;
+          }
+          bodies.forEach(function (b) { collideBallBox(ball, b); });
+        });
+      }
+      bodies.forEach(function (b) {
+        if (b.asleep) return;
+        var sp = len(b.vel);
+        if (sp < 0.06 && len(b.av) < 0.03) {
+          // 支えがあるときだけ寝る（空中で速度が小さいだけでは寝ない）
+          var bottom = b.pos.y - b.half.y;
+          var supported = bottom < groundYAt(b.pos.x, b.pos.z) + 0.08;
+          if (!supported) {
+            for (var k = 0; k < bodies.length; k++) {
+              var o = bodies[k];
+              if (o === b) continue;
+              var overlapX = Math.min(o.pos.x + o.half.x, b.pos.x + b.half.x) -
+                Math.max(o.pos.x - o.half.x, b.pos.x - b.half.x);
+              var overlapZ = Math.min(o.pos.z + o.half.z, b.pos.z + b.half.z) -
+                Math.max(o.pos.z - o.half.z, b.pos.z - b.half.z);
+              if (overlapX > 0.15 && overlapZ > 0.15 &&
+                  Math.abs((o.pos.y + o.half.y) - bottom) < 0.18) {
+                supported = true;
+                break;
+              }
+            }
+          }
+          if (supported) {
+            b.vel = scale(b.vel, 0.82);
+            b.av = scale(b.av, 0.82);
+          }
+          b.calmTime = supported ? (b.calmTime || 0) + sdt : 0;
+          if (sp < 0.012 && len(b.av) < 0.006 && b.calmTime > 1.5) {
+            b.asleep = true;
+            b.vel = v3(0, 0, 0);
+            b.av = v3(0, 0, 0);
+          }
+        } else {
+          b.calmTime = 0;
+        }
+      });
+    }
+    balls = balls.filter(function (ball) {
+      return ball.pos.z < 90 && ball.pos.y > -5 && Math.abs(ball.pos.x) < 60;
+    });
+  }
+  function maxTopInfo() {
+    var top = 0;
+    var tops = [];
+    bodies.forEach(function (b) {
+      // 台座からはみ出したパーツは対象外（全体が台座内に収まるものだけ数える）
+      var pts = corners(b);
+      var fullyInside = pts.every(function (p) {
+        return p.x >= PLATFORM.minX && p.x <= PLATFORM.maxX &&
+               p.z >= PLATFORM.minZ && p.z <= PLATFORM.maxZ;
+      });
+      if (!fullyInside) return;
+      var bodyTop = 0;
+      var bodyTopPoint = null;
+      pts.forEach(function (p) {
+        if (p.y > bodyTop) { bodyTop = p.y; bodyTopPoint = p; }
+      });
+      tops.push({ y: bodyTop, point: bodyTopPoint });
+      if (bodyTop > top) top = bodyTop;
+    });
+    return {
+      top: top,
+      points: tops.filter(function (t) { return t.y >= top - 0.05; })
+        .map(function (t) { return t.point; })
+    };
+  }
+  function maxTopHeight() { return maxTopInfo().top; }
+
+  function buildStage(idx) {
+    bodies = [];
+    balls = [];
+    ballsLeft = 6;
+    stageIndex = ((idx % TOTAL_STAGES) + TOTAL_STAGES) % TOTAL_STAGES;
+    idx = stageIndex;
+    var cz = 30;
+    if (idx === 0) {
+      for (var level = 0; level < 4; level++) {
+        var y = 1.1 + level * 2.55;
+        [[-1.7, -1.7], [1.7, -1.7], [-1.7, 1.7], [1.7, 1.7]].forEach(function (o) {
+          addBox(o[0], y, cz + o[1], 0.65, 2.2, 0.65);
+        });
+        addBox(0, y + 1.28, cz, 4.6, 0.35, 4.6);
+      }
+      addBox(0, 1.1 + 3 * 2.55 + 1.28 + 0.18 + 0.55, cz, 1.1, 1.1, 1.1,
+        { star: true, color: [255, 209, 102] });
+    } else if (idx === 1) {
+      for (var r = 0; r < 5; r++) {
+        addBox(-3.4, 0.55 + r * 1.1, cz, 2.0, 1.1, 1.2);
+        addBox(3.4, 0.55 + r * 1.1, cz, 2.0, 1.1, 1.2);
+        addBox(-3.4, 0.55 + r * 1.1, cz + 3.4, 2.0, 1.1, 1.2);
+        addBox(3.4, 0.55 + r * 1.1, cz + 3.4, 2.0, 1.1, 1.2);
+      }
+      addBox(0, 5.7, cz, 8.8, 0.4, 1.4);
+      addBox(0, 5.7, cz + 3.4, 8.8, 0.4, 1.4);
+      addBox(-1.4, 1.3, cz + 1.7, 0.65, 2.6, 0.65);
+      addBox(1.4, 1.3, cz + 1.7, 0.65, 2.6, 0.65);
+      addBox(0, 2.8, cz + 1.7, 3.6, 0.35, 1.6);
+      addBox(-3.4, 6.45, cz, 1.1, 1.1, 1.1, { star: true, color: [255, 209, 102] });
+      addBox(3.4, 6.45, cz, 1.1, 1.1, 1.1, { star: true, color: [255, 209, 102] });
+      addBox(0, 3.53, cz + 1.7, 1.1, 1.1, 1.1, { star: true, color: [255, 209, 102] });
+    } else if (idx === 2) {
+      var rows = 5;
+      for (var row = 0; row < rows; row++) {
+        var count = rows - row;
+        for (var ix = 0; ix < count; ix++) {
+          for (var iz = 0; iz < count; iz++) {
+            addBox((ix - (count - 1) / 2) * 1.55, 0.55 + row * 1.1,
+              cz + (iz - (count - 1) / 2) * 1.55, 1.5, 1.1, 1.5);
+          }
+        }
+      }
+      addBox(0, 0.55 + rows * 1.1 + 0.55, cz, 1.1, 1.1, 1.1,
+        { star: true, color: [255, 209, 102] });
+    } else {
+      buildProcedural(idx, cz);
+    }
+    cleared = false;
+    clearTimer = 0;
+    shotsFired = 0;
+    message = '第' + (idx + 1) + '面／全' + TOTAL_STAGES +
+      '面　トリガーを握って振り、離して鉄球を投げよう（6個）';
+    updateStatus();
+    drawScene();
+  }
+  function score() {
+    var fallen = 0, stars = 0;
+    bodies.forEach(function (b) {
+      var up = qAxes(b.q)[1].y;
+      var fell = (b.startY - b.pos.y > 1.3) || up < 0.65;
+      if (fell && !b.star) fallen++;
+      if (b.star && b.pos.y < 1.1) stars++;
+    });
+    return { fallen: fallen, stars: stars, points: fallen * 100 + stars * 500 };
+  }
+  function updateStatus() {
+    var s = score();
+    var topCm = Math.round(maxTopHeight() * SCALE * 100);
+    els.status.textContent = message + '　得点 ' + s.points +
+      '（崩れ ' + s.fallen + '・⭐ ' + s.stars + '）　鉄球残り ' + ballsLeft +
+      '　最大高さ ' + topCm + 'cm / 44cm以下でクリア';
+  }
+  function checkClear(dtPhys) {
+    if (cleared || shotsFired === 0) return;
+    var maxSpeed = 0;
+    bodies.forEach(function (b) {
+      if (inPlatform(b.pos)) maxSpeed = Math.max(maxSpeed, len(b.vel));
+    });
+    if (maxTopHeight() <= CLEAR_HEIGHT && maxSpeed < 0.9) {
+      clearTimer += dtPhys;
+      if (clearTimer > 0.5) {
+        cleared = true;
+        message = '🎉 クリア！第' + (stageIndex + 1) + '面 ' + score().points +
+          '点（鉄球残り ' + ballsLeft + '）' +
+          (stageIndex + 1 >= TOTAL_STAGES ? '　全30面制覇！' : '');
+        updateStatus();
+      }
+    } else {
+      clearTimer = 0;
+    }
+  }
+
+  // ---------- 投球 ----------
+  function throwBall(posPhys, velPhys) {
+    if (ballsLeft <= 0 || cleared) return false;
+    ballsLeft--;
+    shotsFired++;
+    var mass = 15;
+    balls.push({
+      pos: posPhys, vel: velPhys, av: v3(0, 0, 0),
+      r: 0.42, mass: mass, invM: 1 / mass,
+      invI: 2.5 / (mass * 0.42 * 0.42), asleep: false
+    });
+    message = '投げた！';
+    updateStatus();
+    return true;
+  }
+  // コントローラー履歴 [{t:秒, p:[x,y,z]}] から速度(m/s)を推定。
+  // 直近windowSecの両端差分を、区間ごとの速度の重み付き平均で平滑化する。
+  function estimateVelocity(history, windowSec) {
+    if (!history || history.length < 2) return [0, 0, 0];
+    var last = history[history.length - 1];
+    var pts = history.filter(function (h) { return last.t - h.t <= windowSec; });
+    if (pts.length < 2) pts = history.slice(-2);
+    var vx = 0, vy = 0, vz = 0, wSum = 0;
+    for (var i = 1; i < pts.length; i++) {
+      var dt = pts[i].t - pts[i - 1].t;
+      if (dt <= 0.0005) continue;
+      var w = i; // 新しい区間ほど重く
+      vx += (pts[i].p[0] - pts[i - 1].p[0]) / dt * w;
+      vy += (pts[i].p[1] - pts[i - 1].p[1]) / dt * w;
+      vz += (pts[i].p[2] - pts[i - 1].p[2]) / dt * w;
+      wSum += w;
+    }
+    if (!wSum) return [0, 0, 0];
+    return [vx / wSum, vy / wSum, vz / wSum];
+  }
+  function throwFromHand(posVR, velVR) {
+    var speed = Math.sqrt(velVR[0] * velVR[0] + velVR[1] * velVR[1] +
+      velVR[2] * velVR[2]);
+    if (speed < 0.35) return false; // そっと離しただけなら消費しない
+    var boosted = [velVR[0] * THROW_BOOST, velVR[1] * THROW_BOOST,
+      velVR[2] * THROW_BOOST];
+    return throwBall(vrToPhys(posVR), vrVelToPhys(boosted));
+  }
+
+  // ---------- WebGL描画 ----------
+  var gl = null;
+  try {
+    gl = canvas.getContext('webgl', { antialias: true, alpha: false }) ||
+         canvas.getContext('experimental-webgl');
+  } catch (e) { gl = null; }
+  var VSRC = 'attribute vec3 aPos;attribute vec3 aCol;' +
+    'uniform mat4 uView;uniform mat4 uProj;varying vec3 vCol;' +
+    'void main(){gl_Position=uProj*uView*vec4(aPos,1.0);vCol=aCol;}';
+  var FSRC = 'precision mediump float;varying vec3 vCol;' +
+    'void main(){gl_FragColor=vec4(vCol,1.0);}';
+  var VSRC_TEX = 'attribute vec3 aPos;attribute vec2 aUv;' +
+    'uniform mat4 uView;uniform mat4 uProj;varying vec2 vUv;' +
+    'void main(){gl_Position=uProj*uView*vec4(aPos,1.0);vUv=aUv;}';
+  var FSRC_TEX = 'precision mediump float;varying vec2 vUv;' +
+    'uniform sampler2D uTex;void main(){gl_FragColor=texture2D(uTex,vUv);}';
+  var prog = null, progTex = null, bufColor = null, bufLine = null, bufTex = null;
+  var hudTex = null, panelTex = null;
+  var renderStats = { drawCalls: 0, tris: 0 };
+  function makeProgram(vs, fs) {
+    function sh(type, src) {
+      var s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    }
+    var p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    return p;
+  }
+  function initGL() {
+    if (!gl) return false;
+    prog = makeProgram(VSRC, FSRC);
+    progTex = makeProgram(VSRC_TEX, FSRC_TEX);
+    bufColor = gl.createBuffer();
+    bufLine = gl.createBuffer();
+    bufTex = gl.createBuffer();
+    hudTex = gl.createTexture();
+    panelTex = gl.createTexture();
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.clearColor(0.53, 0.68, 0.84, 1);
+    return true;
+  }
+  var glReady = initGL();
+
+  // 頂点+色を積むヘルパー（VR座標、Y上、-Zが建物方向）
+  function pushTri(arr, a, b, c, col) {
+    arr.push(a[0], a[1], a[2], col[0], col[1], col[2],
+             b[0], b[1], b[2], col[0], col[1], col[2],
+             c[0], c[1], c[2], col[0], col[1], col[2]);
+  }
+  function pushQuad(arr, a, b, c, d, col) {
+    pushTri(arr, a, b, c, col);
+    pushTri(arr, a, c, d, col);
+  }
+  function shadeCol(col, f) {
+    return [Math.min(1, col[0] * f), Math.min(1, col[1] * f),
+            Math.min(1, col[2] * f)];
+  }
+  var BOX_FACES = [
+    { n: [1, 0, 0], c: [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]] },
+    { n: [-1, 0, 0], c: [[-1, -1, 1], [-1, 1, 1], [-1, 1, -1], [-1, -1, -1]] },
+    { n: [0, 1, 0], c: [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]] },
+    { n: [0, -1, 0], c: [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]] },
+    { n: [0, 0, 1], c: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
+    { n: [0, 0, -1], c: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] }
+  ];
+  var BOX_EDGES = [[0, 1], [1, 3], [3, 2], [2, 0], [4, 5], [5, 7], [7, 6],
+    [6, 4], [0, 4], [1, 5], [3, 7], [2, 6]];
+  var LIGHT = norm(v3(-0.4, 0.85, -0.35));
+  function bodyCornersVR(b) {
+    var pts = [];
+    [-1, 1].forEach(function (sx) {
+      [-1, 1].forEach(function (sy) {
+        [-1, 1].forEach(function (sz) {
+          pts.push(physToVR(add(b.pos, qRotate(b.q,
+            v3(sx * b.half.x, sy * b.half.y, sz * b.half.z)))));
+        });
+      });
+    });
+    return pts; // index = (sx>0?4:0)+(sy>0?2:0)+(sz>0?1:0) ではなく生成順
+  }
+  function cornerIndex(sx, sy, sz) {
+    return (sx > 0 ? 4 : 0) + (sy > 0 ? 2 : 0) + (sz > 0 ? 1 : 0);
+  }
+  function buildSceneGeometry() {
+    var tris = [];
+    var lines = [];
+    // 地面（一段低い周り）とグリッド
+    var groundY = OUTSIDE_Y * SCALE;
+    pushQuad(tris, [-9, groundY, 4], [9, groundY, 4], [9, groundY, -14],
+      [-9, groundY, -14], [0.62, 0.66, 0.58]);
+    var gx, gz;
+    for (gx = -8; gx <= 8; gx += 1) {
+      lines.push(gx, groundY + 0.002, 4, 0.45, 0.48, 0.42,
+                 gx, groundY + 0.002, -14, 0.45, 0.48, 0.42);
+    }
+    for (gz = -14; gz <= 4; gz += 1) {
+      lines.push(-9, groundY + 0.002, gz, 0.45, 0.48, 0.42,
+                 9, groundY + 0.002, gz, 0.45, 0.48, 0.42);
+    }
+    // 台座（上面＋側面）
+    var px0 = PLATFORM.minX * SCALE, px1 = PLATFORM.maxX * SCALE;
+    var pz0 = -(PLATFORM.maxZ - PLAYER_Z_PHYS) * SCALE; // 奥
+    var pz1 = -(PLATFORM.minZ - PLAYER_Z_PHYS) * SCALE; // 手前
+    var platCol = [0.78, 0.68, 0.52], platSide = [0.58, 0.49, 0.37];
+    pushQuad(tris, [px0, 0, pz1], [px1, 0, pz1], [px1, 0, pz0], [px0, 0, pz0], platCol);
+    pushQuad(tris, [px0, groundY, pz1], [px1, groundY, pz1], [px1, 0, pz1],
+      [px0, 0, pz1], platSide);
+    pushQuad(tris, [px1, groundY, pz0], [px0, groundY, pz0], [px0, 0, pz0],
+      [px1, 0, pz0], platSide);
+    pushQuad(tris, [px0, groundY, pz0], [px0, groundY, pz1], [px0, 0, pz1],
+      [px0, 0, pz0], platSide);
+    pushQuad(tris, [px1, groundY, pz1], [px1, groundY, pz0], [px1, 0, pz0],
+      [px1, 0, pz1], platSide);
+    // ブロック
+    bodies.forEach(function (b) {
+      var pts = bodyCornersVR(b);
+      var base = [b.color[0] / 255, b.color[1] / 255, b.color[2] / 255];
+      BOX_FACES.forEach(function (face) {
+        var nPhys = qRotate(b.q, v3(face.n[0], face.n[1], face.n[2]));
+        var f = 0.55 + 0.45 * Math.max(0, dot(nPhys, LIGHT));
+        var col = shadeCol(base, f);
+        var q = face.c.map(function (c) {
+          return pts[cornerIndex(c[0], c[1], c[2])];
+        });
+        pushQuad(tris, q[0], q[1], q[2], q[3], col);
+      });
+      // 辺（生成順の角同士。sx外側ループなので対応表で引く）
+      var cornerOf = function (sx, sy, sz) {
+        return pts[((sx > 0 ? 1 : 0) * 4) + ((sy > 0 ? 1 : 0) * 2) + (sz > 0 ? 1 : 0)];
+      };
+      var signs = [[-1, -1, -1], [-1, -1, 1], [-1, 1, -1], [-1, 1, 1],
+                   [1, -1, -1], [1, -1, 1], [1, 1, -1], [1, 1, 1]];
+      BOX_EDGES.forEach(function (e) {
+        var a = cornerOf(signs[e[0]][0], signs[e[0]][1], signs[e[0]][2]);
+        var c = cornerOf(signs[e[1]][0], signs[e[1]][1], signs[e[1]][2]);
+        lines.push(a[0], a[1], a[2], 0.35, 0.22, 0.12,
+                   c[0], c[1], c[2], 0.35, 0.22, 0.12);
+      });
+      if (b.star) {
+        // ⭐は上面に小さな黄色い菱形で示す
+        var top = physToVR(add(b.pos, qRotate(b.q, v3(0, b.half.y + 0.06, 0))));
+        var r = 0.09;
+        pushQuad(tris, [top[0] - r, top[1], top[2]], [top[0], top[1], top[2] - r],
+          [top[0] + r, top[1], top[2]], [top[0], top[1], top[2] + r],
+          [1.0, 0.82, 0.25]);
+      }
+    });
+    // 最大高さマーカー（基準超過時のみ）
+    var topInfo = maxTopInfo();
+    if (topInfo.top > CLEAR_HEIGHT) {
+      topInfo.points.forEach(function (p) {
+        var v = physToVR(p);
+        lines.push(v[0], v[1], v[2], 0.94, 0.36, 0.42,
+                   v[0], v[1] + 0.22, v[2], 0.94, 0.36, 0.42);
+      });
+    }
+    // 鉄球（飛んでいるもの＋手元）
+    balls.forEach(function (ball) {
+      pushSphere(tris, physToVR(ball.pos), ball.r * SCALE, [0.23, 0.26, 0.32]);
+    });
+    heldBalls.forEach(function (h) {
+      if (h) pushSphere(tris, h, 0.42 * SCALE, [0.32, 0.36, 0.44]);
+    });
+    // コントローラーのレイ（クリア後の選択用）
+    controllerRays.forEach(function (ray) {
+      if (!ray) return;
+      var end = [ray.o[0] + ray.d[0] * 4, ray.o[1] + ray.d[1] * 4,
+                 ray.o[2] + ray.d[2] * 4];
+      lines.push(ray.o[0], ray.o[1], ray.o[2], 1, 1, 1,
+                 end[0], end[1], end[2], 1, 1, 1);
+    });
+    return { tris: new Float32Array(tris), lines: new Float32Array(lines) };
+  }
+  function pushSphere(arr, center, radius, col) {
+    var latSegs = 10, lonSegs = 14;
+    function pt(lat, lon) {
+      var phi = lat / latSegs * Math.PI;
+      var theta = lon / lonSegs * Math.PI * 2;
+      var n = [Math.sin(phi) * Math.cos(theta), Math.cos(phi),
+               Math.sin(phi) * Math.sin(theta)];
+      return {
+        p: [center[0] + n[0] * radius, center[1] + n[1] * radius,
+            center[2] + n[2] * radius],
+        f: 0.45 + 0.55 * Math.max(0, n[0] * -0.4 + n[1] * 0.85 + n[2] * -0.35)
+      };
+    }
+    for (var lat = 0; lat < latSegs; lat++) {
+      for (var lon = 0; lon < lonSegs; lon++) {
+        var a = pt(lat, lon), b = pt(lat, lon + 1);
+        var c = pt(lat + 1, lon + 1), d = pt(lat + 1, lon);
+        pushQuad(arr, a.p, b.p, c.p, d.p, shadeCol(col, (a.f + c.f) / 2));
+      }
+    }
+  }
+  function drawColorData(buf, data, mode, view, proj) {
+    if (!data.length) return;
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    var aPos = gl.getAttribLocation(prog, 'aPos');
+    var aCol = gl.getAttribLocation(prog, 'aCol');
+    gl.enableVertexAttribArray(aPos);
+    gl.enableVertexAttribArray(aCol);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 24, 12);
+    gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uView'), false, view);
+    gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uProj'), false, proj);
+    gl.drawArrays(mode, 0, data.length / 6);
+    gl.disableVertexAttribArray(aPos);
+    gl.disableVertexAttribArray(aCol);
+    renderStats.drawCalls++;
+  }
+  // Canvasテクスチャのパネル
+  var hudCanvas = document.createElement('canvas');
+  hudCanvas.width = 512; hudCanvas.height = 256;
+  var panelCanvas = document.createElement('canvas');
+  panelCanvas.width = 640; panelCanvas.height = 320;
+  function uploadTexture(tex, cnv) {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cnv);
+  }
+  function drawTexturedQuad(tex, corners, view, proj) {
+    // corners: 左下,右下,右上,左上
+    var uvs = [[0, 1], [1, 1], [1, 0], [0, 0]];
+    var idx = [0, 1, 2, 0, 2, 3];
+    var data = [];
+    idx.forEach(function (i) {
+      data.push(corners[i][0], corners[i][1], corners[i][2], uvs[i][0], uvs[i][1]);
+    });
+    gl.useProgram(progTex);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufTex);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    var aPos = gl.getAttribLocation(progTex, 'aPos');
+    var aUv = gl.getAttribLocation(progTex, 'aUv');
+    gl.enableVertexAttribArray(aPos);
+    gl.enableVertexAttribArray(aUv);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 20, 12);
+    gl.uniformMatrix4fv(gl.getUniformLocation(progTex, 'uView'), false, view);
+    gl.uniformMatrix4fv(gl.getUniformLocation(progTex, 'uProj'), false, proj);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(gl.getUniformLocation(progTex, 'uTex'), 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.disableVertexAttribArray(aPos);
+    gl.disableVertexAttribArray(aUv);
+    renderStats.drawCalls++;
+  }
+  var lastHudUpdate = 0;
+  function updateHudTexture(nowMs) {
+    if (nowMs - lastHudUpdate < 250) return;
+    lastHudUpdate = nowMs;
+    var c = hudCanvas.getContext('2d');
+    c.fillStyle = 'rgba(16,24,40,0.88)';
+    c.fillRect(0, 0, 512, 256);
+    c.fillStyle = '#eef3fb';
+    c.font = '800 44px system-ui, sans-serif';
+    c.textAlign = 'left';
+    c.fillText('第' + (stageIndex + 1) + '面／全30面', 28, 62);
+    c.font = '700 40px system-ui, sans-serif';
+    c.fillText('鉄球残り ' + ballsLeft + '　得点 ' + score().points, 28, 128);
+    var topCm = Math.round(maxTopHeight() * SCALE * 100);
+    c.fillStyle = topCm <= 44 ? '#7ee2a0' : '#ef8b96';
+    c.fillText('最大高さ ' + topCm + 'cm / 44cm以下', 28, 194);
+    uploadTexture(hudTex, hudCanvas);
+  }
+  function updatePanelTexture() {
+    var c = panelCanvas.getContext('2d');
+    c.fillStyle = 'rgba(16,24,40,0.92)';
+    c.fillRect(0, 0, 640, 320);
+    c.fillStyle = '#ffd166';
+    c.font = '900 64px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.fillText('🎉 クリア！', 320, 84);
+    c.fillStyle = '#eef3fb';
+    c.font = '700 36px system-ui, sans-serif';
+    c.fillText('第' + (stageIndex + 1) + '面　' + score().points + '点（鉄球残り ' +
+      ballsLeft + '）', 320, 142);
+    c.fillStyle = 'rgba(255,255,255,0.16)';
+    c.fillRect(24, 180, 280, 110);
+    c.fillStyle = 'rgba(64,180,110,0.65)';
+    c.fillRect(336, 180, 280, 110);
+    c.fillStyle = '#ffffff';
+    c.font = '800 44px system-ui, sans-serif';
+    c.fillText('もう一回', 164, 250);
+    c.fillText(stageIndex + 1 >= TOTAL_STAGES ? '最初から →' : '次の面へ →', 476, 250);
+    uploadTexture(panelTex, panelCanvas);
+  }
+  var PANEL = { z: -3.4, y: 1.45, w: 1.7, h: 0.85 };
+  function renderView(view, proj, nowMs) {
+    if (!glReady) return;
+    var geo = buildSceneGeometry();
+    renderStats.tris = geo.tris.length / 18;
+    drawColorData(bufColor, geo.tris, gl.TRIANGLES, view, proj);
+    drawColorData(bufLine, geo.lines, gl.LINES, view, proj);
+    updateHudTexture(nowMs);
+    // HUDは左下寄り、視界の邪魔にならない位置
+    drawTexturedQuad(hudTex, [
+      [-1.85, 0.28, -2.7], [-0.95, 0.28, -2.7],
+      [-0.95, 0.73, -2.7], [-1.85, 0.73, -2.7]
+    ], view, proj);
+    if (cleared) {
+      updatePanelTexture();
+      var hw = PANEL.w / 2, hh = PANEL.h / 2;
+      drawTexturedQuad(panelTex, [
+        [-hw, PANEL.y - hh, PANEL.z], [hw, PANEL.y - hh, PANEL.z],
+        [hw, PANEL.y + hh, PANEL.z], [-hw, PANEL.y + hh, PANEL.z]
+      ], view, proj);
+    }
+  }
+  // 行列ヘルパー（列優先）
+  function projMatrix(fovY, aspect, near, far) {
+    var t = 1 / Math.tan(fovY / 2);
+    return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0,
+      0, 0, (far + near) / (near - far), -1,
+      0, 0, 2 * far * near / (near - far), 0]);
+  }
+  function viewMatrix(pos, yawRad, pitchRad) {
+    var cy = Math.cos(yawRad), sy = Math.sin(yawRad);
+    var cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
+    // 前方 = (-sy*cp, sp, -cy*cp)。右 = (cy,0,-sy)、上 = 前方×右 の直交系
+    var fwd = [-sy * cp, sp, -cy * cp];
+    var right = [cy, 0, -sy];
+    // up = right × fwd（右手系: right=X, up=Y, 後方=-fwd=Z）
+    var up = [right[1] * fwd[2] - right[2] * fwd[1],
+              right[2] * fwd[0] - right[0] * fwd[2],
+              right[0] * fwd[1] - right[1] * fwd[0]];
+    function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    return new Float32Array([
+      right[0], up[0], -fwd[0], 0,
+      right[1], up[1], -fwd[1], 0,
+      right[2], up[2], -fwd[2], 0,
+      -dot3(right, pos), -dot3(up, pos), dot3(fwd, pos), 1]);
+  }
+
+  // ---------- 非VRプレビュー ----------
+  var previewYaw = 0, previewPitch = -0.04;
+  var heldBalls = [null, null];
+  var controllerRays = [null, null];
+  function drawScene() {
+    if (!glReady || xr.session) return;
+    var w = canvas.width, h = canvas.height;
+    gl.viewport(0, 0, w, h);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    var view = viewMatrix([0, 1.6, 1.2], previewYaw, previewPitch);
+    var proj = projMatrix(1.05, w / h, 0.05, 60);
+    renderView(view, proj, performance.now());
+  }
+  function previewThrow() {
+    // クリック投球: 視点方向へ固定速度（物理30、仰角は視点+少し上）
+    var yawRad = previewYaw, pitchRad = previewPitch + 0.16;
+    var dirPhys = v3(-Math.sin(yawRad) * Math.cos(pitchRad),
+      Math.sin(pitchRad), Math.cos(yawRad) * Math.cos(pitchRad));
+    var posPhys = vrToPhys([0, 1.5, 0.8]);
+    throwBall(posPhys, scale(dirPhys, 30));
+  }
+  var dragState = null;
+  canvas.addEventListener('pointerdown', function (e) {
+    canvas.focus();
+    dragState = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!dragState) return;
+    var dx = e.clientX - dragState.x, dy = e.clientY - dragState.y;
+    dragState.moved += Math.abs(dx) + Math.abs(dy);
+    previewYaw -= dx * 0.004;
+    previewPitch = Math.max(-0.7, Math.min(0.7, previewPitch - dy * 0.004));
+    dragState.x = e.clientX;
+    dragState.y = e.clientY;
+  });
+  canvas.addEventListener('pointerup', function () {
+    if (dragState && dragState.moved < 6 &&
+        performance.now() - dragState.t < 400) {
+      previewThrow();
+    }
+    dragState = null;
+  });
+
+  // ---------- WebXR ----------
+  var xr = { session: null, refSpace: null, supported: false };
+  var controllers = [
+    { holding: false, triggerPrev: false, history: [], pos: null },
+    { holding: false, triggerPrev: false, history: [], pos: null }
+  ];
+  function setVrStatus(msg) {
+    message = msg;
+    updateStatus();
+  }
+  function checkXrSupport() {
+    if (!navigator.xr || !navigator.xr.isSessionSupported) {
+      els.vr.disabled = true;
+      setVrStatus('このブラウザはWebXR非対応です。通常表示のプレビューで動作します。Quest 3のブラウザで開いてください');
+      return;
+    }
+    navigator.xr.isSessionSupported('immersive-vr').then(function (ok) {
+      xr.supported = !!ok;
+      els.vr.disabled = !ok;
+      if (ok) setVrStatus('VR対応を確認しました。「VRで開始」を押してください');
+      else setVrStatus('immersive-vrが使えません。通常表示のプレビューで動作します');
+    }).catch(function (e) {
+      els.vr.disabled = true;
+      setVrStatus('WebXR確認でエラー: ' + e.message);
+    });
+  }
+  function startXr() {
+    if (!navigator.xr) return;
+    navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor']
+    }).then(function (session) {
+      xr.session = session;
+      var layerPromise = Promise.resolve();
+      if (glReady && typeof XRWebGLLayer !== 'undefined') {
+        if (gl.makeXRCompatible) layerPromise = gl.makeXRCompatible();
+        layerPromise = layerPromise.then(function () {
+          session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+        });
+      }
+      return layerPromise.then(function () {
+        return session.requestReferenceSpace('local-floor')
+          .catch(function () { return session.requestReferenceSpace('local'); });
+      }).then(function (refSpace) {
+        xr.refSpace = refSpace;
+        session.addEventListener('end', function () {
+          xr.session = null;
+          heldBalls = [null, null];
+          controllerRays = [null, null];
+          setVrStatus('VRを終了しました。「VRで開始」で再開できます');
+          requestAnimationFrame(domFrame);
+        });
+        setVrStatus('VR実行中。トリガーを握って振り、離して投げよう');
+        session.requestAnimationFrame(xrFrame);
+      });
+    }).catch(function (e) {
+      setVrStatus('VR開始に失敗: ' + e.message);
+    });
+  }
+  function panelSelect(ray) {
+    if (!ray || Math.abs(ray.d[2]) < 0.001) return null;
+    var t = (PANEL.z - ray.o[2]) / ray.d[2];
+    if (t <= 0) return null;
+    var x = ray.o[0] + ray.d[0] * t;
+    var y = ray.o[1] + ray.d[1] * t;
+    if (Math.abs(x) > PANEL.w / 2 || Math.abs(y - PANEL.y) > PANEL.h / 2) return null;
+    return x < 0 ? 'again' : 'next';
+  }
+  function pollControllers(frame, session, nowSec) {
+    var sources = [];
+    if (session.inputSources) {
+      for (var i = 0; i < session.inputSources.length; i++) {
+        var src = session.inputSources[i];
+        if (src.targetRayMode === 'tracked-pointer' && src.gamepad) sources.push(src);
+      }
+    }
+    heldBalls = [null, null];
+    controllerRays = [null, null];
+    sources.slice(0, 2).forEach(function (src, idx) {
+      var ctl = controllers[idx];
+      var gripPose = src.gripSpace ? frame.getPose(src.gripSpace, xr.refSpace) : null;
+      var rayPose = frame.getPose(src.targetRaySpace, xr.refSpace);
+      var pos = null;
+      if (gripPose) {
+        var gp = gripPose.transform.position;
+        pos = [gp.x, gp.y, gp.z];
+      } else if (rayPose) {
+        var rp = rayPose.transform.position;
+        pos = [rp.x, rp.y, rp.z];
+      }
+      if (rayPose) {
+        var m = rayPose.transform.matrix;
+        var o = rayPose.transform.position;
+        controllerRays[idx] = {
+          o: [o.x, o.y, o.z],
+          d: [-m[8], -m[9], -m[10]]
+        };
+      }
+      var trigger = 0;
+      if (src.gamepad.buttons && src.gamepad.buttons[0]) {
+        var b = src.gamepad.buttons[0];
+        trigger = b.value > 0 ? b.value : (b.pressed ? 1 : 0);
+      }
+      var pressed = trigger > 0.55;
+      if (pos) {
+        ctl.pos = pos;
+        ctl.history.push({ t: nowSec, p: pos.slice() });
+        while (ctl.history.length && nowSec - ctl.history[0].t > 0.3) {
+          ctl.history.shift();
+        }
+      }
+      if (pressed && !ctl.triggerPrev) {
+        if (cleared) {
+          var choice = panelSelect(controllerRays[idx]);
+          if (choice === 'again') buildStage(stageIndex);
+          else if (choice === 'next') buildStage(stageIndex + 1);
+        } else if (ballsLeft > 0 && pos) {
+          ctl.holding = true;
+          ctl.history = [{ t: nowSec, p: pos.slice() }];
+        }
+      }
+      if (!pressed && ctl.triggerPrev && ctl.holding) {
+        ctl.holding = false;
+        if (pos) {
+          var vel = estimateVelocity(ctl.history, 0.12);
+          throwFromHand(pos, vel);
+        }
+      }
+      if (ctl.holding && pos) heldBalls[idx] = pos;
+      ctl.triggerPrev = pressed;
+    });
+  }
+  function xrFrame(nowMs, frame) {
+    var session = frame.session;
+    session.requestAnimationFrame(xrFrame);
+    advance(nowMs);
+    pollControllers(frame, session, nowMs / 1000);
+    var pose = frame.getViewerPose(xr.refSpace);
+    if (!pose || !glReady) return;
+    var layer = session.renderState.baseLayer;
+    if (!layer) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    for (var i = 0; i < pose.views.length; i++) {
+      var view = pose.views[i];
+      var vp = layer.getViewport(view);
+      gl.viewport(vp.x, vp.y, vp.width, vp.height);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      renderView(view.transform.inverse.matrix, view.projectionMatrix, nowMs);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // ---------- メインループ ----------
+  var lastTs = 0;
+  function advance(nowMs) {
+    if (!lastTs) { lastTs = nowMs; return; }
+    var dtReal = Math.min(0.05, Math.max(0, (nowMs - lastTs) / 1000));
+    lastTs = nowMs;
+    var dtPhys = dtReal * TIME_SCALE;
+    stepPhysics(dtPhys);
+    checkClear(dtPhys);
+  }
+  function domFrame(nowMs) {
+    if (xr.session) return;
+    requestAnimationFrame(domFrame);
+    advance(nowMs);
+    drawScene();
+  }
+  els.vr.addEventListener('click', function () { startXr(); this.blur(); });
+  $('bt-again').addEventListener('click', function () {
+    buildStage(stageIndex); this.blur();
+  });
+  $('bt-next').addEventListener('click', function () {
+    buildStage(stageIndex + 1); this.blur();
+  });
+  $('bt-prev').addEventListener('click', function () {
+    buildStage(stageIndex - 1); this.blur();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'r' || e.key === 'R') buildStage(stageIndex);
+    if (e.key === ' ') { previewThrow(); e.preventDefault(); }
+  });
+
+  // ---------- テスト用フック ----------
+  if (/[?&]test=1/.test(location.search)) {
+    window.__ballThrowVR = {
+      snapshot: function () {
+        var s = score();
+        var maxSpeed = 0;
+        bodies.forEach(function (b) { maxSpeed = Math.max(maxSpeed, len(b.vel)); });
+        var asleepFloating = bodies.filter(function (b) {
+          return b.asleep && b.pos.y - b.half.y > 0.3 &&
+            len(sub(b.pos, b.startPos)) < 0.05;
+        }).length;
+        return {
+          stage: stageIndex, blocks: bodies.length, balls: balls.length,
+          ballsLeft: ballsLeft, cleared: cleared,
+          maxTop: Math.round(maxTopHeight() * 100) / 100,
+          maxTopCm: Math.round(maxTopHeight() * SCALE * 100),
+          fallen: s.fallen, stars: s.stars, points: s.points,
+          maxSpeed: Math.round(maxSpeed * 100) / 100,
+          asleepFloating: asleepFloating,
+          drawCalls: renderStats.drawCalls, tris: renderStats.tris,
+          finite: bodies.every(function (b) {
+            return isFinite(b.pos.x) && isFinite(b.pos.y) && isFinite(b.pos.z);
+          })
+        };
+      },
+      buildStage: buildStage,
+      nextStage: function () { buildStage(stageIndex + 1); },
+      // 物理単位で直接投げる（仰角deg・速度）
+      throwAt: function (pitchDeg, speedPhys) {
+        var rad = pitchDeg * Math.PI / 180;
+        return throwBall(v3(0, 7.5, PLAYER_Z_PHYS + 2),
+          v3(0, Math.sin(rad) * speedPhys, Math.cos(rad) * speedPhys));
+      },
+      // 手の位置・速度（VRメートル）から投げる実経路
+      throwFromHand: throwFromHand,
+      estimateVelocity: estimateVelocity,
+      vrVelToPhys: function (v) {
+        var p = vrVelToPhys(v);
+        return [p.x, p.y, p.z];
+      },
+      physToVR: function (x, y, z) { return physToVR(v3(x, y, z)); },
+      // 実時間秒で進める（相似変換込み）
+      stepSeconds: function (seconds) {
+        var n = Math.round(seconds * 60);
+        for (var i = 0; i < n; i++) {
+          var dtPhys = (1 / 60) * TIME_SCALE;
+          stepPhysics(dtPhys);
+          checkClear(dtPhys);
+        }
+        drawScene();
+      },
+      drawScene: drawScene,
+      viewMatrix: viewMatrix,
+      projMatrix: projMatrix
+    };
+  }
+
+  buildStage(0);
+  checkXrSupport();
+  requestAnimationFrame(domFrame);
+})();
+</script>
+</body>
+</html>
