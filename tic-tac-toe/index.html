@@ -45,7 +45,7 @@
 <body>
 <div class="wrap" id="ttt-root">
   <h1>○×バトル</h1>
-  <div class="build">2026-12-31版・効果音</div>
+  <div class="build">2026-12-31版・効果音・記憶やり直し</div>
   <div id="ttt-error" class="err"></div>
   <div class="tabs" id="ttt-tabs">
     <button data-mode="infinite">消える○×</button>
@@ -239,7 +239,7 @@ function memClick(cell){
       setTimeout(function(){if(token!==memToken||mode!=='memory')return;render();flashCell(c,'flash');SFX.flash(c);},1900+550*i);
       setTimeout(function(){if(token!==memToken)return;render();},1900+550*i+380);
     });
-    setTimeout(function(){if(token!==memToken||mode!=='memory')return;render();},1900+550*seq.length);
+    setTimeout(function(){if(token!==memToken||mode!=='memory')return;mem.input=[];mem.phase='input';render();},1900+550*seq.length);
     render();return;
   }
   mem.input.push(cell);flashCell(cell,'good');SFX.press(cell);
@@ -390,8 +390,8 @@ function renderInner(){
       mem.phase==='showing'?'よく見てね…':
       mem.phase==='input'?('同じ順に押してね（'+mem.input.length+' / '+mem.seq.length+'）'):
       mem.phase==='passed'?'せいかい！ つぎのレベルへ。スタートを押してね':
-      mem.phase==='cleared'?'全レベルクリア！ すごい！':'ざんねん… スタートでもう一度';
-    help.textContent='マスが光った順番を覚えて、同じ順に押そう。レベルが上がると長くなるよ。';
+      mem.phase==='cleared'?'全レベルクリア！ すごい！':'ざんねん… せいかいを見て、同じ順でもう一度';
+    help.textContent='マスが光った順番を覚えて、同じ順に押そう。レベルが上がると長くなるよ。間違えたら正解を見せ直して、同じレベル・同じ順でもう一度挑戦できるよ。';
   }else{
     for(var k=0;k<9;k++)(function(k){
       var c=document.createElement('button');c.className='cell';
@@ -445,7 +445,7 @@ $('ttt-sound').addEventListener('click',function(){
 });
 document.addEventListener('pointerdown',function(){ensureAudio();});
 updateSoundBtn();
-$('ttt-start-memory').addEventListener('click',function(){if(mode==='memory')memStart();});
+$('ttt-start-memory').addEventListener('click',function(){if(mode!=='memory')return;if(mem&&mem.phase==='failed')memStart(mem.seq);else memStart();});
 newInfinite();
 window.__ttt={
   snapshot:function(){return{mode:mode,opponent:opponent,level:level,soundOn:soundOn,big:{main:$('ttt-big-main').textContent,sub:$('ttt-big-sub').textContent,shown:($('ttt-big').className||'').indexOf('show')>=0},score:Object.assign({},score),
