@@ -1,0 +1,1908 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>穴で飲み込み VR版</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #101826; color: #eef7ff; }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 12px; box-sizing: border-box; }
+  h1 { font-size: 22px; margin: 4px 0; }
+  .build { color: #93b4c8; font-size: 13px; margin-bottom: 8px; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 14px;
+    border: 1px solid rgba(255,255,255,.16); touch-action: none; background: #87b5dd; }
+  .btn { appearance: none; border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.09); color: #eef7ff; border-radius: 12px;
+    padding: 12px 20px; font-size: 16px; font-weight: 800; cursor: pointer; margin: 8px 6px 0 0; }
+  .btn.primary { background: rgba(64,180,110,.5); }
+  .select-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  .select-label { font-weight: 800; font-size: 13px; color: #93b4c8; }
+  .btn.small { padding: 7px 12px; font-size: 13.5px; border-radius: 10px; margin: 0; }
+  .btn.active { background: rgba(64,180,110,.55); border-color: rgba(255,255,255,.45); }
+  .help { color: #a8c8dc; font-size: 13.5px; line-height: 1.6; }
+  #hole-error { display: none; background: #5b1f2a; color: #ffd7de;
+    border-radius: 10px; padding: 10px; margin-top: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🕳️ 穴で飲み込み VR版</h1>
+  <div class="build">2026-12-31版・衝突あり2・Meta Quest 3（WebXR）対応</div>
+  <canvas id="hole-board" width="800" height="520" tabindex="0"
+    aria-label="ゲーム画面（ドラッグで視点、WASDで穴移動）"></canvas>
+  <div>
+    <button class="btn primary" id="hole-vr" type="button">🥽 VRで開始</button>
+    <button class="btn" id="hole-restart" type="button">↺ やり直し</button>
+    <button class="btn" id="hole-eject" type="button">⏏ 詰まった物を吐き出す</button>
+  </div>
+  <div class="select-row" aria-label="ステージ選択">
+    <span class="select-label">ステージ</span>
+    <button class="btn small active" id="stage-0" type="button">街</button>
+    <button class="btn small" id="stage-1" type="button">公園</button>
+    <button class="btn small" id="stage-2" type="button">駐車場</button>
+    <button class="btn small" id="stage-3" type="button">住宅街</button>
+    <button class="btn small" id="stage-4" type="button">ビル街</button>
+  </div>
+  <div class="select-row" aria-label="モード選択">
+    <span class="select-label">モード</span>
+    <button class="btn small active" id="mode-attack" type="button">90秒スコアアタック</button>
+    <button class="btn small" id="mode-clear" type="button">時間無制限・全部落とせ</button>
+  </div>
+
+  <div id="hole-status"></div>
+  <p class="help">Quest 3のブラウザで開いて「VRで開始」。目の前の穴を
+  コントローラーの親指スティックで前後左右に動かす。90秒でできるだけ飲み込もう。
+  小さい物から食べて穴を大きくすると、車・木・家、最後は見上げるようなビルまで飲み込める。
+  ステージとモードは上のボタンで選んでからVR開始（VR中はグリップでステージ切替、スティック押し込みでモード切替、トリガーで詰まった物を吐き出す）。
+  通常ブラウザではドラッグで視点、WASD・矢印キーで穴を動かすプレビューになる。</p>
+  <div id="hole-error"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var canvas = document.getElementById('hole-board');
+  window.addEventListener('error', function (e) {
+    var el = document.getElementById('hole-error');
+    el.style.display = 'block';
+    el.textContent = 'エラー: ' + (e.message || e.type);
+  });
+
+  var FIELD = 62;
+  var TYPES = {
+    cone:    { r: 0.30, short: 0.60, h: 0.75, score: 10,  label: 'コーン', color: [240,120,50], half: [0.30, 0.375, 0.30] },
+    trash:   { r: 0.42, short: 0.84, h: 1.0,  score: 20,  label: 'ゴミ箱', color: [90,160,110], half: [0.42, 0.5, 0.42] },
+    bike:    { r: 0.55, short: 0.55, h: 0.95, score: 50,  label: '自転車', color: [70,130,220], half: [0.60, 0.475, 0.09] },
+    bench:   { r: 1.00, short: 0.80, h: 0.9,  score: 80,  label: 'ベンチ', color: [160,110,70], half: [0.90, 0.45, 0.40] },
+    car:     { r: 1.90, short: 1.80, h: 1.55, score: 250, label: '車', color: [220,80,80], half: [1.8, 0.775, 0.9] },
+    tree:    { r: 1.45, short: 3.10, h: 5.0,  score: 300, label: '木', color: [60,160,80], half: [1.55, 2.5, 1.55] },
+    house:   { r: 3.30, short: 5.61, h: 6.5,  score: 900, label: '家', color: [235,200,150], half: [2.805, 3.25, 2.805] },
+    building:{ r: 5.20, short: 8.84, h: 20,   score: 3000,label: 'ビル', color: [150,170,200], half: [4.42, 10, 4.42] },
+    tower:   { r: 7.20, short: 12.24, h: 36,   score: 8000,label: '高層ビル', color: [120,140,190], half: [6.12, 18, 6.12] }
+  };
+  // ステージ: テーマごとに物の種類・配置・初期穴・地面の色が違う。
+  // 物の種類は既存タイプのみ（描画部品と物理形状の一致を維持）。
+  var STAGES = [
+    { id: 'city', name: '街', seed: 1234567, holeR: 0.55,
+      ground: [143, 191, 111], road: [105, 108, 118],
+      counts: { cone: 70, trash: 46, bike: 34, bench: 24, car: 28,
+                tree: 28, house: 12, building: 9, tower: 5 } },
+    { id: 'park', name: '公園', seed: 20261231, holeR: 0.55,
+      ground: [110, 190, 95], road: [190, 175, 140],
+      counts: { tree: 70, bench: 55, cone: 45, trash: 35, bike: 35, car: 4 } },
+    { id: 'parking', name: '駐車場', seed: 777001, holeR: 0.8,
+      ground: [150, 152, 158], road: [235, 235, 230],
+      counts: { car: 85, cone: 80, trash: 20, bike: 20, bench: 10, tree: 10 } },
+    { id: 'houses', name: '住宅街', seed: 424242, holeR: 1.1,
+      ground: [150, 195, 120], road: [115, 118, 128],
+      counts: { house: 34, tree: 40, car: 30, cone: 50, trash: 40,
+                bike: 30, bench: 20 } },
+    { id: 'downtown', name: 'ビル街', seed: 900913, holeR: 2.2,
+      ground: [135, 145, 160], road: [80, 85, 98],
+      counts: { tower: 16, building: 34, house: 10, tree: 20, car: 40,
+                cone: 40, trash: 30, bike: 20, bench: 20 } }
+  ];
+  var stageIndex = 0;
+  var mode = 'attack'; // 'attack'=90秒スコアアタック / 'clear'=時間無制限・全部落とせ
+  var elapsed = 0, cleared = false, totalObjects = 0;
+  function stageDef() { return STAGES[stageIndex]; }
+  function remainingCount() {
+    var n = 0;
+    objects.forEach(function (o) { if (o.state === 'idle') n++; });
+    return n;
+  }
+  function fmtTime(sec) {
+    var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+    return m + '分' + (s < 10 ? '0' : '') + s + '秒';
+  }
+  function refreshSelectUI() {
+    STAGES.forEach(function (st, i) {
+      var el = document.getElementById('stage-' + i);
+      if (el && el.classList) {
+        if (i === stageIndex) el.classList.add('active');
+        else el.classList.remove('active');
+      }
+    });
+    ['attack', 'clear'].forEach(function (m) {
+      var el = document.getElementById('mode-' + m);
+      if (el && el.classList) {
+        if (m === mode) el.classList.add('active');
+        else el.classList.remove('active');
+      }
+    });
+  }
+  function setStage(i) {
+    if (i < 0 || i >= STAGES.length) return;
+    stageIndex = i;
+    resetGame();
+  }
+  function setMode(m) {
+    if (m !== 'attack' && m !== 'clear') return;
+    mode = m;
+    resetGame();
+  }
+  var hole, objects, score, timeLeft, playing, swallowedCount, message;
+  var seed = 1234567;
+  function rnd() {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  }
+  var pairCollisionTotal = 0;
+  function resetGame() {
+    var st = stageDef();
+    seed = st.seed;
+    hole = { x: 0, z: 0, r: st.holeR, vx: 0, vz: 0 };
+    objects = [];
+    score = 0; timeLeft = 90; playing = true; swallowedCount = 0;
+    pairCollisionTotal = 0;
+    elapsed = 0; cleared = false;
+    message = st.name + 'ステージ：' + (mode === 'clear'
+      ? '時間無制限、全部落とそう！'
+      : '小さい物から飲み込んで、穴を大きくしよう！');
+    Object.keys(st.counts).forEach(function (type) {
+      var t = TYPES[type];
+      for (var i = 0; i < st.counts[type]; i++) {
+        var placed = null;
+        for (var tries = 0; tries < 300 && !placed; tries++) {
+          var x = (rnd() * 2 - 1) * (FIELD - 4);
+          var z = (rnd() * 2 - 1) * (FIELD - 4);
+          if (Math.hypot(x, z) < 4 + t.r) continue;
+          var ok = true;
+          for (var j = 0; j < objects.length; j++) {
+            var o = objects[j];
+            if (Math.hypot(x - o.x, z - o.z) < (t.r + o.r) * 0.85) { ok = false; break; }
+          }
+          if (ok) placed = { x: x, z: z };
+        }
+        if (!placed) continue;
+        var rot = rnd() * Math.PI * 2;
+        var mass = Math.max(0.5, Math.min(2000,
+          8 * t.half[0] * t.half[1] * t.half[2] * 6));
+        objects.push({
+          type: type, x: placed.x, z: placed.z, r: t.r, short: t.short, h: t.h,
+          half: t.half, score: t.score, color: t.color, rot: rot,
+          pos: [placed.x, t.half[1], placed.z], vel: [0, 0, 0],
+          q: qFromY(rot), angVel: [0, 0, 0], mass: mass,
+          inertia: [
+            mass / 3 * (t.half[1] * t.half[1] + t.half[2] * t.half[2]),
+            mass / 3 * (t.half[0] * t.half[0] + t.half[2] * t.half[2]),
+            mass / 3 * (t.half[0] * t.half[0] + t.half[1] * t.half[1])],
+          state: 'idle', sleeping: true, calmTime: 0,
+          sleepHoleX: 0, sleepHoleZ: 0, sleepHoleR: st.holeR,
+          tilt: 0, y: 0, _contacts: 0, _samples: null,
+          _posCorrBudget: 0.02, _openingContacts: 0,
+          _supportContacts: 0, _ringContacts: 0,
+          _pairContacts: 0, _pairContactTotal: 0
+        });
+      }
+    });
+    totalObjects = objects.length;
+    refreshSelectUI();
+  }
+
+  // ===== 剛体物理（作り直し） =====
+  // 仕様:
+  // 1. 穴が物体に接触したら即座にスリープ解除
+  // 2. 穴の部分は支えが即座に完全になくなる（支えを失えばすぐ落ちる）
+  // 3. 穴の縁は剛体リング。プレイヤーが穴を動かすと、その速度で
+  //    リングが物体にぶつかる（接触点の相対速度に穴の速度を含む）
+  // 4. 縁は地面より上に出っ張らない。地面より上の物体には当たらず、
+  //    縁の外側で物体を跳ね飛ばすことはない
+  // 5. 物体が穴の中に完全に入ったときだけ消え、スコアと成長も
+  //    その時点。消えるまでは穴の縁との接触判定を続け、途中で
+  //    無接触落下に切り替えて縁をすり抜けることはしない
+  // 6. 落ち始めた物が縁にめり込まないよう、接触はめり込みを
+  //    解消する方向のインパルス＋位置補正で解く
+  // 地面は「円形の穴が開いた平面」。穴の中の側面は深さ0.1mから
+  // 広がる漏斗状で、入った物は壁に当たらず重力で落ちる。接触は
+  // 地面レベルの縁と浅い漏斗壁だけに残る。
+  var GRAVITY = 14;
+  function v3(x, y, z) { return [x, y, z]; }
+  function vAdd(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+  function vSub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function vScale(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+  function vDot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function vCross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0]];
+  }
+  function vLen(a) { return Math.hypot(a[0], a[1], a[2]); }
+  function qFromY(angle) { return [0, Math.sin(angle / 2), 0, Math.cos(angle / 2)]; }
+  function qMul(a, b) {
+    return [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+  }
+  function qRotate(q, v) {
+    var u = [q[0], q[1], q[2]];
+    var t = vScale(vCross(u, v), 2);
+    return vAdd(vAdd(v, vScale(t, q[3])), vCross(u, t));
+  }
+  function qConj(q) { return [-q[0], -q[1], -q[2], q[3]]; }
+  function bodyAxes(o) {
+    return [qRotate(o.q, [1, 0, 0]), qRotate(o.q, [0, 1, 0]),
+            qRotate(o.q, [0, 0, 1])];
+  }
+  function tiltOf(o) {
+    var up = qRotate(o.q, [0, 1, 0]);
+    return Math.acos(Math.max(-1, Math.min(1, up[1])));
+  }
+  function samplePoints(o) {
+    // 描画部品（objectParts）と同一形状から接触点を作る。
+    // 木なら幹は細く葉は円柱、という見た目どおりの当たり判定になる。
+    if (o._samples) return o._samples;
+    var pts = [], seen = {};
+    function add(x, y, z, kind) {
+      // kind: 'bottom' は地面の支え、'side' はリング接触、'top' は無接触。
+      // 側面・上面の点が地面反力を受けて脚のように支えるのを防ぐ。
+      var key = x.toFixed(3) + ',' + y.toFixed(3) + ',' + z.toFixed(3) +
+        ',' + kind;
+      if (seen[key]) return;
+      seen[key] = 1;
+      pts.push([x, y, z, kind]);
+    }
+    var parts = objectParts(o).filter(function (p) {
+      return Math.min(p.size[0], p.size[1], p.size[2]) >= 0.1;
+    });
+    if (o.type === 'house' || o.type === 'building' || o.type === 'tower') {
+      // 四角い底面の対角で止まらないよう、幅を直径とする円柱で扱う
+      parts = parts.map(function (p) {
+        var w = p.size[1] > 1 ? o.short : o.short * 1.04;
+        return { cyl: true, local: p.local, size: [w, p.size[1], w] };
+      });
+    }
+    var lowest = Math.min.apply(null, parts.map(function (p) {
+      return p.local[1] - p.size[1] / 2;
+    }));
+    parts.forEach(function (p) {
+      var cx = p.local[0], cy = p.local[1], cz = p.local[2];
+      var hx = p.size[0] / 2, hy = p.size[1] / 2, hz = p.size[2] / 2;
+      var isLowest = (cy - hy) <= lowest + 0.01;
+      if (p.cyl) {
+        // 縁の円が点と点の間を抜けて面がめり込まないよう、円周方向は
+        // 弧長0.2m以下、高さ方向も複数段に点を置く
+        var ring = Math.max(16, Math.min(64,
+          Math.ceil(Math.PI * p.size[0] / 0.2)));
+        var nLevels = Math.max(4, Math.min(24,
+          Math.ceil(p.size[1] / 0.3)));
+        var levels = [];
+        for (var lv = 0; lv <= nLevels; lv++) {
+          levels.push(-1 + 2 * lv / nLevels);
+        }
+        for (var i = 0; i < ring; i++) {
+          var a = i / ring * Math.PI * 2;
+          var rx = Math.cos(a) * hx, rz = Math.sin(a) * hz;
+          levels.forEach(function (f) {
+            add(cx + rx, cy + f * hy, cz + rz,
+                f < -0.99 ? 'bottom' : (f > 0.99 ? 'top' : 'side'));
+            if (f < -0.99) add(cx + rx, cy - hy, cz + rz, 'side');
+          });
+        }
+        [0, 0.4, 0.7].forEach(function (fr) {
+          var rr = Math.max(8, Math.round(ring * fr));
+          for (var i2 = 0; i2 < rr; i2++) {
+            var a2 = i2 / rr * Math.PI * 2;
+            add(cx + Math.cos(a2) * hx * fr, cy - hy,
+                cz + Math.sin(a2) * hz * fr, 'bottom');
+            add(cx + Math.cos(a2) * hx * fr, cy + hy,
+                cz + Math.sin(a2) * hz * fr, 'top');
+          }
+        });
+      } else {
+        // 面グリッド（間隔0.25m以下）。接触点が疎だと、縁の円が
+        // 点と点の間を通って面が最大20cm以上めり込んで見えた。
+        // 底面だけでなく側面・上面にも置き、倒れた姿勢でも面が
+        // 地面・縁を突き抜けないようにする。
+        var nx = Math.max(4, Math.min(28, Math.ceil(p.size[0] / 0.25)));
+        var nz = Math.max(4, Math.min(28, Math.ceil(p.size[2] / 0.25)));
+        var ny = Math.max(2, Math.min(24, Math.ceil(p.size[1] / 0.3)));
+        for (var ix = 0; ix <= nx; ix++) {
+          for (var iz = 0; iz <= nz; iz++) {
+            var gx = cx - hx + p.size[0] * ix / nx;
+            var gz = cz - hz + p.size[2] * iz / nz;
+            if (isLowest) add(gx, cy - hy, gz, 'bottom');
+            add(gx, cy + hy, gz, 'top');
+            if (ix === 0 || ix === nx || iz === 0 || iz === nz) {
+              add(gx, cy - hy, gz, 'side');
+            }
+          }
+        }
+        for (var iy = 0; iy <= ny; iy++) {
+          var gy = cy - hy + p.size[1] * iy / ny;
+          for (var ix2 = 0; ix2 <= nx; ix2++) {
+            var gx2 = cx - hx + p.size[0] * ix2 / nx;
+            add(gx2, gy, cz - hz, 'side');
+            add(gx2, gy, cz + hz, 'side');
+          }
+          for (var iz2 = 0; iz2 <= nz; iz2++) {
+            var gz2 = cz - hz + p.size[2] * iz2 / nz;
+            add(cx - hx, gy, gz2, 'side');
+            add(cx + hx, gy, gz2, 'side');
+          }
+        }
+        [-1, 1].forEach(function (fx) {
+          [-1, 1].forEach(function (fy) {
+            [-1, 1].forEach(function (fz) {
+              add(cx + fx * hx, cy + fy * hy, cz + fz * hz,
+                  fy < 0 ? 'bottom' : 'top');
+              if (fy < 0) add(cx + fx * hx, cy + fy * hy, cz + fz * hz, 'side');
+            });
+          });
+        });
+        [-1, 1].forEach(function (f) {
+          add(cx + f * hx, cy, cz - hz, 'side'); add(cx + f * hx, cy, cz + hz, 'side');
+          add(cx - hx, cy, cz + f * hz, 'side'); add(cx + hx, cy, cz + f * hz, 'side');
+          add(cx + f * hx, cy - hy, cz, 'bottom'); add(cx + f * hx, cy + hy, cz, 'top');
+          add(cx, cy - hy, cz + f * hz, 'bottom'); add(cx, cy + hy, cz + f * hz, 'top');
+          add(cx, cy + f * hy, cz - hz, f < 0 ? 'bottom' : 'top');
+          add(cx, cy + f * hy, cz + hz, f < 0 ? 'bottom' : 'top');
+          add(cx - hx, cy + f * hy, cz, f < 0 ? 'bottom' : 'top');
+          add(cx + hx, cy + f * hy, cz, f < 0 ? 'bottom' : 'top');
+        });
+      }
+    });
+    o._samples = pts;
+    return pts;
+  }
+  function applyImpulse(o, impulse, worldPoint) {
+    o.vel = vAdd(o.vel, vScale(impulse, 1 / o.mass));
+    var r = vSub(worldPoint, o.pos);
+    var torqueImpulse = vCross(r, impulse);
+    var local = qRotate(qConj(o.q), torqueImpulse);
+    local = [local[0] / o.inertia[0], local[1] / o.inertia[1],
+             local[2] / o.inertia[2]];
+    o.angVel = vAdd(o.angVel, qRotate(o.q, local));
+  }
+  function contactImpulse(o, normal, point, penetration, mu, surfaceVel) {
+    var r = vSub(point, o.pos);
+    var pointVel = vAdd(o.vel, vCross(o.angVel, r));
+    var relVel = vSub(pointVel, surfaceVel);
+    var vn = vDot(relVel, normal);
+    // めり込みを解消するバイアス速度（深いほど強く押し戻す）
+    var bias = Math.min(1.2, penetration * 10);
+    if (vn < bias) {
+      var rn = vCross(r, normal);
+      var local = qRotate(qConj(o.q), rn);
+      local = [local[0] / o.inertia[0], local[1] / o.inertia[1],
+               local[2] / o.inertia[2]];
+      var effMass = 1 / o.mass + vDot(rn, qRotate(o.q, local));
+      var jn = (bias - vn) / effMass;
+      applyImpulse(o, vScale(normal, jn), point);
+      pointVel = vAdd(o.vel, vCross(o.angVel, r));
+      relVel = vSub(pointVel, surfaceVel);
+      var vt = vSub(relVel, vScale(normal, vDot(relVel, normal)));
+      var vtLen = vLen(vt);
+      if (vtLen > 0.001 && mu > 0) {
+        var jt = Math.min(vtLen / effMass, mu * jn);
+        applyImpulse(o, vScale(vt, -jt / vtLen), point);
+      }
+    }
+    if (penetration > 0 && o._posCorrBudget > 0) {
+      // 位置補正は1サブステップあたり合計で上限を設ける。
+      // 点ごとに積み重なると開口部の上で物を持ち上げて滑らせるため。
+      var corr = Math.min(penetration, 0.04) * 0.3;
+      corr = Math.min(corr, o._posCorrBudget);
+      o._posCorrBudget -= corr;
+      o.pos = vAdd(o.pos, vScale(normal, corr));
+    }
+  }
+  function contactImpulseAccum(o, c) {
+    // 蓄積インパルス方式: 同じ接触点へのインパルス合計を0以上に
+    // 制限しながら反復する。全接触点に毎回フルインパルスを出すと
+    // 過拘束でエネルギーが増え、物が跳ね飛ぶため。
+    var r = vSub(c.p, o.pos);
+    var pointVel = vAdd(o.vel, vCross(o.angVel, r));
+    var relVel = vSub(pointVel, c.vel);
+    var vn = vDot(relVel, c.n);
+    var bias = c.ring ? Math.min(1.2, c.pen * 10)
+                      : Math.min(0.6, c.pen * 5);
+    var rn = vCross(r, c.n);
+    var local = qRotate(qConj(o.q), rn);
+    local = [local[0] / o.inertia[0], local[1] / o.inertia[1],
+             local[2] / o.inertia[2]];
+    var effMass = 1 / o.mass + vDot(rn, qRotate(o.q, local));
+    var delta = (bias - vn) / effMass;
+    var newLambda = Math.max(0, c.lambda + delta);
+    delta = newLambda - c.lambda;
+    c.lambda = newLambda;
+    if (delta !== 0) applyImpulse(o, vScale(c.n, delta), c.p);
+    if (c.mu > 0 && c.lambda > 0) {
+      pointVel = vAdd(o.vel, vCross(o.angVel, r));
+      relVel = vSub(pointVel, c.vel);
+      var vt = vSub(relVel, vScale(c.n, vDot(relVel, c.n)));
+      var desired = vAdd(c.fric, vScale(vt, -1 / effMass));
+      var maxFric = c.mu * c.lambda;
+      var dLen = vLen(desired);
+      if (dLen > maxFric) desired = vScale(desired, maxFric / dLen);
+      var deltaFric = vSub(desired, c.fric);
+      c.fric = desired;
+      if (vLen(deltaFric) > 0.000001) applyImpulse(o, deltaFric, c.p);
+    }
+  }
+  function groundRimContacts(o, collectOnly) {
+    // 開口部（半径<穴半径）の内側では一切の接触・反力を出さない。
+    // 支えは穴の外の地面にある点だけ。縁より下で固体
+    // 領域に入った点はリング接触（上向き成分なし）で、物体が完全
+    // に穴へ入って消えるまで接触判定を続ける。
+    // 接触点が多い部品（木の葉など）で全点にインパルスを出すと
+    // 過拘束で跳ね飛ぶため、深い点から上限数だけ解く。
+    var ringVel = [hole.vx, 0, hole.vz];
+    // 大きく倒れた物は、元の側面・上面が下を向く。その面でも地面に
+    // 支えられるよう、倒れている場合だけ全ての面の点を支えに使う。
+    // 立っている物に使うと、穴へ入る途中の側面・上面の点が脚に
+    // なって橋渡ししたり、速く通り過ぎる穴から救い上げたりする。
+    var tipped = tiltOf(o) > 0.6;
+    var axes = bodyAxes(o);
+    function toWorld(local) {
+      return [o.pos[0] + axes[0][0] * local[0] + axes[1][0] * local[1] +
+                axes[2][0] * local[2],
+              o.pos[1] + axes[0][1] * local[0] + axes[1][1] * local[1] +
+                axes[2][1] * local[2],
+              o.pos[2] + axes[0][2] * local[0] + axes[1][2] * local[1] +
+                axes[2][2] * local[2]];
+    }
+    var ringList = [], supportList = [];
+    samplePoints(o).forEach(function (local) {
+      var kind = local[3];
+      var p = toWorld(local);
+      var dx = p[0] - hole.x, dz = p[2] - hole.z;
+      var radial = Math.hypot(dx, dz);
+      if (radial < hole.r) return; // 開口部: 何もない。重力だけ
+      var penIn = radial - hole.r;
+      // 穴の中の側面は深さ0.1mから広がる漏斗状にする。開口部の
+      // すぐ下から壁が離れていくので、入った物は壁に当たらず重力で
+      // 落ちる。浅い壁だけが、穴を速く動かしたときに縁として物を
+      // 押す／大きい物が縁に引っかかる接触として残る。
+      var wallPen = radial - (hole.r + Math.max(0, -p[1] - 0.1) * 0.3);
+      // 地面より上では接触しない（縁は出っ張らない）。以前は支えが
+      // 元の底面の点だけだったため、倒れて側面・上面が下を向いた物は
+      // 穴の外でも地面下へめり込んでいった。
+      if (p[1] > 0.02) return;
+      if (p[1] < -0.02) {
+        if (wallPen <= 0) return; // 漏斗の空洞の中: 何も当たらない
+        // 漏斗壁のすぐ外の点は内向きのリング接触（消えるまで縁と
+        // 当たり続ける）。
+        if (wallPen < 0.6) {
+          var invR = 1 / Math.max(radial, 0.0001);
+          ringList.push({ n: [-dx * invR, 0, -dz * invR], p: p,
+                          pen: wallPen, mu: 0, vel: ringVel, ring: true, lambda: 0, fric: [0, 0, 0] });
+          return;
+        }
+        // 深くめり込んだ点の上向き支えは、倒れた物が縁から離れた
+        // 地面にいる場合だけに出す。縁のすぐ外で出すと、穴へ入る物を
+        // 押し上げて橋渡しさせたり、速く通り過ぎる穴から物を救い
+        // 上げたりするため（リング接触は消えるまで続ける）。
+        if (tipped && penIn >= 0.65) {
+          supportList.push({ n: [0, 1, 0], p: p,
+                             pen: -p[1], mu: 0.3,
+                             vel: [0, 0, 0], lambda: 0, fric: [0, 0, 0] });
+        }
+        return;
+      }
+      if (kind === 'side' && !(tipped && penIn >= 0.65)) {
+        if (p[1] >= 0 || penIn > -p[1]) return;
+        var invS = 1 / Math.max(radial, 0.0001);
+        ringList.push({ n: [-dx * invS, 0, -dz * invS], p: p,
+                        pen: penIn, mu: 0, vel: ringVel, ring: true, lambda: 0, fric: [0, 0, 0] });
+        return;
+      }
+      if (kind !== 'bottom' && !(tipped && penIn >= 0.65)) return;
+      // 地面に接している点。縁の近くは丸い縁
+      // として法線を内側へ傾け、摩擦を下げて滑り落ちやすくする。
+      // 開口部の内側（radial < hole.r）では上の早期returnにより
+      // 支えは一切出ない。
+      var rimW = Math.min(0.6, hole.r * 0.5);
+      if (penIn < rimW) {
+        var inv2 = 1 / Math.max(radial, 0.0001);
+        var k = 0.9 * (1 - penIn / rimW);
+        var n = [-dx * inv2 * k, 1, -dz * inv2 * k];
+        var nl = vLen(n);
+        supportList.push({ n: vScale(n, 1 / nl), p: p,
+                           pen: Math.max(0, -p[1]), mu: 0.08,
+                           vel: [0, 0, 0], lambda: 0, fric: [0, 0, 0] });
+      } else {
+        supportList.push({ n: [0, 1, 0], p: p,
+                           pen: Math.max(0, -p[1]), mu: 0.3,
+                           vel: [0, 0, 0], lambda: 0, fric: [0, 0, 0] });
+      }
+    });
+    ringList.sort(function (a, b) { return b.pen - a.pen; });
+    supportList.sort(function (a, b) { return b.pen - a.pen; });
+    var chosen = ringList.slice(0, 16).concat(supportList.slice(0, 24));
+    o._ringContacts += Math.min(ringList.length, 16);
+    o._supportContacts += Math.min(supportList.length, 24);
+    if (!collectOnly) {
+      for (var iter = 0; iter < 4; iter++) {
+        chosen.forEach(function (c) { contactImpulseAccum(o, c); });
+      }
+      applyGroundPosCorr(o, chosen);
+    }
+    return chosen;
+  }
+  function applyGroundPosCorr(o, chosen) {
+    // 位置補正は1サブステップあたり合計で上限を設ける
+    chosen.forEach(function (c) {
+      if (c.pen > 0 && o._posCorrBudget > 0) {
+        var corr = Math.min(Math.min(c.pen, 0.04) * 0.3, o._posCorrBudget);
+        o._posCorrBudget -= corr;
+        o.pos = vAdd(o.pos, vScale(c.n, corr));
+      }
+    });
+  }
+  function denseSamples(o) {
+    // 小さい物は面の間隔が粗いと縁の角に面が食い込んだまま残るため、
+    // 位置射影用に表面を0.1m間隔で密にサンプルした点をキャッシュする
+    if (o._denseSamples) return o._denseSamples;
+    var pts = [];
+    objectParts(o).forEach(function (p) {
+      var hx = p.size[0] / 2, hy = p.size[1] / 2, hz = p.size[2] / 2;
+      function add(lx, ly, lz) {
+        pts.push([p.local[0] + lx, p.local[1] + ly, p.local[2] + lz]);
+      }
+      var step = 0.1;
+      if (p.cyl) {
+        var ring = Math.max(24, Math.ceil(Math.PI * p.size[0] / step));
+        var ny = Math.max(2, Math.ceil(p.size[1] / step));
+        for (var i = 0; i < ring; i++) {
+          var a = i / ring * Math.PI * 2;
+          for (var j = 0; j <= ny; j++) {
+            add(Math.cos(a) * hx, -hy + p.size[1] * j / ny,
+                Math.sin(a) * hz);
+          }
+        }
+        add(0, -hy, 0);
+      } else {
+        var nx = Math.max(2, Math.ceil(p.size[0] / step));
+        var ny2 = Math.max(2, Math.ceil(p.size[1] / step));
+        var nz = Math.max(2, Math.ceil(p.size[2] / step));
+        for (var ix = 0; ix <= nx; ix++) {
+          for (var iz = 0; iz <= nz; iz++) {
+            var x = -hx + p.size[0] * ix / nx;
+            var z = -hz + p.size[2] * iz / nz;
+            add(x, -hy, z); add(x, hy, z);
+          }
+        }
+        for (var iy = 0; iy <= ny2; iy++) {
+          var y = -hy + p.size[1] * iy / ny2;
+          for (var ix2 = 0; ix2 <= nx; ix2++) {
+            var x2 = -hx + p.size[0] * ix2 / nx;
+            add(x2, y, -hz); add(x2, y, hz);
+          }
+          for (var iz2 = 0; iz2 <= nz; iz2++) {
+            var z2 = -hz + p.size[2] * iz2 / nz;
+            add(-hx, y, z2); add(hx, y, z2);
+          }
+        }
+      }
+    });
+    o._denseSamples = pts;
+    return pts;
+  }
+  function projectOutOfSolid(o) {
+    var axes = bodyAxes(o);
+    function toWorld(local) {
+      return [o.pos[0] + axes[0][0] * local[0] + axes[1][0] * local[1] +
+                axes[2][0] * local[2],
+              o.pos[1] + axes[0][1] * local[0] + axes[1][1] * local[1] +
+                axes[2][1] * local[2],
+              o.pos[2] + axes[0][2] * local[0] + axes[1][2] * local[1] +
+                axes[2][2] * local[2]];
+    }
+    // 位置射影: 接触点の間を通った面や、回転しながら縁に食い込んだ
+    // 部分は、速度インパルスだけでは戻し切れず最大20cm近くめり込んで
+    // 見えた。固体領域（地面より下かつ漏斗壁の外側）に入った最深の
+    // 点を探し、抜ける最短方向へ物体を平行移動してめり込みを直接
+    // 解消する。開口部の内側の点は対象にしない。
+    for (var proj = 0; proj < 6; proj++) {
+      var worstPen = 0, worstDir = null;
+      (o.r < 1.3 ? denseSamples(o) : samplePoints(o)).forEach(function (local) {
+        var p = toWorld(local);
+        if (p[1] >= -0.002) return;
+        var dx = p[0] - hole.x, dz = p[2] - hole.z;
+        var radial = Math.hypot(dx, dz);
+        var wallR = hole.r + Math.max(0, -p[1] - 0.1) * 0.3;
+        if (radial <= wallR) return;
+        var penUp = -p[1], penIn = radial - wallR;
+        var pen = Math.min(penUp, penIn);
+        if (pen > worstPen) {
+          worstPen = pen;
+          worstDir = penUp <= penIn ? [0, 1, 0]
+            : [-dx / Math.max(radial, 0.0001), 0,
+               -dz / Math.max(radial, 0.0001)];
+        }
+      });
+      if (worstPen <= 0.002 || !worstDir) break;
+      o.pos = vAdd(o.pos, vScale(worstDir, Math.min(worstPen, 0.05)));
+    }
+  }
+  // ===== 物同士の衝突（落ちかけ同士の干渉） =====
+  // 穴の近くのアクティブな物同士に絞り、部品ごとのOBB SATで
+  // 接触を検出し、蓄積インパルス（法線＋摩擦）で解く。開口部の
+  // 上でも物同士はぶつかる。以前は開口部上で無効化していたが、
+  // 落ちかけ同士がすり抜ける見た目をなくすため有効化した。
+  // 支え合って詰まらないよう摩擦は低め（mu=0.08）にしている。
+  // 判定対象は「落ちかけ同士」のペアだけに絞る。地面に立っている
+  // 物まで当てると、隣に支えられて詰まったり成長が鈍ったりする。
+  function physicsParts(o) {
+    if (o._physParts) return o._physParts;
+    var parts = objectParts(o).filter(function (p) {
+      return Math.min(p.size[0], p.size[1], p.size[2]) >= 0.1;
+    });
+    if (o.type === 'house' || o.type === 'building' || o.type === 'tower') {
+      parts = parts.map(function (p) {
+        var w = p.size[1] > 1 ? o.short : o.short * 1.04;
+        return { cyl: true, local: p.local, size: [w, p.size[1], w] };
+      });
+    }
+    o._physParts = parts.map(function (p) {
+      var half = [p.size[0] / 2, p.size[1] / 2, p.size[2] / 2];
+      return { cyl: !!p.cyl, local: p.local, half: half,
+               bound: Math.hypot(half[0], half[1], half[2]) };
+    });
+    var bound = 0;
+    o._physParts.forEach(function (p) {
+      bound = Math.max(bound, vLen(p.local) + p.bound);
+    });
+    o._bound = bound;
+    return o._physParts;
+  }
+  function boundRadius(o) {
+    if (!o._bound) physicsParts(o);
+    return o._bound;
+  }
+  function collidePoints(o) {
+    // 接触点候補（部品表面の角・辺の中点・面の中心／円柱の円周点）。
+    // 相手部品の中に入った点が接触点になる。円柱は円周点で判定する
+    // ので、OBBの角が作る見えない当たりは出ない。
+    if (o._collidePoints) return o._collidePoints;
+    var pts = [];
+    physicsParts(o).forEach(function (p) {
+      var cx = p.local[0], cy = p.local[1], cz = p.local[2];
+      var hx = p.half[0], hy = p.half[1], hz = p.half[2];
+      if (p.cyl) {
+        var ring = 12;
+        for (var i = 0; i < ring; i++) {
+          var a = i / ring * Math.PI * 2;
+          var rx = Math.cos(a) * hx, rz = Math.sin(a) * hz;
+          pts.push([cx + rx, cy - hy, cz + rz]);
+          pts.push([cx + rx, cy, cz + rz]);
+          pts.push([cx + rx, cy + hy, cz + rz]);
+        }
+        pts.push([cx, cy - hy, cz]); pts.push([cx, cy + hy, cz]);
+      } else {
+        [-1, 0, 1].forEach(function (fx) {
+          [-1, 0, 1].forEach(function (fy) {
+            [-1, 0, 1].forEach(function (fz) {
+              var zeros = (fx === 0) + (fy === 0) + (fz === 0);
+              if (zeros > 1) return; // 角・辺の中点・面の中心だけ
+              pts.push([cx + fx * hx, cy + fy * hy, cz + fz * hz]);
+            });
+          });
+        });
+      }
+    });
+    o._collidePoints = pts;
+    return pts;
+  }
+  function partWorld(o, part, axes) {
+    var c = [o.pos[0] + axes[0][0] * part.local[0] +
+               axes[1][0] * part.local[1] + axes[2][0] * part.local[2],
+             o.pos[1] + axes[0][1] * part.local[0] +
+               axes[1][1] * part.local[1] + axes[2][1] * part.local[2],
+             o.pos[2] + axes[0][2] * part.local[0] +
+               axes[1][2] * part.local[1] + axes[2][2] * part.local[2]];
+    return { c: c, axes: axes, half: part.half, cyl: part.cyl,
+             bound: part.bound };
+  }
+  function satParts(pa, pb) {
+    // OBB同士の分離軸判定。重なっていれば最小の重なり軸を法線
+    // （a→b向き）とめり込み量として返す。
+    var d = vSub(pb.c, pa.c);
+    var candidates = [];
+    pa.axes.forEach(function (ax) { candidates.push(ax); });
+    pb.axes.forEach(function (ax) { candidates.push(ax); });
+    pa.axes.forEach(function (axA) {
+      pb.axes.forEach(function (axB) {
+        var cr = vCross(axA, axB);
+        if (vLen(cr) > 0.001) candidates.push(cr);
+      });
+    });
+    var bestPen = Infinity, bestAxis = null;
+    for (var i = 0; i < candidates.length; i++) {
+      var axis = candidates[i];
+      var al = vLen(axis);
+      if (al < 0.0001) continue;
+      axis = vScale(axis, 1 / al);
+      var ra = 0, rb = 0;
+      for (var k = 0; k < 3; k++) {
+        ra += pa.half[k] * Math.abs(vDot(axis, pa.axes[k]));
+        rb += pb.half[k] * Math.abs(vDot(axis, pb.axes[k]));
+      }
+      var dist = vDot(d, axis);
+      var overlap = ra + rb - Math.abs(dist);
+      if (overlap <= 0) return null;
+      if (overlap < bestPen) {
+        bestPen = overlap;
+        bestAxis = dist < 0 ? vScale(axis, -1) : axis;
+      }
+    }
+    return { n: bestAxis, pen: bestPen };
+  }
+  function pointDepthInPart(p, pw) {
+    var rel = vSub(p, pw.c);
+    var depth = Infinity;
+    for (var k = 0; k < 3; k++) {
+      var coord = Math.abs(vDot(rel, pw.axes[k]));
+      depth = Math.min(depth, pw.half[k] - coord);
+    }
+    return depth;
+  }
+  function supportPoint(pw, dir) {
+    var p = pw.c.slice();
+    for (var k = 0; k < 3; k++) {
+      var s = vDot(dir, pw.axes[k]) >= 0 ? pw.half[k] : -pw.half[k];
+      p = vAdd(p, vScale(pw.axes[k], s));
+    }
+    return p;
+  }
+  function pairContactsBetween(a, b, out) {
+    var axesA = bodyAxes(a), axesB = bodyAxes(b);
+    var partsA = physicsParts(a).map(function (p) {
+      return partWorld(a, p, axesA); });
+    var partsB = physicsParts(b).map(function (p) {
+      return partWorld(b, p, axesB); });
+    var found = [];
+    partsA.forEach(function (pa) {
+      partsB.forEach(function (pb) {
+        var dc = vSub(pb.c, pa.c);
+        if (vDot(dc, dc) > Math.pow(pa.bound + pb.bound, 2)) return;
+        var sat = satParts(pa, pb);
+        if (!sat) return;
+        var pts = [];
+        collidePoints(a).forEach(function (local) {
+          var p = vAdd(a.pos, qRotate(a.q, local));
+          var depth = pointDepthInPart(p, pb);
+          if (depth > 0) pts.push({ p: p, depth: depth });
+        });
+        collidePoints(b).forEach(function (local) {
+          var p = vAdd(b.pos, qRotate(b.q, local));
+          var depth = pointDepthInPart(p, pa);
+          if (depth > 0) pts.push({ p: p, depth: depth });
+        });
+        pts.sort(function (x, y) { return y.depth - x.depth; });
+        var chosenPts = [];
+        pts.forEach(function (cand) {
+          if (chosenPts.length >= 4) return;
+          var dup = chosenPts.some(function (c) {
+            return vLen(vSub(c.p, cand.p)) < 0.15;
+          });
+          if (!dup) chosenPts.push(cand);
+        });
+        if (chosenPts.length === 0) {
+          // 辺同士が交差して頂点が中に入らない場合のフォールバック。
+          // 円柱部品ではOBBの角の見えない当たりになるので出さない。
+          if (pa.cyl || pb.cyl) return;
+          var mid = vScale(vAdd(supportPoint(pa, sat.n),
+                                supportPoint(pb, vScale(sat.n, -1))), 0.5);
+          chosenPts.push({ p: mid, depth: sat.pen });
+        }
+        chosenPts.forEach(function (cand) {
+          found.push({ a: a, b: b, n: sat.n, p: cand.p,
+                       pen: Math.min(sat.pen, 0.35), mu: 0.08,
+                       lambda: 0, fric: [0, 0, 0] });
+        });
+      });
+    });
+    found.sort(function (x, y) { return y.pen - x.pen; });
+    found.slice(0, 4).forEach(function (c) { out.push(c); });
+    return Math.min(found.length, 4);
+  }
+  function fallingish(o) {
+    // 落ちかけ: 少しでも下向きに動いている／静止高さより沈んでいる／
+    // 傾いて動いている／勢いよく動いている（吐き出しで飛んだ物も含む）。
+    // 以前は下向き1.2m/s超など条件が厳しく、実プレイで干渉が
+    // ほとんど見えなかったため緩めた。
+    return o.vel[1] < -0.25 ||
+      (o.pos[1] < o.half[1] - 0.05 && o.vel[1] < 0.2) ||
+      (tiltOf(o) > 0.3 && vLen(o.vel) > 0.2) ||
+      vLen(o.vel) > 1.2;
+  }
+  function generatePairContacts(awake) {
+    // 候補は起きている物と、それに触れうる寝ている物だけ。
+    // 穴から遠い寝ている物同士は判定しない。
+    var candidates = awake.slice();
+    var inSet = new Set(awake);
+    awake.forEach(function (a) {
+      var ba = boundRadius(a);
+      objects.forEach(function (o) {
+        if (o.state !== 'idle' || !o.sleeping || inSet.has(o)) return;
+        var dx = o.pos[0] - a.pos[0], dy = o.pos[1] - a.pos[1];
+        var dz = o.pos[2] - a.pos[2];
+        var rr = ba + boundRadius(o) + 0.05;
+        if (dx * dx + dy * dy + dz * dz < rr * rr) {
+          candidates.push(o); inSet.add(o);
+          // 立っている物・橋渡しで止まっている物も候補に入れ、
+          // 実際に接触したら下でスリープから起こす。近づいただけで
+          // 起こすと隣同士が支え合って成長が鈍ったため接触時だけ。
+        }
+      });
+    });
+    var contacts = [];
+    for (var i = 0; i < candidates.length; i++) {
+      for (var j = i + 1; j < candidates.length; j++) {
+        var a = candidates[i], b = candidates[j];
+        if (a.sleeping && b.sleeping) continue;
+        // どちらか一方が落ちかけ／動いていれば当たる。相手が
+        // 立っている物・橋渡しで止まっている物でもすり抜けない。
+        // 立っている物同士は当てない（支え合って詰まるため）。
+        if (!fallingish(a) && !fallingish(b)) continue;
+        var dx = b.pos[0] - a.pos[0], dy = b.pos[1] - a.pos[1];
+        var dz = b.pos[2] - a.pos[2];
+        var rr = boundRadius(a) + boundRadius(b) + 0.02;
+        if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
+        var before = contacts.length;
+        pairContactsBetween(a, b, contacts);
+        if (contacts.length > before) {
+          // 接触した寝ている物は起こす（接触グラフの伝播）
+          if (a.sleeping) wake(a);
+          if (b.sleeping) wake(b);
+          a._pairContacts += contacts.length - before;
+          b._pairContacts += contacts.length - before;
+          a._pairContactTotal += contacts.length - before;
+          b._pairContactTotal += contacts.length - before;
+          pairCollisionTotal += contacts.length - before;
+        }
+      }
+    }
+    return contacts;
+  }
+  function pairContactImpulseAccum(c) {
+    var a = c.a, b = c.b;
+    var ra = vSub(c.p, a.pos), rb = vSub(c.p, b.pos);
+    function pointVel(o, r) { return vAdd(o.vel, vCross(o.angVel, r)); }
+    function effMassTerm(o, r, dir) {
+      var rn = vCross(r, dir);
+      var local = qRotate(qConj(o.q), rn);
+      local = [local[0] / o.inertia[0], local[1] / o.inertia[1],
+               local[2] / o.inertia[2]];
+      return 1 / o.mass + vDot(rn, qRotate(o.q, local));
+    }
+    var relVel = vSub(pointVel(b, rb), pointVel(a, ra));
+    var vn = vDot(relVel, c.n);
+    var bias = Math.min(0.35, Math.max(0, c.pen - 0.01) * 4);
+    var effMass = effMassTerm(a, ra, c.n) + effMassTerm(b, rb, c.n);
+    var delta = (bias - vn) / effMass;
+    var newLambda = Math.max(0, c.lambda + delta);
+    delta = newLambda - c.lambda;
+    c.lambda = newLambda;
+    if (delta !== 0) {
+      applyImpulse(a, vScale(c.n, -delta), c.p);
+      applyImpulse(b, vScale(c.n, delta), c.p);
+    }
+    if (c.mu > 0 && c.lambda > 0) {
+      relVel = vSub(pointVel(b, rb), pointVel(a, ra));
+      var vt = vSub(relVel, vScale(c.n, vDot(relVel, c.n)));
+      var desired = vSub(c.fric, vScale(vt, 1 / effMass));
+      var maxFric = c.mu * c.lambda;
+      var dLen = vLen(desired);
+      if (dLen > maxFric) desired = vScale(desired, maxFric / dLen);
+      var deltaFric = vSub(desired, c.fric);
+      c.fric = desired;
+      if (vLen(deltaFric) > 0.000001) {
+        applyImpulse(a, vScale(deltaFric, -1), c.p);
+        applyImpulse(b, deltaFric, c.p);
+      }
+    }
+  }
+  function applyPairPosCorr(contacts) {
+    contacts.forEach(function (c) {
+      var corr = Math.min(c.pen, 0.06) * 0.15;
+      if (corr <= 0) return;
+      var invA = 1 / c.a.mass, invB = 1 / c.b.mass;
+      var total = invA + invB;
+      c.a.pos = vAdd(c.a.pos, vScale(c.n, -corr * invA / total));
+      c.b.pos = vAdd(c.b.pos, vScale(c.n, corr * invB / total));
+    });
+  }
+  function wake(o) {
+    o.sleeping = false;
+    o.calmTime = 0;
+  }
+  function syncObject(o) {
+    o.x = o.pos[0]; o.z = o.pos[2];
+    o.y = o.pos[1] - o.half[1];
+    o.tilt = tiltOf(o);
+  }
+  function completelyInside(o) {
+    // 物体全体が穴の中に完全に入ったか。全ての頂点（部品の角・
+    // 円柱の縁の点）が地面より下にあり、かつ開口部の半径内に
+    // 収まっているときだけ true。中心の高さや中心位置では判定
+    // しないので、幹だけ入った木や、ひっくり返って穴の外に
+    // 倒れた物が消えることはない。
+    var pts = samplePoints(o);
+    for (var i = 0; i < pts.length; i++) {
+      var p = vAdd(o.pos, qRotate(o.q, pts[i]));
+      if (p[1] > -0.005) return false;
+      // 地面より十分深い点は、傾いて開口部の半径からはみ出していても
+      // 地下に入り切ったものとして扱う（深く落ちても消えないまま
+      // 落ち続けるのを防ぐ）。幹が突き出している間は上の点が
+      // 地面より上にあるので消えない。
+      if (p[1] > -0.3 &&
+          Math.hypot(p[0] - hole.x, p[2] - hole.z) > hole.r) return false;
+    }
+    return true;
+  }
+  function lowestSampleY(o) {
+    var minY = Infinity;
+    samplePoints(o).forEach(function (local) {
+      var p = vAdd(o.pos, qRotate(o.q, local));
+      if (p[1] < minY) minY = p[1];
+    });
+    return minY;
+  }
+
+  function maxPenetration(o) {
+    // 計測用: 描画部品の表面を密にサンプルし、固体領域
+    // （地面より下かつ漏斗壁の外側）への最大めり込み深さを返す。
+    // めり込み深さは固体から抜ける最短距離の近似
+    // min(地面までの高さ, 壁までの水平距離)。
+    var worst = 0;
+    objectParts(o).forEach(function (p) {
+      var hx = p.size[0] / 2, hy = p.size[1] / 2, hz = p.size[2] / 2;
+      function probe(lx, ly, lz) {
+        var w = vAdd(o.pos, qRotate(o.q,
+          [p.local[0] + lx, p.local[1] + ly, p.local[2] + lz]));
+        if (w[1] >= 0) return;
+        var radial = Math.hypot(w[0] - hole.x, w[2] - hole.z);
+        var wallR = hole.r + Math.max(0, -w[1] - 0.1) * 0.3;
+        if (radial <= wallR) return;
+        var pen = Math.min(-w[1], radial - wallR);
+        if (pen > worst) worst = pen;
+      }
+      var step = 0.12;
+      if (p.cyl) {
+        var ring = Math.max(24, Math.ceil(Math.PI * p.size[0] / step));
+        var ny = Math.max(2, Math.ceil(p.size[1] / step));
+        for (var i = 0; i < ring; i++) {
+          var a = i / ring * Math.PI * 2;
+          for (var j = 0; j <= ny; j++) {
+            probe(Math.cos(a) * hx, -hy + p.size[1] * j / ny,
+                  Math.sin(a) * hz);
+          }
+        }
+        probe(0, -hy, 0);
+      } else {
+        var nx = Math.max(2, Math.ceil(p.size[0] / step));
+        var ny2 = Math.max(2, Math.ceil(p.size[1] / step));
+        var nz = Math.max(2, Math.ceil(p.size[2] / step));
+        for (var ix = 0; ix <= nx; ix++) {
+          for (var iz = 0; iz <= nz; iz++) {
+            var x = -hx + p.size[0] * ix / nx;
+            var z = -hz + p.size[2] * iz / nz;
+            probe(x, -hy, z); probe(x, hy, z);
+          }
+        }
+        for (var iy = 0; iy <= ny2; iy++) {
+          var y = -hy + p.size[1] * iy / ny2;
+          for (var ix2 = 0; ix2 <= nx; ix2++) {
+            var x2 = -hx + p.size[0] * ix2 / nx;
+            probe(x2, y, -hz); probe(x2, y, hz);
+          }
+          for (var iz2 = 0; iz2 <= nz; iz2++) {
+            var z2 = -hz + p.size[2] * iz2 / nz;
+            probe(-hx, y, z2); probe(hx, y, z2);
+          }
+        }
+      }
+    });
+    return worst;
+  }
+  function clampToField(o) {
+    // フィールド境界の見えない壁。物が外へ飛び出すと「全部落とせ」
+    // モードでクリア不能になるため、中心を境界の内側に留め、
+    // 外向きの速度は弱く跳ね返す。
+    var margin = Math.hypot(o.half[0], o.half[2]);
+    var lim = FIELD - margin;
+    if (o.pos[0] > lim) {
+      o.pos[0] = lim;
+      if (o.vel[0] > 0) o.vel[0] = -o.vel[0] * 0.25;
+    } else if (o.pos[0] < -lim) {
+      o.pos[0] = -lim;
+      if (o.vel[0] < 0) o.vel[0] = -o.vel[0] * 0.25;
+    }
+    if (o.pos[2] > lim) {
+      o.pos[2] = lim;
+      if (o.vel[2] > 0) o.vel[2] = -o.vel[2] * 0.25;
+    } else if (o.pos[2] < -lim) {
+      o.pos[2] = -lim;
+      if (o.vel[2] < 0) o.vel[2] = -o.vel[2] * 0.25;
+    }
+  }
+  function ejectStuck() {
+    // 詰まった物を吐き出す: 穴にかかって止まっている物（中心が開口部
+    // の上にある、沈んでいる、大きく傾いている）に上向き＋外向きの
+    // 速度を与えてポンッと飛び出させ、地面に落ちて落とし直せる
+    // 状態にする。
+    var targets = objects.filter(function (o) {
+      if (o.state !== 'idle') return false;
+      var dist = Math.hypot(o.pos[0] - hole.x, o.pos[2] - hole.z);
+      if (dist < hole.r) return true;
+      return dist < hole.r + o.r &&
+        (o.pos[1] < o.half[1] - 0.02 || tiltOf(o) > 0.25);
+    });
+    targets.forEach(function (o, i) {
+      // 穴の外へ戻すのではなく、上にポンッと速度を与えて飛び出させる。
+      // 外向きの成分も付けて、落ちた先が穴の外になるようにする。
+      var dx = o.pos[0] - hole.x, dz = o.pos[2] - hole.z;
+      var d = Math.hypot(dx, dz);
+      var ang = d > 0.01 ? Math.atan2(dz, dx) : i * 2.4;
+      ang += i * 0.7; // 複数あるときは重ならないよう散らす
+      var margin = Math.hypot(o.half[0], o.half[2]);
+      var lim = FIELD - margin;
+      // 境界近くではフィールド中心側へ飛ばす（外へ飛び出さない）
+      var landX = o.pos[0] + Math.cos(ang) * (hole.r + o.r + 1.5);
+      var landZ = o.pos[2] + Math.sin(ang) * (hole.r + o.r + 1.5);
+      if (Math.abs(landX) > lim || Math.abs(landZ) > lim) {
+        ang = Math.atan2(-hole.z, -hole.x) + i * 0.7;
+      }
+      var travel = hole.r + o.r + 1.5;
+      var outSpeed = Math.max(2.5, Math.min(6, travel));
+      wake(o);
+      o.vel = [Math.cos(ang) * outSpeed, 7.5, Math.sin(ang) * outSpeed];
+      o.angVel = [(i % 3 - 1) * 0.8, 0.5, ((i + 1) % 3 - 1) * 0.8];
+      o.calmTime = 0;
+      syncObject(o);
+    });
+    message = targets.length > 0
+      ? '詰まった物を' + targets.length + '個吐き出した'
+      : '吐き出す物がない';
+    return targets.length;
+  }
+  function stepPhysics(dt) {
+    var sub = 6, sdt = dt / sub;
+    // 穴の移動をサブステップに割り振る（リングが掃引して当たる）
+    var holeEndX = hole.x, holeEndZ = hole.z;
+    var holeStartX = hole.x - hole.vx * dt;
+    var holeStartZ = hole.z - hole.vz * dt;
+    for (var s = 0; s < sub; s++) {
+      hole.x = holeStartX + hole.vx * dt * (s + 1) / sub;
+      hole.z = holeStartZ + hole.vz * dt * (s + 1) / sub;
+      var awake = [];
+      objects.forEach(function (o) {
+        if (o.state !== 'idle') return;
+        var distHole = Math.hypot(o.pos[0] - hole.x, o.pos[2] - hole.z);
+        var touchingHole = distHole < hole.r + o.r + 0.3;
+        if (o.sleeping) {
+          // 穴が接触したら即座にスリープ解除。積み重なって浮いている
+          // 物も穴が近ければ起こす。
+          var stacked = o.pos[1] > o.half[1] + 0.05;
+          if (touchingHole || (stacked && distHole < hole.r + o.r + 3)) wake(o);
+          else return;
+        }
+        awake.push(o);
+        o.vel[1] -= GRAVITY * sdt;
+        // 速度減衰は入れない（開口部の上では重力以外の力を出さない）
+        o.pos = vAdd(o.pos, vScale(o.vel, sdt));
+        clampToField(o);
+        var omega = [o.angVel[0], o.angVel[1], o.angVel[2], 0];
+        var dq = qMul(omega, o.q);
+        o.q = [o.q[0] + 0.5 * dq[0] * sdt, o.q[1] + 0.5 * dq[1] * sdt,
+               o.q[2] + 0.5 * dq[2] * sdt, o.q[3] + 0.5 * dq[3] * sdt];
+        var ql = Math.hypot(o.q[0], o.q[1], o.q[2], o.q[3]) || 1;
+        o.q = [o.q[0] / ql, o.q[1] / ql, o.q[2] / ql, o.q[3] / ql];
+        o._posCorrBudget = 0.1;
+        o._openingContacts = 0;
+        o._supportContacts = 0;
+        o._ringContacts = 0;
+        o._pairContacts = 0;
+      });
+      // 地面・縁の接触と物同士の接触を同じ反復で解く
+      var groundSets = awake.map(function (o) {
+        return { o: o, contacts: groundRimContacts(o, true) };
+      });
+      var pairContacts = generatePairContacts(awake);
+      for (var iter = 0; iter < 4; iter++) {
+        groundSets.forEach(function (gs) {
+          gs.contacts.forEach(function (c) { contactImpulseAccum(gs.o, c); });
+        });
+        pairContacts.forEach(function (c) { pairContactImpulseAccum(c); });
+      }
+      groundSets.forEach(function (gs) {
+        applyGroundPosCorr(gs.o, gs.contacts);
+        gs.o._contacts = gs.contacts.length;
+        syncObject(gs.o);
+      });
+      applyPairPosCorr(pairContacts);
+      pairContacts.forEach(function (c) {
+        clampToField(c.a); clampToField(c.b);
+        syncObject(c.a); syncObject(c.b);
+      });
+    }
+    hole.x = holeEndX; hole.z = holeEndZ;
+    // めり込みの位置射影は描画直前に1回だけ行う（サブステップごとに
+    // 全接触点を走査すると重いため）。縁に接触している物と、倒れて
+    // 地面にめり込んだ物が対象。
+    objects.forEach(function (o) {
+      if (o.state !== 'idle' || o.sleeping) return;
+      var dHole = Math.hypot(o.pos[0] - hole.x, o.pos[2] - hole.z);
+      // 飲み込める大きさの物は射影しない。沈みかけを救い上げて
+      // 飲み込めなくなるため。縁に引っかかって止まる大きい物の
+      // 静止・押し付け状態のめり込みだけを解消する。
+      if ((dHole < hole.r + o.r + 1 || o.pos[1] < o.half[1]) &&
+          !edible(o) && o.vel[1] > -0.4) {
+        projectOutOfSolid(o);
+        syncObject(o);
+      }
+    });
+    // 物体全体が穴の中に完全に入ったときだけ消え、スコアと成長も
+    // その時点。それまでは idle のまま物理演算を続け、穴の縁との
+    // 接触判定も続ける（無接触落下への切り替えはしない）。
+    objects.forEach(function (o) {
+      if (o.state !== 'idle') return;
+      syncObject(o);
+      var distHole = Math.hypot(o.pos[0] - hole.x, o.pos[2] - hole.z);
+      if (completelyInside(o)) {
+        o.state = 'gone';
+        score += o.score;
+        swallowedCount++;
+        hole.r = Math.sqrt(hole.r * hole.r + 0.34 * o.r * o.r + 0.004);
+        message = TYPES[o.type].label + 'を飲み込んだ！ +' + o.score + '点';
+        return;
+      }
+      if (!o.sleeping && o._contacts > 0 && vLen(o.vel) < 0.09 &&
+          vLen(o.angVel) < 0.09 && distHole > hole.r + o.r + 1) {
+        // 穴に接触している間は絶対に寝かせない
+        o.calmTime += dt;
+        if (o.calmTime > 0.45) {
+          o.sleeping = true;
+          o.vel = [0, 0, 0]; o.angVel = [0, 0, 0];
+          o.sleepHoleX = hole.x; o.sleepHoleZ = hole.z;
+          o.sleepHoleR = hole.r;
+        }
+      } else {
+        o.calmTime = 0;
+      }
+    });
+  }
+  // テスト・目標選択用の目安（物理判定そのものではない）
+  function edible(o) {
+    var diagonal = 2 * Math.hypot(o.half[0], o.half[2]);
+    return diagonal <= hole.r * 2 * 1.02 ||
+      (o.short <= hole.r * 2 && o.r <= hole.r * 1.45);
+  }
+
+  function stepGame(dt, inputX, inputZ) {
+    if (!playing) return;
+    if (mode === 'attack') {
+      timeLeft -= dt;
+      if (timeLeft <= 0) {
+        timeLeft = 0; playing = false;
+        message = '時間切れ！ スコア ' + score + '点、飲み込んだ数 ' +
+          swallowedCount + '個、穴の直径 ' + (hole.r * 2).toFixed(1) + 'm';
+        return;
+      }
+    } else {
+      elapsed += dt;
+    }
+    var len = Math.hypot(inputX, inputZ);
+    if (len > 1) { inputX /= len; inputZ /= len; len = 1; }
+    var speed = 8 + hole.r * 1.1;
+    hole.vx += (inputX * speed - hole.vx) * Math.min(1, dt * 6);
+    hole.vz += (inputZ * speed - hole.vz) * Math.min(1, dt * 6);
+    // 穴の中心はフィールドの端まで行ける（隅の物を落とせるように）。
+    // 物の境界（clampToField）は維持する。
+    var holeLim = FIELD;
+    hole.x = Math.max(-holeLim, Math.min(holeLim, hole.x + hole.vx * dt));
+    hole.z = Math.max(-holeLim, Math.min(holeLim, hole.z + hole.vz * dt));
+    stepPhysics(dt);
+    if (mode === 'clear' && playing && remainingCount() === 0) {
+      playing = false; cleared = true;
+      message = 'クリア！ ' + stageDef().name + 'の物を全部落とした！ かかった時間 ' +
+        fmtTime(elapsed) + '、スコア ' + score + '点';
+    }
+  }
+  function snapshot() {
+    var byState = { idle: 0, falling: 0, gone: 0 };
+    var buildingsGone = 0;
+    objects.forEach(function (o) {
+      byState[o.state]++;
+      if ((o.type === 'building' || o.type === 'tower') && o.state !== 'idle') buildingsGone++;
+    });
+    var maxIdleTilt = 0, minIdleY = 0;
+    objects.forEach(function (o) {
+      if (o.state === 'idle') {
+        maxIdleTilt = Math.max(maxIdleTilt, o.tilt);
+        minIdleY = Math.min(minIdleY, o.y);
+      }
+    });
+    return {
+      maxIdleTilt: Math.round(maxIdleTilt * 1000) / 1000,
+      active: objects.filter(function (o) {
+        return o.state !== 'gone' && !o.sleeping; }).length,
+      minIdleY: Math.round(minIdleY * 1000) / 1000,
+      objects: objects.length, idle: byState.idle, falling: byState.falling,
+      gone: byState.gone, buildingsGone: buildingsGone,
+      holeR: Math.round(hole.r * 1000) / 1000,
+      holeX: Math.round(hole.x * 100) / 100, holeZ: Math.round(hole.z * 100) / 100,
+      score: score, timeLeft: Math.round(timeLeft * 10) / 10,
+      playing: playing, swallowed: swallowedCount, message: message,
+      stage: stageIndex, stageId: stageDef().id, stageName: stageDef().name,
+      mode: mode, elapsed: Math.round(elapsed * 10) / 10, cleared: cleared,
+      remaining: remainingCount(), total: totalObjects,
+      pairCollisions: pairCollisionTotal
+    };
+  }
+
+  // ---- WebGL ----
+  var gl = canvas.getContext('webgl', { xrCompatible: true }) ||
+           canvas.getContext('experimental-webgl');
+  var prog = null, progTex = null, glReady = false;
+  var boxBuf = null, cylBuf = null, discBuf = null, ringBuf = null, quadBuf = null;
+  var hudCanvas = document.createElement('canvas');
+  hudCanvas.width = 512; hudCanvas.height = 192;
+  var hudTex = null, hudTimer = 0;
+  function makeShader(type, src) {
+    var sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    return sh;
+  }
+  function makeProgram(vs, fs) {
+    var p = gl.createProgram();
+    gl.attachShader(p, makeShader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, makeShader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    return p;
+  }
+  function boxGeometry() {
+    // 単位ボックス（-0.5..0.5）、面ごとに明るさを変えた頂点色
+    var faces = [
+      { n: [0, 0, 1], c: [[-0.5,-0.5,0.5],[0.5,-0.5,0.5],[0.5,0.5,0.5],[-0.5,0.5,0.5]], s: 0.85 },
+      { n: [0, 0, -1], c: [[0.5,-0.5,-0.5],[-0.5,-0.5,-0.5],[-0.5,0.5,-0.5],[0.5,0.5,-0.5]], s: 0.65 },
+      { n: [1, 0, 0], c: [[0.5,-0.5,0.5],[0.5,-0.5,-0.5],[0.5,0.5,-0.5],[0.5,0.5,0.5]], s: 0.75 },
+      { n: [-1, 0, 0], c: [[-0.5,-0.5,-0.5],[-0.5,-0.5,0.5],[-0.5,0.5,0.5],[-0.5,0.5,-0.5]], s: 0.75 },
+      { n: [0, 1, 0], c: [[-0.5,0.5,0.5],[0.5,0.5,0.5],[0.5,0.5,-0.5],[-0.5,0.5,-0.5]], s: 1.05 },
+      { n: [0, -1, 0], c: [[-0.5,-0.5,-0.5],[0.5,-0.5,-0.5],[0.5,-0.5,0.5],[-0.5,-0.5,0.5]], s: 0.5 }
+    ];
+    var verts = [];
+    faces.forEach(function (f) {
+      [0, 1, 2, 0, 2, 3].forEach(function (i) {
+        verts.push(f.c[i][0], f.c[i][1], f.c[i][2], f.s, f.s, f.s);
+      });
+    });
+    return new Float32Array(verts);
+  }
+  function cylGeometry() {
+    var verts = [], seg = 14;
+    for (var i = 0; i < seg; i++) {
+      var a1 = i / seg * Math.PI * 2, a2 = (i + 1) / seg * Math.PI * 2;
+      var x1 = Math.cos(a1) * 0.5, z1 = Math.sin(a1) * 0.5;
+      var x2 = Math.cos(a2) * 0.5, z2 = Math.sin(a2) * 0.5;
+      var s = 0.7 + 0.3 * Math.max(0, Math.cos(a1 + 0.8));
+      [[x1,-0.5,z1],[x2,-0.5,z2],[x2,0.5,z2],[x1,-0.5,z1],[x2,0.5,z2],[x1,0.5,z1]]
+        .forEach(function (p) { verts.push(p[0], p[1], p[2], s, s, s); });
+      [[0,0.5,0],[x2,0.5,z2],[x1,0.5,z1]]
+        .forEach(function (p) { verts.push(p[0], p[1], p[2], 1.05, 1.05, 1.05); });
+    }
+    return new Float32Array(verts);
+  }
+  function discGeometry(ring) {
+    var verts = [], seg = 36;
+    for (var i = 0; i < seg; i++) {
+      var a1 = i / seg * Math.PI * 2, a2 = (i + 1) / seg * Math.PI * 2;
+      if (ring) {
+        var r1 = 0.476, r2 = 0.5;
+        [[Math.cos(a1)*r1,0,Math.sin(a1)*r1],[Math.cos(a2)*r1,0,Math.sin(a2)*r1],
+         [Math.cos(a2)*r2,0,Math.sin(a2)*r2],[Math.cos(a1)*r1,0,Math.sin(a1)*r1],
+         [Math.cos(a2)*r2,0,Math.sin(a2)*r2],[Math.cos(a1)*r2,0,Math.sin(a1)*r2]]
+          .forEach(function (p) { verts.push(p[0], p[1], p[2], 1, 1, 1); });
+      } else {
+        [[0,0,0],[Math.cos(a2)*0.5,0,Math.sin(a2)*0.5],[Math.cos(a1)*0.5,0,Math.sin(a1)*0.5]]
+          .forEach(function (p) { verts.push(p[0], p[1], p[2], 1, 1, 1); });
+      }
+    }
+    return new Float32Array(verts);
+  }
+  function initGL() {
+    if (!gl) return;
+    prog = makeProgram(
+      'attribute vec3 aPos;attribute vec3 aShade;uniform mat4 uMVP;uniform vec3 uColor;' +
+      'uniform float uAlpha;varying vec3 vColor;varying float vAlpha;' +
+      'void main(){gl_Position=uMVP*vec4(aPos,1.0);vColor=uColor*aShade;vAlpha=uAlpha;}',
+      'precision mediump float;varying vec3 vColor;varying float vAlpha;' +
+      'void main(){gl_FragColor=vec4(vColor,vAlpha);}');
+    progTex = makeProgram(
+      'attribute vec3 aPos;attribute vec2 aUv;uniform mat4 uMVP;varying vec2 vUv;' +
+      'void main(){gl_Position=uMVP*vec4(aPos,1.0);vUv=aUv;}',
+      'precision mediump float;varying vec2 vUv;uniform sampler2D uTex;' +
+      'void main(){gl_FragColor=texture2D(uTex,vUv);}');
+    function buf(data) {
+      var b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      b.count = data.length / 6;
+      return b;
+    }
+    boxBuf = buf(boxGeometry());
+    cylBuf = buf(cylGeometry());
+    discBuf = buf(discGeometry(false));
+    ringBuf = buf(discGeometry(true));
+    quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -0.5,-0.5,0, 0,1,  0.5,-0.5,0, 1,1,  0.5,0.5,0, 1,0,
+      -0.5,-0.5,0, 0,1,  0.5,0.5,0, 1,0,  -0.5,0.5,0, 0,0
+    ]), gl.STATIC_DRAW);
+    quadBuf.count = 6;
+    hudTex = gl.createTexture();
+    glReady = true;
+  }
+  // ---- 行列 ----
+  function matIdentity() { return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; }
+  function matMul(a, b) {
+    var o = new Array(16);
+    for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) {
+      o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] +
+        a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+    return o;
+  }
+  function matPerspective(fovy, aspect, near, far) {
+    var f = 1 / Math.tan(fovy / 2);
+    return [f / aspect,0,0,0, 0,f,0,0, 0,0,(far + near) / (near - far),-1,
+      0,0,2 * far * near / (near - far),0];
+  }
+  function matLookAt(eye, center, up) {
+    var zx = eye[0] - center[0], zy = eye[1] - center[1], zz = eye[2] - center[2];
+    var zl = Math.hypot(zx, zy, zz); zx /= zl; zy /= zl; zz /= zl;
+    var xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz,
+        xz = up[0] * zy - up[1] * zx;
+    var xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+    var yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return [xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+      -(zx * eye[0] + zy * eye[1] + zz * eye[2]), 1];
+  }
+  function matModel(x, y, z, sx, sy, sz, rotY, tilt, tiltDirX, tiltDirZ) {
+    var cy = Math.cos(rotY), sy2 = Math.sin(rotY);
+    var m = [cy * sx, 0, -sy2 * sx, 0, 0, sy, 0, 0, sy2 * sz, 0, cy * sz, 0, x, y, z, 1];
+    if (tilt) {
+      // 傾き方向へ倒す回転（軸は傾き方向と直交する水平軸）
+      var ax = tiltDirZ, az = -tiltDirX;
+      var c = Math.cos(tilt), s = Math.sin(tilt), ic = 1 - c;
+      var rot = [
+        c + ax * ax * ic, az * s, ax * az * ic, 0,
+        -az * s, c, ax * s, 0,
+        ax * az * ic, -ax * s, c + az * az * ic, 0,
+        0, 0, 0, 1];
+      var trans = [1,0,0,0, 0,1,0,0, 0,0,1,0, x, y, z, 1];
+      var local = [cy * sx, 0, -sy2 * sx, 0, 0, sy, 0, 0,
+        sy2 * sz, 0, cy * sz, 0, 0, 0, 0, 1];
+      m = matMul(trans, matMul(rot, local));
+    }
+    return m;
+  }
+  function drawMesh(buf, vp, model, color, alpha) {
+    if (alpha === undefined) alpha = 1;
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    var aPos = gl.getAttribLocation(prog, 'aPos');
+    var aShade = gl.getAttribLocation(prog, 'aShade');
+    gl.enableVertexAttribArray(aPos);
+    gl.enableVertexAttribArray(aShade);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(aShade, 3, gl.FLOAT, false, 24, 12);
+    gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uMVP'), false,
+      new Float32Array(matMul(vp, model)));
+    var uColor = gl.getUniformLocation(prog, 'uColor');
+    if (gl.uniform3f) gl.uniform3f(uColor, color[0] / 255, color[1] / 255, color[2] / 255);
+    if (gl.uniform1f) gl.uniform1f(gl.getUniformLocation(prog, 'uAlpha'), alpha);
+    var transparent = alpha < 0.999;
+    if (transparent) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, buf.count);
+    if (transparent) {
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+    gl.disableVertexAttribArray(aPos);
+    gl.disableVertexAttribArray(aShade);
+  }
+  function updateHud() {
+    var c = hudCanvas.getContext('2d');
+    c.fillStyle = 'rgba(16,24,40,0.85)';
+    c.fillRect(0, 0, 512, 192);
+    c.fillStyle = '#fff';
+    c.font = '800 44px system-ui, sans-serif';
+    c.textAlign = 'left';
+    c.fillText('スコア ' + score, 24, 56);
+    c.font = '700 36px system-ui, sans-serif';
+    c.fillText('穴の直径 ' + (hole.r * 2).toFixed(1) + 'm', 24, 112);
+    c.fillStyle = (mode === 'attack' && timeLeft < 15) ? '#ff9aa5' : '#fff';
+    c.font = '700 32px system-ui, sans-serif';
+    c.fillText(cleared ? 'クリア！ ' + fmtTime(elapsed)
+      : !playing ? '時間切れ！'
+      : mode === 'clear' ? '経過 ' + fmtTime(elapsed) + ' 残り' + remainingCount() + '個'
+      : '残り ' + Math.ceil(timeLeft) + '秒 残り' + remainingCount() + '個', 24, 164);
+    gl.bindTexture(gl.TEXTURE_2D, hudTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hudCanvas);
+  }
+  function drawHud(vp, eye, yaw) {
+    gl.useProgram(progTex);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    var aPos = gl.getAttribLocation(progTex, 'aPos');
+    var aUv = gl.getAttribLocation(progTex, 'aUv');
+    gl.enableVertexAttribArray(aPos);
+    gl.enableVertexAttribArray(aUv);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 20, 12);
+    var dist = Math.max(3.2, hole.r * 2.4);
+    var px = hole.x - Math.sin(yaw) * dist * 0.4;
+    var pz = hole.z + Math.cos(yaw) * dist * 0.4;
+    var py = Math.max(2.6, hole.r * 1.7);
+    var model = matModel(px, py, pz, dist * 0.85, dist * 0.32, 1, yaw, 0, 0, 1);
+    gl.uniformMatrix4fv(gl.getUniformLocation(progTex, 'uMVP'), false,
+      new Float32Array(matMul(vp, model)));
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, hudTex);
+    gl.uniform1i(gl.getUniformLocation(progTex, 'uTex'), 0);
+    gl.drawArrays(gl.TRIANGLES, 0, quadBuf.count);
+    gl.disableVertexAttribArray(aPos);
+    gl.disableVertexAttribArray(aUv);
+  }
+  // 視点から穴までの線分と物の footprint（円柱）が交差・近接する物は
+  // ほぼ透明にして穴を見せる。中心点の角度判定だと、カメラが大きな
+  // 建物の中／至近に入ったとき中心が視線から外れて不透明のまま
+  // 画面を覆ってしまうため、線分と円の距離で判定する。
+  function occlusionAlpha(o, eye) {
+    if (!eye || o.state === 'falling') return 1;
+    // 線分 eye(x,z) -> hole(x,z) と物中心の距離（平面）
+    var ax = eye[0], az = eye[2];
+    var bx = hole.x, bz = hole.z;
+    var abx = bx - ax, abz = bz - az;
+    var len2 = abx * abx + abz * abz;
+    var t = len2 > 0.0001 ?
+      ((o.x - ax) * abx + (o.z - az) * abz) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    var cx = ax + abx * t, cz = az + abz * t;
+    var dist = Math.hypot(o.x - cx, o.z - cz);
+    // 建物は箱（幅 r*1.7）なので対角半径まで含める
+    var inner = o.r * 1.25 + hole.r * 0.6;
+    var outer = inner + 1.5 + o.r * 0.3;
+    var alpha;
+    if (dist <= inner) alpha = 0.12;
+    else if (dist >= outer) alpha = 1;
+    else {
+      var f = (dist - inner) / (outer - inner);
+      f = f * f * (3 - 2 * f);
+      alpha = 0.12 + 0.88 * f;
+    }
+    // 穴の近傍にある「これから落とそうとする物」は透明化しない。
+    // ただしカメラが物の中／至近に入っている場合は画面が覆われるので
+    // 近傍除外より優先して透明化する。
+    var holeDist = Math.hypot(o.x - bx, o.z - bz);
+    var camDist = Math.hypot(o.x - ax, o.z - az);
+    var nearHole = hole.r * 2.5 + Math.min(o.r, hole.r * 1.45);
+    if (camDist > o.r * 1.25 + 0.5 && holeDist < nearHole + Math.max(1, hole.r)) {
+      var g = Math.max(0, Math.min(1,
+        (holeDist - nearHole) / Math.max(1, hole.r)));
+      g = g * g * (3 - 2 * g);
+      alpha = Math.max(alpha, 1 - 0.88 * g);
+    }
+    return alpha;
+  }
+  function objectParts(o) {
+    var parts = [];
+    function part(cyl, local, size, color) {
+      parts.push({ cyl: cyl, local: local, size: size, color: color });
+    }
+    if (o.type === 'cone' || o.type === 'trash') {
+      part(true, [0, 0, 0], [o.r * 2, o.h, o.r * 2], o.color);
+    } else if (o.type === 'tree') {
+      part(true, [0, -1.7, 0], [0.4, 1.6, 0.4], [122, 82, 48]);
+      part(true, [0, 0.7, 0], [3.1, 3.4, 3.1], o.color);
+    } else if (o.type === 'car') {
+      part(false, [0, -0.32, 0], [3.6, 0.85, 1.8], o.color);
+      part(false, [0, 0.4, 0], [1.9, 0.75, 1.6], [190, 220, 240]);
+    } else if (o.type === 'bike') {
+      part(false, [0, 0, 0], [o.half[0] * 2, o.h, 0.18], o.color);
+    } else if (o.type === 'bench') {
+      part(false, [0, 0, 0], [o.half[0] * 2, 0.9, 0.8], o.color);
+    } else {
+      var w = o.r * 1.7;
+      part(false, [0, 0, 0], [w, o.h, w], o.color);
+      part(false, [0, o.h / 2 + 0.15, 0], [w * 1.04, 0.3, w * 1.04],
+        [90, 90, 105]);
+      if (o.type === 'building' || o.type === 'tower' || o.type === 'house') {
+        var cols = Math.max(2, Math.min(5, Math.floor(w / 1.5)));
+        var rows = Math.max(2, Math.min(9, Math.floor(o.h / 2.8)));
+        for (var wi = 0; wi < cols; wi++) {
+          for (var wj = 0; wj < rows; wj++) {
+            var lx = (wi - (cols - 1) / 2) * (w / cols);
+            var ly = -o.h / 2 + (wj + 0.8) * (o.h / (rows + 0.6));
+            [-1, 1].forEach(function (side) {
+              part(false, [lx, ly, side * (w / 2 + 0.03)],
+                [w / cols * 0.55, o.h / rows * 0.5, 0.06], [45, 70, 105]);
+            });
+          }
+        }
+      }
+    }
+    return parts;
+  }
+  function matModelQuat(center, size, q) {
+    var ax = qRotate(q, [1, 0, 0]);
+    var ay = qRotate(q, [0, 1, 0]);
+    var az = qRotate(q, [0, 0, 1]);
+    return [
+      ax[0] * size[0], ax[1] * size[0], ax[2] * size[0], 0,
+      ay[0] * size[1], ay[1] * size[1], ay[2] * size[1], 0,
+      az[0] * size[2], az[1] * size[2], az[2] * size[2], 0,
+      center[0], center[1], center[2], 1];
+  }
+  function renderScene(vp, eye, yaw) {
+    if (!glReady) return;
+    gl.enable(gl.DEPTH_TEST);
+    // 地面
+    drawMesh(boxBuf, vp, matModel(0, -0.26, 0, FIELD * 2 + 30, 0.5, FIELD * 2 + 30, 0, 0, 0, 1),
+      stageDef().ground);
+    // 道路グリッド
+    for (var g = -FIELD; g <= FIELD; g += 8) {
+      drawMesh(boxBuf, vp, matModel(g, 0.01, 0, 1.6, 0.02, FIELD * 2, 0, 0, 0, 1),
+        stageDef().road);
+      drawMesh(boxBuf, vp, matModel(0, 0.01, g, FIELD * 2, 0.02, 1.6, 0, 0, 0, 1),
+        stageDef().road);
+    }
+    // 穴
+    drawMesh(ringBuf, vp, matModel(hole.x, 0.03, hole.z, hole.r * 2.1, 1, hole.r * 2.1, 0, 0, 0, 1),
+      [58, 63, 74]);
+    drawMesh(discBuf, vp, matModel(hole.x, 0.04, hole.z, hole.r * 2, 1, hole.r * 2, 0, 0, 0, 1),
+      [4, 6, 10]);
+    [false, true].forEach(function (transparentPass) {
+    objects.forEach(function (o) {
+      if (o.state === 'gone') return;
+      var dx = o.x - hole.x, dz = o.z - hole.z;
+      var cull = Math.min(90, 34 + hole.r * 7);
+      if (dx * dx + dz * dz > cull * cull) return;
+      var alpha = occlusionAlpha(o, eye);
+      if ((alpha < 0.999) !== transparentPass) return;
+      objectParts(o).forEach(function (part) {
+        var center = vAdd(o.pos, qRotate(o.q, part.local));
+        drawMesh(part.cyl ? cylBuf : boxBuf, vp,
+          matModelQuat(center, part.size, o.q), part.color, alpha);
+      });
+    });
+    });
+    drawHud(vp, eye, yaw);
+  }
+  // ---- 入力 ----
+  var keys = {};
+  var stick = { x: 0, y: 0 };
+  var previewYaw = 0, previewPitch = 0.62;
+  function inputVec() {
+    var x = stick.x, z = stick.y;
+    if (keys['arrowleft'] || keys['a']) x -= 1;
+    if (keys['arrowright'] || keys['d']) x += 1;
+    if (keys['arrowup'] || keys['w']) z -= 1;
+    if (keys['arrowdown'] || keys['s']) z += 1;
+    // プレビュー視点の向きに合わせる（VR時はyaw=0相当で前=-z）
+    var cy = Math.cos(previewYaw), sy = Math.sin(previewYaw);
+    return { x: x * cy - z * sy, z: x * sy + z * cy };
+  }
+  document.addEventListener('keydown', function (e) {
+    var k = e.key.toLowerCase();
+    keys[k] = true;
+    if (k.indexOf('arrow') === 0) e.preventDefault();
+    if (k === 'r') resetGame();
+    if (k === 'e') ejectStuck();
+  });
+  document.addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
+  var drag = null;
+  canvas.addEventListener('pointerdown', function (e) {
+    canvas.focus();
+    drag = { x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    previewYaw -= (e.clientX - drag.x) * 0.005;
+    previewPitch = Math.max(0.15, Math.min(1.35,
+      previewPitch + (e.clientY - drag.y) * 0.005));
+    drag = { x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener('pointerup', function () { drag = null; });
+  document.getElementById('hole-restart').addEventListener('click', function () {
+    resetGame(); this.blur();
+  });
+  document.getElementById('hole-eject').addEventListener('click', function () {
+    ejectStuck(); this.blur();
+  });
+  STAGES.forEach(function (st, i) {
+    var el = document.getElementById('stage-' + i);
+    if (el) el.addEventListener('click', function () { setStage(i); this.blur(); });
+  });
+  ['attack', 'clear'].forEach(function (m) {
+    var el = document.getElementById('mode-' + m);
+    if (el) el.addEventListener('click', function () { setMode(m); this.blur(); });
+  });
+  function setStatus(text) {
+    document.getElementById('hole-status').textContent = text;
+  }
+  // ---- XR ----
+  var xr = { session: null, refSpace: null };
+  var prevGrip = false, prevStickPress = false, prevTrigger = false;
+  function readStick(session) {
+    stick.x = 0; stick.y = 0;
+    if (!session.inputSources) return;
+    for (var i = 0; i < session.inputSources.length; i++) {
+      var src = session.inputSources[i];
+      if (!src.gamepad || !src.gamepad.axes) continue;
+      var axes = src.gamepad.axes;
+      var ax = axes.length > 2 ? axes[2] : axes[0];
+      var ay = axes.length > 3 ? axes[3] : axes[1];
+      if (Math.abs(ax) > 0.15 || Math.abs(ay) > 0.15) {
+        stick.x = ax; stick.y = ay;
+      }
+      // トリガー: プレイ中は詰まった物を吐き出す、
+      // 時間切れ・クリア時はリスタート
+      var btn = src.gamepad.buttons && src.gamepad.buttons[0];
+      if (btn && btn.pressed && !prevTrigger) {
+        if (playing) ejectStuck(); else resetGame();
+      }
+      prevTrigger = !!(btn && btn.pressed);
+      // グリップでステージ切替、スティック押し込みでモード切替
+      var grip = src.gamepad.buttons && src.gamepad.buttons[1];
+      if (grip && grip.pressed && !prevGrip) {
+        setStage((stageIndex + 1) % STAGES.length);
+      }
+      prevGrip = !!(grip && grip.pressed);
+      var press = src.gamepad.buttons && src.gamepad.buttons[3];
+      if (press && press.pressed && !prevStickPress) {
+        setMode(mode === 'attack' ? 'clear' : 'attack');
+      }
+      prevStickPress = !!(press && press.pressed);
+    }
+  }
+  function startXR() {
+    if (!navigator.xr) { setStatus('このブラウザはWebXRに対応していません'); return; }
+    navigator.xr.isSessionSupported('immersive-vr').then(function (ok) {
+      if (!ok) { setStatus('immersive-vrが使えません。通常プレビューで動作します'); return; }
+      return navigator.xr.requestSession('immersive-vr', {
+        optionalFeatures: ['local-floor', 'bounded-floor']
+      }).then(function (session) {
+        xr.session = session;
+        if (glReady && typeof XRWebGLLayer !== 'undefined') {
+          if (gl.makeXRCompatible) gl.makeXRCompatible();
+          session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+        }
+        return session.requestReferenceSpace('local-floor')
+          .catch(function () { return session.requestReferenceSpace('local'); });
+      }).then(function (refSpace) {
+        xr.refSpace = refSpace;
+        resetGame();
+        setStatus('VR中: 親指スティックで穴を動かそう');
+        xr.session.requestAnimationFrame(xrFrame);
+      });
+    }).catch(function (err) {
+      setStatus('VR開始に失敗: ' + (err && err.message ? err.message : err));
+    });
+  }
+  document.getElementById('hole-vr').addEventListener('click', function () {
+    startXR(); this.blur();
+  });
+  var lastTs = 0;
+  function advance(dt) {
+    var v = inputVec();
+    stepGame(dt, v.x, v.z);
+    hudTimer -= dt;
+    if (hudTimer <= 0 && glReady) { updateHud(); hudTimer = 0.25; }
+    setStatus(message + '　スコア ' + score + '　穴の直径 ' +
+      (hole.r * 2).toFixed(1) + 'm　' + (mode === 'clear'
+        ? '経過 ' + fmtTime(elapsed) + '　残り ' + remainingCount() + '個'
+        : '残り ' + Math.ceil(timeLeft) + '秒　残り ' + remainingCount() + '個'));
+  }
+  function cameraEye() {
+    var dist = Math.max(7, hole.r * 4.2);
+    var height = Math.max(4.5, hole.r * 3.0);
+    return [
+      hole.x + Math.sin(previewYaw) * dist * Math.cos(previewPitch),
+      height,
+      hole.z + Math.cos(previewYaw) * dist * Math.cos(previewPitch)
+    ];
+  }
+  function domFrame(ts) {
+    if (xr.session) return;
+    var dt = Math.min(0.033, lastTs ? (ts - lastTs) / 1000 : 0.016);
+    lastTs = ts;
+    advance(dt);
+    if (glReady) {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0.53, 0.71, 0.87, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      var eye = cameraEye();
+      var vp = matMul(
+        matPerspective(1.05, canvas.width / canvas.height, 0.1, 300),
+        matLookAt(eye, [hole.x, 0, hole.z], [0, 1, 0]));
+      renderScene(vp, eye, previewYaw);
+    }
+    requestAnimationFrame(domFrame);
+  }
+  function xrFrame(ts, frame) {
+    var session = xr.session;
+    if (!session) return;
+    session.requestAnimationFrame(xrFrame);
+    var dt = Math.min(0.033, lastTs ? (ts - lastTs) / 1000 : 0.016);
+    lastTs = ts;
+    readStick(session);
+    advance(dt);
+    var pose = frame.getViewerPose(xr.refSpace);
+    if (!pose || !glReady) return;
+    var layer = session.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    // 視点アンカー: 穴の後方上空。頭の向きはそのまま使う
+    var dist = Math.max(7, hole.r * 4.2);
+    var height = Math.max(4.5, hole.r * 3.0);
+    var anchor = [hole.x, height - 1.6, hole.z + dist];
+    pose.views.forEach(function (view) {
+      var vp2 = layer.getViewport(view);
+      gl.viewport(vp2.x, vp2.y, vp2.width, vp2.height);
+      gl.clearColor(0.53, 0.71, 0.87, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      var t = view.transform;
+      var eye = [t.position.x + anchor[0], t.position.y + anchor[1],
+                 t.position.z + anchor[2]];
+      // 頭の回転行列の逆行列（view行列）にアンカー平行移動を合成
+      var inv = t.inverse.matrix;
+      var viewMat = matMul(Array.prototype.slice.call(inv),
+        [1,0,0,0, 0,1,0,0, 0,0,1,0, -anchor[0], -anchor[1], -anchor[2], 1]);
+      var proj = Array.prototype.slice.call(view.projectionMatrix);
+      renderScene(matMul(proj, viewMat), eye, 0);
+    });
+  }
+  resetGame();
+  initGL();
+  if (glReady) updateHud();
+  requestAnimationFrame(domFrame);
+  if (location.search.indexOf('test=1') >= 0) {
+    window.__holeVr = {
+      snapshot: snapshot,
+      stepSeconds: function (sec, x, z) {
+        var n = Math.round(sec * 60);
+        if (x !== undefined) { stick.x = x; stick.y = z || 0; }
+        for (var i = 0; i < n; i++) advance(1 / 60);
+        if (x !== undefined) { stick.x = 0; stick.y = 0; }
+      },
+      stepFrame: function (x, z) {
+        stick.x = x || 0; stick.y = z || 0;
+        advance(1 / 60);
+        stick.x = 0; stick.y = 0;
+      },
+      setStick: function (x, y) { stick.x = x; stick.y = y; },
+      teleport: function (x, z) { hole.x = x; hole.z = z; hole.vx = 0; hole.vz = 0; },
+      nearest: function (type, edibleOnly) {
+        var best = null;
+        objects.forEach(function (o, idx) {
+          if (o.state !== 'idle') return;
+          if (type && o.type !== type) return;
+          if (edibleOnly && !edible(o)) return;
+          var d = Math.hypot(o.x - hole.x, o.z - hole.z);
+          if (!best || d < best.d) best = { index: idx, d: d, x: o.x, z: o.z, type: o.type, r: o.r,
+            rot: o.rot, tilt: o.tilt, y: o.y, state: o.state };
+        });
+        return best;
+      },
+      setHoleRadius: function (r) { hole.r = r; },
+      objectInfo: function (type) {
+        var best = null;
+        objects.forEach(function (o) {
+          if (o.type !== type || o.state === 'gone') return;
+          var d = Math.hypot(o.pos[0] - hole.x, o.pos[2] - hole.z);
+          if (!best || d < best.d) best = { d: d, o: o };
+        });
+        if (!best) return null;
+        var o = best.o;
+        return { type: o.type, state: o.state, sleeping: o.sleeping,
+          pos: o.pos.slice(), vel: o.vel.slice(), angVel: o.angVel.slice(),
+          q: o.q.slice(), tilt: tiltOf(o), contacts: o._contacts,
+          openingContacts: o._openingContacts,
+          supportContacts: o._supportContacts, ringContacts: o._ringContacts,
+          pairContacts: o._pairContacts,
+          pairContactTotal: o._pairContactTotal,
+          half: o.half.slice(), holeR: hole.r,
+          distHole: Math.hypot(o.pos[0] - hole.x, o.pos[2] - hole.z) };
+      },
+      objectInfoByIndex: function (idx) {
+        var o = objects[idx];
+        if (!o) return null;
+        return { index: idx, type: o.type, state: o.state, sleeping: o.sleeping,
+          pos: o.pos.slice(), vel: o.vel.slice(), angVel: o.angVel.slice(),
+          q: o.q.slice(), tilt: tiltOf(o), contacts: o._contacts,
+          openingContacts: o._openingContacts,
+          supportContacts: o._supportContacts, ringContacts: o._ringContacts,
+          pairContacts: o._pairContacts,
+          pairContactTotal: o._pairContactTotal,
+          half: o.half.slice(), r: o.r, rot: o.rot, holeR: hole.r,
+          lowestY: lowestSampleY(o),
+          penetration: maxPenetration(o),
+          holeX: hole.x, holeZ: hole.z,
+          distHole: Math.hypot(o.pos[0] - hole.x, o.pos[2] - hole.z) };
+      },
+      listObjects: function (type) {
+        var out = [];
+        objects.forEach(function (o, idx) {
+          if (!type || o.type === type) out.push({ index: idx, type: o.type,
+            x: o.pos[0], z: o.pos[2], r: o.r, rot: o.rot, state: o.state });
+        });
+        return out;
+      },
+      placeObject: function (idx, x, z, y) {
+        var o = objects[idx];
+        if (!o) return;
+        o.pos = [x, (y === undefined ? o.half[1] : y), z];
+        o.vel = [0, 0, 0]; o.angVel = [0, 0, 0];
+        o.q = qFromY(o.rot); o.state = 'idle'; o.sleeping = true;
+        o.sleepHoleX = hole.x; o.sleepHoleZ = hole.z; o.sleepHoleR = hole.r;
+        syncObject(o);
+      },
+      setObjectPose: function (idx, pos, q, vel, angVel) {
+        var o = objects[idx];
+        if (!o) return;
+        o.pos = pos.slice(); o.q = q.slice();
+        o.vel = vel ? vel.slice() : [0, 0, 0];
+        o.angVel = angVel ? angVel.slice() : [0, 0, 0];
+        o.state = 'idle'; o.sleeping = false; o.calmTime = 0;
+        syncObject(o);
+      },
+      setTime: function (t) { timeLeft = t; },
+      setStage: function (i) { setStage(i); },
+      setMode: function (m) { setMode(m); },
+      stages: function () {
+        return STAGES.map(function (st, i) {
+          var total = 0;
+          Object.keys(st.counts).forEach(function (k) { total += st.counts[k]; });
+          return { index: i, id: st.id, name: st.name, holeR: st.holeR,
+                   planned: total, counts: st.counts };
+        });
+      },
+      eject: function () { return ejectStuck(); },
+      keepOnly: function (idx) {
+        objects.forEach(function (o, i) { if (i !== idx) o.state = 'gone'; });
+      },
+      restart: function () { resetGame(); },
+      drawOnce: function () { domFrame(performance.now()); },
+      occlusionAlphaAt: function (x, z, r, h, eye) {
+        return occlusionAlpha({ x: x, z: z, r: r, h: h, state: 'idle' }, eye);
+      }
+    };
+  }
+})();
+</script>
+</body>
+</html>
