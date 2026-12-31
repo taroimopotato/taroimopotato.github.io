@@ -19,6 +19,9 @@
   .msg { min-height: 1.5em; margin: 6px 0; }
   .select-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
   .select-label { font-weight: 800; font-size: 13px; color: #93b4c8; }
+  .stage-scroll { display: flex; gap: 6px; overflow-x: auto; flex: 1;
+    min-width: 0; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+  .stage-scroll .btn { flex: 0 0 auto; }
   .btn.small { padding: 7px 12px; font-size: 13.5px; border-radius: 10px; }
   .btn.active { background: rgba(64,180,110,.55); border-color: rgba(255,255,255,.45); }
   .help { color: #a8c8dc; font-size: 13.5px; line-height: 1.6; }
@@ -40,8 +43,9 @@
 <body>
 <div class="wrap">
   <h1>🔢 すうじホール</h1>
-  <div class="build">2026-12-31版・吐き出し合体6</div>
+  <div class="build">2026-12-31版・30レベル</div>
   <div class="hud">
+    <span id="hud-level">レベル1/30</span>
     <span id="hud-score">合計 0</span>
     <span id="hud-hole">穴の直径 1.8m</span>
     <span id="hud-time">残り 75秒</span>
@@ -62,17 +66,13 @@
   <div class="msg" id="hole-msg"></div>
   <div class="select-row" aria-label="ステージ選択">
     <span class="select-label">レベル</span>
-    <button class="btn small active" id="stage-0" type="button">レベル1</button>
-    <button class="btn small" id="stage-1" type="button">レベル2</button>
-    <button class="btn small" id="stage-2" type="button">レベル3</button>
-    <button class="btn small" id="stage-3" type="button">レベル4</button>
-    <button class="btn small" id="stage-4" type="button">レベル5</button>
+    <div class="stage-scroll" id="stage-select"></div>
   </div>
   <button class="btn" id="hole-restart" type="button">↺ やり直し</button>
   <button class="btn" id="hole-eject" type="button">⏏ 詰まった物を吐き出す</button>
   <button class="btn" id="hole-sound" type="button">🔊 おと ON</button>
   <p class="help">ドラッグ／WASD・矢印キーで穴を動かす（画面の向き基準）。右ドラッグ／Shift+ドラッグ／2本指ドラッグでカメラ回転。
-  制限時間内に数字ブロックを全部飲み込んだらクリア！ 小さい数字から食べて穴を大きくすると、大きな数字のブロックも落とせるようになる。
+  全30レベル。制限時間内に数字ブロックを全部飲み込んだらクリア！ レベルが上がると最大の数字・ブロック数・配置パターンが変わるよ。 小さい数字から食べて穴を大きくすると、大きな数字のブロックも落とせるようになる。
   落ちるかどうかは剛体物理演算で決まる。穴より大きいブロックは縁に引っかかって斜めに止まる。詰まったら「詰まった物を吐き出す」ボタン（Eキー）で上にポンッと飛び出させる。
   全部飲み込むか時間切れになると追加ステージへ。板で囲まれた枠の中に、飲み込んだ順番どおり数字ブロックを吐き出すよ。
   ポインタ（マウス／指）の位置で吐き出す方向を指定できる。同じ数字同士が当たると足されたブロックに合体して、ポンッと跳ね上がるよ！ 大きな数字の合体ほど大きく跳ねる。
@@ -131,6 +131,43 @@ window.HOLE_WIDGET = false;
       counts: { n2: 72, n4: 56, n8: 40, n16: 28, n32: 18, n64: 10,
                 n128: 5, n256: 3, n512: 1 } }
   ];
+  // レベル6〜30: 最大数字は512→1024→2048→4096と段階的に上がり、
+  // ブロック数も少しずつ増える。配置パターン（大きい順の行／
+  // 小さい順の行／ばらばら／大小交互／帯状／ジグザグ）と
+  // すき間・初期の穴・地面の色を変えて単調にならないようにする。
+  // 制限時間は1個あたりの持ち時間を少しずつ短くしていく。
+  (function () {
+    var themes = [
+      [[196, 178, 222], [170, 150, 205]], [[178, 205, 230], [150, 182, 215]],
+      [[190, 228, 190], [160, 205, 160]], [[245, 220, 180], [228, 196, 150]],
+      [[240, 195, 205], [222, 165, 180]], [[205, 215, 245], [175, 190, 230]],
+      [[225, 240, 205], [195, 220, 170]], [[245, 205, 170], [230, 175, 140]]];
+    var layouts = ['rows', 'shuffle', 'wave', 'bands', 'reverse', 'zigzag'];
+    for (var lv = 6; lv <= 30; lv++) {
+      var t = (lv - 6) / 24;
+      var maxExp = lv < 11 ? 9 : lv < 16 ? 10 : lv < 21 ? 11 : 12;
+      var base = Math.round(66 + t * 18);
+      var ratio = 0.74 - t * 0.04;
+      var counts = {}, n = base, total = 0;
+      for (var e = 1; e <= maxExp; e++) {
+        var c = Math.max(1, Math.round(n));
+        counts['n' + Math.pow(2, e)] = c;
+        total += c;
+        n *= ratio;
+      }
+      var holeR = 0.9 - t * 0.05 + ((lv % 5) - 2) * 0.03;
+      holeR = Math.round(Math.max(0.8, Math.min(1.0, holeR)) * 100) / 100;
+      var theme = themes[lv % themes.length];
+      STAGES.push({
+        id: 'lv' + lv, name: 'レベル' + lv, seed: lv * 111,
+        holeR: holeR,
+        time: Math.round(total * (0.80 - t * 0.08)),
+        ground: theme[0], road: theme[1], counts: counts,
+        layout: layouts[(lv - 6) % layouts.length],
+        gap: Math.round((1.0 - t * 0.5) * 100) / 100, width: 56
+      });
+    }
+  })();
     var stageIndex = 0;
   var elapsed = 0, cleared = false, totalObjects = 0, clearElapsed = 0;
   var swallowedValues = [];
@@ -155,12 +192,17 @@ window.HOLE_WIDGET = false;
     var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
     return m + '分' + (s < 10 ? '0' : '') + s + '秒';
   }
+  var stageButtons = [];
   function refreshSelectUI() {
-    STAGES.forEach(function (st, i) {
-      var el = document.getElementById('stage-' + i);
+    stageButtons.forEach(function (el, i) {
       if (el && el.classList) {
-        if (i === stageIndex) el.classList.add('active');
-        else el.classList.remove('active');
+        if (i === stageIndex) {
+          el.classList.add('active');
+          if (el.scrollIntoView) {
+            try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+            catch (e) { /* スクロールできなくても遊べる */ }
+          }
+        } else el.classList.remove('active');
       }
     });
   }
@@ -251,49 +293,101 @@ window.HOLE_WIDGET = false;
     pairCollisionTotal = 0;
     elapsed = 0; cleared = false;
     message = st.name + '：制限時間内に全部飲み込もう！ 小さい数字から食べて穴を大きくしよう。';
-    // 大きい数字を奥、小さい数字を手前に、行ごとに並べる。
-    // 行の合計の奥行きを先に計算し、手前の行が z=14 に来るよう配置する。
-    var totalDepth = 0;
+    // 配置: 数字の並び順をレベルごとのパターンで決め、行に詰める。
+    // rows=大きい数字を奥に / reverse=大きい数字を手前に /
+    // shuffle=ばらばら / wave=大小交互 / bands=数字の帯が繰り返す /
+    // zigzag=大きい順で行ごとに左右反転。
+    var values = [];
     Object.keys(st.counts).forEach(function (type) {
-      var t = TYPES[type];
-      var perRow = Math.max(3, Math.floor(50 / (t.side + 1.0)));
-      totalDepth += Math.ceil(st.counts[type] / perRow) * (t.side + 1.1);
+      for (var k = 0; k < st.counts[type]; k++) values.push(TYPES[type].value);
+    });
+    values.sort(function (a, b) { return b - a; }); // 大きい順
+    var layout = st.layout || 'rows';
+    var ordered = values.slice();
+    if (layout === 'reverse') {
+      ordered.reverse();
+    } else if (layout === 'shuffle') {
+      for (var si = ordered.length - 1; si > 0; si--) {
+        var sj = Math.floor(rnd() * (si + 1));
+        var tmp = ordered[si]; ordered[si] = ordered[sj]; ordered[sj] = tmp;
+      }
+    } else if (layout === 'wave') {
+      ordered = [];
+      var lo = 0, hi = values.length - 1;
+      while (lo <= hi) {
+        ordered.push(values[lo++]);
+        if (lo <= hi) ordered.push(values[hi--]);
+      }
+    } else if (layout === 'bands') {
+      var groups = {};
+      values.forEach(function (v) {
+        (groups[v] = groups[v] || []).push(v);
+      });
+      var groupVals = Object.keys(groups).map(Number)
+        .sort(function (a, b) { return b - a; });
+      ordered = [];
+      var leftAny = true;
+      while (leftAny) {
+        leftAny = false;
+        groupVals.forEach(function (v) {
+          for (var g = 0; g < 3 && groups[v].length; g++) {
+            ordered.push(groups[v].pop());
+            leftAny = true;
+          }
+        });
+      }
+    }
+    var gap = (st.gap === undefined ? 1.0 : st.gap);
+    var rowWidth = st.width || 50;
+    var rows = [], curRow = [], curW = 0;
+    ordered.forEach(function (v) {
+      var w = blockSide(v) + gap;
+      if (curRow.length && curW + w > rowWidth) {
+        rows.push(curRow); curRow = []; curW = 0;
+      }
+      curRow.push(v); curW += w;
+    });
+    if (curRow.length) rows.push(curRow);
+    var totalDepth = 0;
+    rows.forEach(function (row) {
+      var maxSide = Math.max.apply(null, row.map(blockSide));
+      totalDepth += maxSide + gap + 0.1;
     });
     var zCursor = Math.max(-FIELD + 2, 14 - totalDepth);
-    Object.keys(st.counts).sort(function (a, b) {
-      return TYPES[b].value - TYPES[a].value;
-    }).forEach(function (type) {
-      var t = TYPES[type];
-      var perRow = Math.max(3, Math.floor(50 / (t.side + 1.0)));
-      var left = st.counts[type];
-      while (left > 0) {
-        var inRow = Math.min(perRow, left);
-        var rowW = inRow * (t.side + 1.0) - 1.0;
-        for (var i = 0; i < inRow; i++) {
-          var x = -rowW / 2 + i * (t.side + 1.0) + t.side / 2;
-          var z = zCursor + t.side / 2;
-          var mass = Math.max(0.5, Math.min(2000, t.side * t.side * t.side * 6));
-          objects.push({
-            type: type, value: t.value, tex: t.tex, side: t.side,
-            x: x, z: z, r: t.r, short: t.short, h: t.h,
-            half: t.half, score: t.score, color: t.color, rot: 0,
-            pos: [x, t.half[1], z], vel: [0, 0, 0],
-            q: [0, 0, 0, 1], angVel: [0, 0, 0], mass: mass,
-            inertia: [
-              mass / 3 * (t.half[1] * t.half[1] + t.half[2] * t.half[2]),
-              mass / 3 * (t.half[0] * t.half[0] + t.half[2] * t.half[2]),
-              mass / 3 * (t.half[0] * t.half[0] + t.half[1] * t.half[1])],
-            state: 'idle', sleeping: true, calmTime: 0,
-            sleepHoleX: hole.x, sleepHoleZ: hole.z, sleepHoleR: st.holeR,
-            tilt: 0, y: 0, _contacts: 0, _samples: null,
-            _posCorrBudget: 0.02, _openingContacts: 0,
-            _supportContacts: 0, _ringContacts: 0,
-            _pairContacts: 0, _pairContactTotal: 0
-          });
-        }
-        left -= inRow;
-        zCursor += t.side + 1.1;
-      }
+    rows.forEach(function (row, rowIdx) {
+      var maxSide = Math.max.apply(null, row.map(blockSide));
+      var rowW = row.reduce(function (a, v) {
+        return a + blockSide(v) + gap;
+      }, -gap);
+      var seq = (layout === 'zigzag' && rowIdx % 2 === 1)
+        ? row.slice().reverse() : row;
+      var xCursor = -rowW / 2;
+      seq.forEach(function (v) {
+        var type = 'n' + v;
+        var t = TYPES[type];
+        var x = xCursor + t.side / 2;
+        var z = zCursor + maxSide / 2;
+        xCursor += t.side + gap;
+        var mass = Math.max(0.5, Math.min(2000, t.side * t.side * t.side * 6));
+        objects.push({
+          type: type, value: t.value, tex: t.tex, side: t.side,
+          x: x, z: z, r: t.r, short: t.short, h: t.h,
+          half: t.half, score: t.score, color: t.color, rot: 0,
+          pos: [x, t.half[1], z], vel: [0, 0, 0],
+          q: [0, 0, 0, 1], angVel: [0, 0, 0], mass: mass,
+          inertia: [
+            mass / 3 * (t.half[1] * t.half[1] + t.half[2] * t.half[2]),
+            mass / 3 * (t.half[0] * t.half[0] + t.half[2] * t.half[2]),
+            mass / 3 * (t.half[0] * t.half[0] + t.half[1] * t.half[1])],
+          state: 'idle', sleeping: true, calmTime: 0,
+          sleepHoleX: hole.x, sleepHoleZ: hole.z, sleepHoleR: st.holeR,
+          tilt: 0, y: 0, _contacts: 0, _samples: null,
+          _posCorrBudget: 0.02, _openingContacts: 0,
+          _supportContacts: 0, _ringContacts: 0,
+          _pairContacts: 0, _pairContactTotal: 0
+        });
+      });
+      zCursor += maxSide + gap + 0.1;
     });
     totalObjects = objects.length;
     refreshSelectUI();
@@ -2157,6 +2251,8 @@ window.HOLE_WIDGET = false;
     };
   }
   function draw() {
+    document.getElementById('hud-level').textContent =
+      stageDef().name + '/' + STAGES.length;
     document.getElementById('hud-score').textContent = arenaScene
       ? '最大 ' + Math.max(arenaMax, arenaScore)
       : '合計 ' + score;
@@ -2188,8 +2284,10 @@ window.HOLE_WIDGET = false;
     }
     var overlay = document.getElementById('hole-overlay');
     if (!playing && !arenaActive && arenaPhase === 'result') {
+      var isFinal = cleared && stageIndex === STAGES.length - 1;
       document.getElementById('hole-overlay-title').textContent =
-        cleared ? '🎉 クリア！' : '⏰ 時間切れ！';
+        isFinal ? '🏆 全レベルクリア！'
+          : cleared ? '🎉 クリア！' : '⏰ 時間切れ！';
       document.getElementById('hole-total').textContent =
         arenaScore + '点！';
       document.getElementById('hole-result').textContent =
@@ -2198,7 +2296,8 @@ window.HOLE_WIDGET = false;
         '（' + swallowedCount + '個）／ 合体 ' + arenaMerges + '回' +
         (cleared
           ? ' ／ かかった時間 ' + fmtTime(clearElapsed)
-          : ' ／ 残り ' + arenaRemainingAtEnd + '個');
+          : ' ／ 残り ' + arenaRemainingAtEnd + '個') +
+        (isFinal ? ' ／ レベル' + STAGES.length + 'まで全部クリア！すごい！' : '');
       document.getElementById('hole-next').style.display =
         (cleared && stageIndex < STAGES.length - 1) ? '' : 'none';
       overlay.classList.add('show');
@@ -2300,10 +2399,19 @@ window.HOLE_WIDGET = false;
   document.getElementById('hole-eject').addEventListener('click', function () {
     ejectStuck(); this.blur();
   });
-  STAGES.forEach(function (st, i) {
-    var el = document.getElementById('stage-' + i);
-    if (el) el.addEventListener('click', function () { setStage(i); this.blur(); });
-  });
+  (function () {
+    var box = document.getElementById('stage-select');
+    STAGES.forEach(function (st, i) {
+      var el = document.createElement('button');
+      el.id = 'stage-' + i;
+      el.type = 'button';
+      el.className = 'btn small';
+      el.textContent = st.name;
+      el.addEventListener('click', function () { setStage(i); this.blur(); });
+      if (box && box.appendChild) box.appendChild(el);
+      stageButtons.push(el);
+    });
+  })();
   document.getElementById('hole-again').addEventListener('click', function () {
     resetGame(); this.blur();
   });
@@ -2410,8 +2518,13 @@ window.HOLE_WIDGET = false;
         return STAGES.map(function (st, i) {
           var total = 0;
           Object.keys(st.counts).forEach(function (k) { total += st.counts[k]; });
+          var maxValue = 0;
+          Object.keys(st.counts).forEach(function (k) {
+            maxValue = Math.max(maxValue, TYPES[k].value);
+          });
           return { index: i, id: st.id, name: st.name, holeR: st.holeR, time: st.time,
-                   planned: total, counts: st.counts };
+                   planned: total, counts: st.counts,
+                   layout: st.layout || 'rows', maxValue: maxValue };
         });
       },
       eject: function () { return ejectStuck(); },
