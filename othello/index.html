@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>リバーシ</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; font-family:"Hiragino Maru Gothic ProN","Yu Gothic UI",sans-serif; background:#102a33; color:#eef7ff; }
+  .wrap { max-width:520px; margin:0 auto; padding:8px 12px 14px; }
+  h1 { margin:2px 0 0; font-size:26px; letter-spacing:.04em; display:inline-block; }
+  .build { color:#93b4c8; font-size:13px; margin-left:8px; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0; align-items:center; }
+  .row .lab { color:#a8c8dc; font-size:13px; font-weight:700; }
+  button { font:inherit; border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.09); color:#eef7ff; border-radius:999px; padding:7px 12px; font-weight:700; cursor:pointer; font-size:14px; }
+  button.on { background:#18b7a5; color:#06231f; border-color:transparent; }
+  button:active { transform:scale(.97); }
+  .score { display:flex; gap:10px; justify-content:center; margin:6px 0 2px; font-size:19px; font-weight:800; }
+  .score .side { background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.16); border-radius:14px; padding:4px 16px; }
+  .score .side.turn { outline:3px solid #f4b942; }
+  .msg { min-height:30px; font-size:19px; font-weight:800; text-align:center; margin:4px 0 2px; }
+  .board { display:grid; grid-template-columns:repeat(8,1fr); gap:3px; width:min(94vw,440px); margin:8px auto; background:#0b5d3b; padding:6px; border-radius:14px; }
+  .cell { aspect-ratio:1; border:0; border-radius:6px; background:#128a52; padding:0; position:relative; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+  .cell.hint::after { content:""; width:26%; height:26%; border-radius:50%; background:rgba(255,255,255,.45); }
+  .cell.last { outline:3px solid #f4b942; outline-offset:-3px; }
+  .disc { width:84%; height:84%; border-radius:50%; box-shadow:0 2px 4px rgba(0,0,0,.45), inset 0 -4px 6px rgba(0,0,0,.25); }
+  .disc.black { background:radial-gradient(circle at 35% 30%, #5a5a5a, #111 65%); }
+  .disc.white { background:radial-gradient(circle at 35% 30%, #ffffff, #cfd8dc 70%); }
+  .disc.flip { animation:rvflip .45s ease both; }
+  .disc.pop { animation:rvpop .3s ease both; }
+  @keyframes rvflip { 0% { transform:rotateY(90deg) scale(.7); } 100% { transform:rotateY(0) scale(1); } }
+  @keyframes rvpop { 0% { transform:scale(.2); } 70% { transform:scale(1.12); } 100% { transform:scale(1); } }
+  .again { display:block; margin:8px auto 0; font-size:17px; padding:10px 26px; background:#f4b942; color:#4a3200; border-color:transparent; }
+  #rv-error { display:none; background:#7a1f2b; color:#fff; border-radius:10px; padding:8px 12px; margin:8px 0; font-size:14px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⚫ リバーシ ⚪</h1><span class="build">2026-12-31版</span>
+  <div id="rv-error"></div>
+  <div class="row" id="rv-mode-row">
+    <span class="lab">あいて</span>
+    <button data-mode="cpu">コンピュータ</button>
+    <button data-mode="human">2人で</button>
+    <span class="lab">つよさ</span>
+    <button data-level="weak">よわい</button>
+    <button data-level="normal">ふつう</button>
+    <button data-level="strong">つよい</button>
+  </div>
+  <div class="row" id="rv-side-row">
+    <span class="lab">きみは</span>
+    <button data-side="black">⚫先手（黒）</button>
+    <button data-side="white">⚪後手（白）</button>
+    <button id="rv-hint">ヒント: ON</button>
+    <button id="rv-restart">さいしょから</button>
+  </div>
+  <div class="score">
+    <div class="side" id="rv-score-black">⚫ 黒 2</div>
+    <div class="side" id="rv-score-white">⚪ 白 2</div>
+  </div>
+  <div class="msg" id="rv-msg"></div>
+  <div class="board" id="rv-board"></div>
+  <button class="again" id="rv-again" style="display:none">もう一回！</button>
+</div>
+<script>
+window.RV_WIDGET = false;
+(function () {
+  'use strict';
+  var errBox = document.getElementById('rv-error');
+  window.addEventListener('error', function (e) {
+    if (errBox) { errBox.style.display = 'block'; errBox.textContent = 'エラー: ' + (e.message || e.type); }
+  });
+
+  // ---------- ルール（純粋関数） ----------
+  // 盤: 長さ64の配列。0=空き, 1=黒, -1=白
+  var DIRS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+  function initialBoard() {
+    var b = new Array(64).fill(0);
+    b[27] = -1; b[28] = 1; b[35] = 1; b[36] = -1;
+    return b;
+  }
+  function flipsFor(board, idx, color) {
+    if (board[idx] !== 0) return null;
+    var r = (idx / 8) | 0, c = idx % 8, all = [];
+    for (var d = 0; d < 8; d++) {
+      var dr = DIRS[d][0], dc = DIRS[d][1], line = [];
+      var rr = r + dr, cc = c + dc;
+      while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && board[rr * 8 + cc] === -color) {
+        line.push(rr * 8 + cc); rr += dr; cc += dc;
+      }
+      if (line.length && rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && board[rr * 8 + cc] === color) {
+        all = all.concat(line);
+      }
+    }
+    return all.length ? all : null;
+  }
+  function legalMoves(board, color) {
+    var ms = [];
+    for (var i = 0; i < 64; i++) {
+      var f = flipsFor(board, i, color);
+      if (f) ms.push({ idx: i, flips: f });
+    }
+    return ms;
+  }
+  function applyMove(board, move, color) {
+    var b = board.slice();
+    b[move.idx] = color;
+    for (var i = 0; i < move.flips.length; i++) b[move.flips[i]] = color;
+    return b;
+  }
+  function countMoves(board, color) {
+    var n = 0;
+    for (var idx = 0; idx < 64; idx++) {
+      if (board[idx] !== 0) continue;
+      var r = (idx / 8) | 0, c = idx % 8, ok = false;
+      for (var d = 0; d < 8 && !ok; d++) {
+        var dr = DIRS[d][0], dc = DIRS[d][1], seen = 0;
+        var rr = r + dr, cc = c + dc;
+        while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && board[rr * 8 + cc] === -color) {
+          seen++; rr += dr; cc += dc;
+        }
+        if (seen && rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && board[rr * 8 + cc] === color) ok = true;
+      }
+      if (ok) n++;
+    }
+    return n;
+  }
+  function countDiscs(board) {
+    var black = 0, white = 0;
+    for (var i = 0; i < 64; i++) { if (board[i] === 1) black++; else if (board[i] === -1) white++; }
+    return { black: black, white: white, empty: 64 - black - white };
+  }
+
+  // ---------- コンピュータ ----------
+  var WEIGHTS = [
+    120,-25, 20,  5,  5, 20,-25,120,
+    -25,-45, -5, -5, -5, -5,-45,-25,
+     20, -5, 15,  3,  3, 15, -5, 20,
+      5, -5,  3,  3,  3,  3, -5,  5,
+      5, -5,  3,  3,  3,  3, -5,  5,
+     20, -5, 15,  3,  3, 15, -5, 20,
+    -25,-45, -5, -5, -5, -5,-45,-25,
+    120,-25, 20,  5,  5, 20,-25,120
+  ];
+  // 角を取ったら、その角の隣（C・Xマス）のマイナス評価を消す
+  var CORNER_ADJ = { 0: [1, 8, 9], 7: [6, 14, 15], 56: [48, 49, 57], 63: [54, 55, 62] };
+  function evaluate(board, color) {
+    var counts = countDiscs(board);
+    var empties = counts.empty;
+    var score = 0, i;
+    for (i = 0; i < 64; i++) {
+      if (board[i] === 0) continue;
+      var w = WEIGHTS[i];
+      score += board[i] === color ? w : -w;
+    }
+    // 角を取った側は隣マスの罰を免除（確定石に近い）
+    for (var corner in CORNER_ADJ) {
+      var ci = +corner;
+      if (board[ci] !== 0) {
+        var adj = CORNER_ADJ[ci];
+        for (i = 0; i < adj.length; i++) {
+          var a = adj[i];
+          if (board[a] === board[ci]) {
+            var fix = -WEIGHTS[a] + 12;
+            score += board[ci] === color ? fix : -fix;
+          }
+        }
+      }
+    }
+    // モビリティ（置ける場所の数）
+    var myMob = countMoves(board, color);
+    var opMob = countMoves(board, -color);
+    score += 9 * (myMob - opMob);
+    if (opMob === 0 && myMob > 0) score += 60; // 相手パスは有利
+    // 石数の差は終盤ほど重く
+    var discDiff = color === 1 ? counts.black - counts.white : counts.white - counts.black;
+    score += discDiff * (empties <= 12 ? 6 : empties <= 24 ? 2 : 0.5);
+    return score;
+  }
+  function search(board, color, depth, alpha, beta) {
+    var moves = legalMoves(board, color);
+    if (moves.length === 0) {
+      if (legalMoves(board, -color).length === 0) {
+        var counts = countDiscs(board);
+        var diff = color === 1 ? counts.black - counts.white : counts.white - counts.black;
+        return diff * 100 + (diff > 0 ? 10000 : diff < 0 ? -10000 : 0);
+      }
+      if (depth <= 0) return evaluate(board, color);
+      return -search(board, -color, depth - 1, -beta, -alpha); // パス
+    }
+    if (depth <= 0) return evaluate(board, color);
+    moves.sort(function (a, b) { return WEIGHTS[b.idx] - WEIGHTS[a.idx]; });
+    var best = -Infinity;
+    for (var i = 0; i < moves.length; i++) {
+      var s = -search(applyMove(board, moves[i], color), -color, depth - 1, -beta, -alpha);
+      if (s > best) best = s;
+      if (best > alpha) alpha = best;
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+  var LEVELS = {
+    weak:   { depth: 1, mistake: 0.55 },
+    normal: { depth: 4, mistake: 0.08 },
+    strong: { depth: 6, mistake: 0 }
+  };
+  function chooseMove(board, color, level, rng) {
+    rng = rng || Math.random;
+    var moves = legalMoves(board, color);
+    if (!moves.length) return null;
+    var conf = LEVELS[level] || LEVELS.normal;
+    if (rng() < conf.mistake) return moves[(rng() * moves.length) | 0];
+    var empties = countDiscs(board).empty;
+    var depth = conf.depth;
+    if (level === 'strong' && empties <= 11) depth = empties; // 終盤は読み切り
+    else if (level === 'normal' && empties <= 8) depth = empties;
+    moves.sort(function (a, b) { return WEIGHTS[b.idx] - WEIGHTS[a.idx]; });
+    var best = null, bestScore = -Infinity, alpha = -Infinity;
+    for (var i = 0; i < moves.length; i++) {
+      var s = -search(applyMove(board, moves[i], color), -color, depth - 1, -Infinity, -alpha);
+      if (s > bestScore) { bestScore = s; best = moves[i]; }
+      if (s > alpha) alpha = s;
+    }
+    return best;
+  }
+
+  // ---------- ゲーム進行 ----------
+  var state = {
+    board: initialBoard(), turn: 1, over: false,
+    mode: 'cpu', level: 'normal', humanColor: 1, hint: true,
+    lastIdx: -1, flipped: [], busy: false, note: ''
+  };
+  var boardEl = document.getElementById('rv-board');
+  var msgEl = document.getElementById('rv-msg');
+  var againBtn = document.getElementById('rv-again');
+
+  function isHumanTurn() { return state.mode === 'human' || state.turn === state.humanColor; }
+  function colorName(c) { return c === 1 ? '黒' : '白'; }
+
+  function render() {
+    var counts = countDiscs(state.board);
+    document.getElementById('rv-score-black').textContent = '⚫ 黒 ' + counts.black;
+    document.getElementById('rv-score-white').textContent = '⚪ 白 ' + counts.white;
+    document.getElementById('rv-score-black').classList.toggle('turn', !state.over && state.turn === 1);
+    document.getElementById('rv-score-white').classList.toggle('turn', !state.over && state.turn === -1);
+    var hints = {};
+    if (state.hint && !state.over && isHumanTurn()) {
+      legalMoves(state.board, state.turn).forEach(function (m) { hints[m.idx] = true; });
+    }
+    boardEl.innerHTML = '';
+    for (var i = 0; i < 64; i++) {
+      var cell = document.createElement('button');
+      cell.className = 'cell' + (hints[i] ? ' hint' : '') + (i === state.lastIdx ? ' last' : '');
+      cell.dataset.idx = i;
+      if (state.board[i] !== 0) {
+        var disc = document.createElement('div');
+        var flipPos = state.flipped.indexOf(i);
+        disc.className = 'disc ' + (state.board[i] === 1 ? 'black' : 'white')
+          + (flipPos >= 0 ? ' flip' : '') + (i === state.lastIdx ? ' pop' : '');
+        if (flipPos >= 0 && disc.style) disc.style.animationDelay = (flipPos * 70) + 'ms';
+        cell.appendChild(disc);
+      }
+      (function (idx) { cell.addEventListener('click', function () { onCell(idx); }); })(i);
+      boardEl.appendChild(cell);
+    }
+    var msg;
+    if (state.over) {
+      if (counts.black === counts.white) msg = '引き分け！ ' + counts.black + ' 対 ' + counts.white;
+      else {
+        var winner = counts.black > counts.white ? 1 : -1;
+        var head = colorName(winner) + 'の勝ち！ ' + Math.max(counts.black, counts.white) + ' 対 ' + Math.min(counts.black, counts.white);
+        if (state.mode === 'cpu') head += winner === state.humanColor ? ' 🎉 きみの勝ち！' : ' コンピュータの勝ち';
+        msg = head;
+      }
+    } else if (state.note) {
+      msg = state.note;
+    } else if (state.mode === 'human') {
+      msg = colorName(state.turn) + 'の番';
+    } else {
+      msg = isHumanTurn() ? 'きみの番（' + colorName(state.turn) + '）' : 'コンピュータが考え中…';
+    }
+    msgEl.textContent = msg;
+    againBtn.style.display = state.over ? 'block' : 'none';
+    syncButtons();
+  }
+  function syncButtons() {
+    document.querySelectorAll('#rv-mode-row button').forEach(function (b) {
+      if (b.dataset.mode) b.classList.toggle('on', b.dataset.mode === state.mode);
+      if (b.dataset.level) b.classList.toggle('on', b.dataset.level === state.level);
+    });
+    document.querySelectorAll('#rv-side-row button').forEach(function (b) {
+      if (b.dataset.side) b.classList.toggle('on', (b.dataset.side === 'black') === (state.humanColor === 1));
+    });
+    document.getElementById('rv-hint').textContent = 'ヒント: ' + (state.hint ? 'ON' : 'OFF');
+    document.getElementById('rv-hint').classList.toggle('on', state.hint);
+  }
+
+  function doMove(move) {
+    state.board = applyMove(state.board, move, state.turn);
+    state.lastIdx = move.idx;
+    state.flipped = move.flips.slice();
+    state.note = '';
+    state.turn = -state.turn;
+    advance();
+  }
+  function advance() {
+    // パス・終了の判定をしてから描画し、必要ならコンピュータを動かす
+    var moves = legalMoves(state.board, state.turn);
+    if (moves.length === 0) {
+      if (legalMoves(state.board, -state.turn).length === 0) {
+        state.over = true;
+        render();
+        return;
+      }
+      state.note = colorName(state.turn) + 'は置けるところがないのでパス！';
+      state.turn = -state.turn;
+      render();
+      scheduleCpu(900);
+      return;
+    }
+    render();
+    scheduleCpu(550);
+  }
+  function scheduleCpu(delay) {
+    if (state.over || state.mode !== 'cpu' || isHumanTurn()) return;
+    state.busy = true;
+    setTimeout(function () {
+      state.busy = false;
+      if (state.over || state.mode !== 'cpu' || isHumanTurn()) { render(); return; }
+      var mv = chooseMove(state.board, state.turn, state.level);
+      if (mv) doMove(mv); else advance();
+    }, delay);
+  }
+  function onCell(idx) {
+    if (state.over || state.busy || !isHumanTurn()) return;
+    var moves = legalMoves(state.board, state.turn);
+    for (var i = 0; i < moves.length; i++) {
+      if (moves[i].idx === idx) { doMove(moves[i]); return; }
+    }
+  }
+  function restart() {
+    state.board = initialBoard();
+    state.turn = 1;
+    state.over = false;
+    state.lastIdx = -1;
+    state.flipped = [];
+    state.note = '';
+    state.busy = false;
+    render();
+    scheduleCpu(550);
+  }
+
+  document.querySelectorAll('#rv-mode-row button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.dataset.mode) state.mode = b.dataset.mode;
+      if (b.dataset.level) state.level = b.dataset.level;
+      restart();
+    });
+  });
+  document.querySelectorAll('#rv-side-row button').forEach(function (b) {
+    if (!b.dataset.side) return;
+    b.addEventListener('click', function () {
+      state.humanColor = b.dataset.side === 'black' ? 1 : -1;
+      restart();
+    });
+  });
+  document.getElementById('rv-hint').addEventListener('click', function () {
+    state.hint = !state.hint;
+    render();
+  });
+  document.getElementById('rv-restart').addEventListener('click', restart);
+  againBtn.addEventListener('click', restart);
+
+  render();
+
+  // テスト用フック
+  window.__reversi = {
+    _rules: {
+      initialBoard: initialBoard, flipsFor: flipsFor, legalMoves: legalMoves,
+      applyMove: applyMove, countDiscs: countDiscs, evaluate: evaluate, chooseMove: chooseMove
+    },
+    snapshot: function () {
+      var counts = countDiscs(state.board);
+      return { board: state.board.slice(), turn: state.turn, over: state.over,
+        black: counts.black, white: counts.white, mode: state.mode,
+        level: state.level, humanColor: state.humanColor, hint: state.hint };
+    },
+    click: onCell,
+    restart: restart,
+    setMode: function (m) { state.mode = m; restart(); },
+    setLevel: function (l) { state.level = l; restart(); },
+    setSide: function (c) { state.humanColor = c; restart(); },
+    setBoard: function (board, turn) {
+      state.board = board.slice(); state.turn = turn; state.over = false;
+      state.lastIdx = -1; state.flipped = []; state.note = ''; state.busy = false;
+      advance();
+    }
+  };
+})();
+</script>
+</body>
+</html>
