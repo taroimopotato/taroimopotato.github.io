@@ -40,7 +40,7 @@
 <body>
 <div class="wrap">
   <h1>🔢 すうじホール</h1>
-  <div class="build">2026-12-31版・吐き出し合体2</div>
+  <div class="build">2026-12-31版・吐き出し合体6</div>
   <div class="hud">
     <span id="hud-score">合計 0</span>
     <span id="hud-hole">穴の直径 1.8m</span>
@@ -139,6 +139,7 @@ window.HOLE_WIDGET = false;
   // 同じ数字同士が当たると合体する。静止後に最大ブロックが得点。
   var arenaActive = false, arenaScene = false, arenaPhase = 'none';
   var arenaQueue = [], arenaTimer = 0, arenaSpawned = 0, arenaTotal = 0;
+  var arenaPrevValue = null, arenaLastInterval = 0;
   var arenaHalf = 14, arenaAim = 0, arenaMerges = 0, arenaMax = 0;
   var arenaScore = 0, arenaMaxBlock = null, arenaPhaseT = 0;
   var arenaSettleT = 0, arenaEjectDoneAt = -1, arenaRemainingAtEnd = 0;
@@ -246,6 +247,7 @@ window.HOLE_WIDGET = false;
     arenaMax = 0; arenaScore = 0; arenaMaxBlock = null; arenaPhaseT = 0;
     arenaSettleT = 0; arenaEjectDoneAt = -1; arenaEjectedValues = [];
     arenaMergeQueue = []; arenaAim = 0; arenaCleared = false;
+    arenaPrevValue = null; arenaLastInterval = 0;
     pairCollisionTotal = 0;
     elapsed = 0; cleared = false;
     message = st.name + '：制限時間内に全部飲み込もう！ 小さい数字から食べて穴を大きくしよう。';
@@ -540,7 +542,11 @@ window.HOLE_WIDGET = false;
   }
   function groundRimContacts(o, collectOnly) {
     if (arenaScene) {
-      // 枠ステージの床は穴のない平面。立方体の8頂点だけで支える
+      // 枠ステージの床は穴のない平面で、摩擦は少しだけ（mu=0.06）。
+      // 打ち出したブロックが途中で大きく減速して前のブロックに
+      // 当たるのを避けつつ、最後は摩擦で静かに止まれるようにする
+      // （吐き出し間隔はブロックの大きさで補正して空けている）。
+      // 立方体の8頂点だけで支える
       // （面グリッド全点走査はブロック数が多いと重すぎるため）。
       if (o.pos[1] - boundRadius(o) > 0.05) return [];
       var axesA = bodyAxes(o);
@@ -557,7 +563,7 @@ window.HOLE_WIDGET = false;
                        axesA[1][2] * local[1] + axesA[2][2] * local[2]];
             if (w[1] < 0.02) {
               contactsA.push({ n: [0, 1, 0], p: w,
-                pen: Math.max(0, -w[1]), mu: 0.3,
+                pen: Math.max(0, -w[1]), mu: 0.06,
                 vel: [0, 0, 0], lambda: 0, fric: [0, 0, 0] });
             }
           });
@@ -934,7 +940,10 @@ window.HOLE_WIDGET = false;
         }
         chosenPts.forEach(function (cand) {
           found.push({ a: a, b: b, n: sat.n, p: cand.p,
-                       pen: Math.min(sat.pen, 0.35), mu: 0.08,
+                       pen: Math.min(sat.pen, 0.35),
+                       // 追加ステージは床摩擦が小さい分、ブロック
+                       // 同士の摩擦で山が落ち着くようにする
+                       mu: arenaScene ? 0.35 : 0.08,
                        lambda: 0, fric: [0, 0, 0] });
         });
       });
@@ -1184,20 +1193,25 @@ window.HOLE_WIDGET = false;
     // 外向きの速度は弱く跳ね返す。追加ステージでは板の枠が壁になる。
     var margin = Math.hypot(o.half[0], o.half[2]);
     var lim = (arenaScene ? arenaHalf : FIELD) - margin;
-    var bounce = arenaScene ? 0.45 : 0.25;
+    // 追加ステージは床摩擦が小さいので、エネルギーを失うのは主に壁と
+    // ブロック同士の衝突。壁は勢いをよく吸収する（跳ね返り
+    // 弱め＋壁に沿う成分も落とす）ので、壁に当たった後は溜まった
+    // ブロックの山に収まり、静止判定まで長引かない。
+    var bounce = arenaScene ? 0.12 : 0.25;
+    var wallGrip = arenaScene ? 0.4 : 1;
     if (o.pos[0] > lim) {
       o.pos[0] = lim;
-      if (o.vel[0] > 0) o.vel[0] = -o.vel[0] * bounce;
+      if (o.vel[0] > 0) { o.vel[0] = -o.vel[0] * bounce; o.vel[2] *= wallGrip; }
     } else if (o.pos[0] < -lim) {
       o.pos[0] = -lim;
-      if (o.vel[0] < 0) o.vel[0] = -o.vel[0] * bounce;
+      if (o.vel[0] < 0) { o.vel[0] = -o.vel[0] * bounce; o.vel[2] *= wallGrip; }
     }
     if (o.pos[2] > lim) {
       o.pos[2] = lim;
-      if (o.vel[2] > 0) o.vel[2] = -o.vel[2] * bounce;
+      if (o.vel[2] > 0) { o.vel[2] = -o.vel[2] * bounce; o.vel[0] *= wallGrip; }
     } else if (o.pos[2] < -lim) {
       o.pos[2] = -lim;
-      if (o.vel[2] < 0) o.vel[2] = -o.vel[2] * bounce;
+      if (o.vel[2] < 0) { o.vel[2] = -o.vel[2] * bounce; o.vel[0] *= wallGrip; }
     }
   }
   function ejectStuck() {
@@ -1405,6 +1419,7 @@ window.HOLE_WIDGET = false;
     arenaPhase = 'eject'; arenaPhaseT = 0; arenaSettleT = 0;
     arenaEjectDoneAt = -1; arenaEjectedValues = [];
     arenaMergeQueue = []; arenaAim = 0; arenaTimer = 0;
+    arenaPrevValue = null; arenaLastInterval = 0;
     // 枠の大きさはブロックの総面積に合わせる
     var area = 0;
     arenaQueue.forEach(function (v) {
@@ -1421,6 +1436,26 @@ window.HOLE_WIDGET = false;
       '同じ数字が当たると合体するよ！';
     if (fromClear) soundFanfare(); else soundTimeUp();
   }
+  function arenaLaunchSpeed() {
+    return 14 + arenaHalf * 0.28;
+  }
+  // 立方体の中心から頂点までの距離（半対角線）
+  function centerToVertex(value) {
+    return blockSide(value) * Math.sqrt(3) / 2;
+  }
+  // 吐き出し間隔: 基準間隔の2倍に、直前と今のブロックの
+  // 大きさ分の補正を足す。補正秒数 =
+  // ((直前の中心→頂点距離 + 今の中心→頂点距離)
+  //  - 2ブロックの中心→頂点距離 × 2) / 射出速度。
+  // 2同士の連射では補正ゼロ（基準の2倍）で、ブロックが
+  // 大きいほど隙間が狭くならないよう間隔が伸びる。
+  function arenaEjectInterval(prevValue, nextValue, total) {
+    var base = Math.max(0.045, Math.min(0.09, 7 / Math.max(1, total))) * 2;
+    if (prevValue === null || nextValue === undefined) return base;
+    var excess = centerToVertex(prevValue) + centerToVertex(nextValue) -
+      centerToVertex(2) * 2;
+    return base + Math.max(0, excess) / arenaLaunchSpeed();
+  }
   function spawnArenaBlock(value) {
     var dir = arenaDir();
     var L = arenaLauncher();
@@ -1429,7 +1464,7 @@ window.HOLE_WIDGET = false;
     var lat = ((arenaSpawned % 3) - 1) * 0.38;
     var px = -dir.z, pz = dir.x;
     var pos = [L.x + px * lat, Math.max(1.1, side * 0.75), L.z + pz * lat];
-    var speed = 14 + arenaHalf * 0.28;
+    var speed = arenaLaunchSpeed();
     var vel = [dir.x * speed, 3.6, dir.z * speed];
     var b = makeArenaBlock(value, pos, vel);
     b.angVel = [(rnd() - 0.5) * 2.4, (rnd() - 0.5) * 2.4,
@@ -1502,11 +1537,20 @@ window.HOLE_WIDGET = false;
     if (arenaPhase === 'eject' || arenaPhase === 'settle') {
       if (arenaQueue.length > 0) {
         var total = arenaSpawned + arenaQueue.length;
-        var interval = Math.max(0.045, Math.min(0.09, 7 / Math.max(1, total)));
+        // 吐き出し間隔は基準2倍＋ブロックの大きさ補正
+        // （arenaEjectInterval参照）。射出直後に飛んでいく最中に
+        // 前のブロックへぶつかって合体しないよう、大きい
+        // ブロックほど間隔を伸ばす
         arenaTimer -= dt;
         while (arenaTimer <= 0 && arenaQueue.length > 0) {
-          arenaTimer += interval;
-          spawnArenaBlock(arenaQueue.shift());
+          var nextValue = arenaQueue.shift();
+          spawnArenaBlock(nextValue);
+          arenaPrevValue = nextValue;
+          if (arenaQueue.length > 0) {
+            arenaLastInterval = arenaEjectInterval(
+              arenaPrevValue, arenaQueue[0], total);
+            arenaTimer += arenaLastInterval;
+          }
         }
         if (arenaQueue.length === 0 && arenaEjectDoneAt < 0) {
           arenaEjectDoneAt = elapsed;
@@ -1526,21 +1570,21 @@ window.HOLE_WIDGET = false;
       }
       stepPhysics(dt);
       processArenaMerges();
-      // 床の摩擦で徐々に止める（静止判定が長引かないように）
+      // 速度減衰（空気抵抗的なもの）は入れない。減速は少しだけの
+      // 床摩擦と、壁・ブロック同士の衝突によるものだけ。
       var maxSpeed = 0;
       objects.forEach(function (o) {
         if (o.state !== 'idle') return;
         if (o._mergeCool > 0) o._mergeCool -= dt;
         if (o._popT > 0) o._popT -= dt;
-        if (o.pos[1] <= o.half[1] + 0.06) {
-          var damp = Math.max(0, 1 - dt * 1.6);
-          o.vel[0] *= damp; o.vel[2] *= damp;
-          o.angVel = vScale(o.angVel, Math.max(0, 1 - dt * 2.2));
-          if (Math.hypot(o.vel[0], o.vel[2]) < 0.12 &&
-              Math.abs(o.vel[1]) < 0.12) {
-            o.vel = [0, 0, 0];
-            if (vLen(o.angVel) < 0.2) o.angVel = [0, 0, 0];
-          }
+        // 目に見えない微速だけ止める（床に接したまま永久に微速で
+        // 滑り／回り続け、静止判定が閉じないため）。
+        // 0.08m/s未満は滑走の減速としては知覚できない範囲。
+        if (o.pos[1] <= o.half[1] + 0.06 &&
+            Math.hypot(o.vel[0], o.vel[2]) < 0.08 &&
+            Math.abs(o.vel[1]) < 0.08) {
+          o.vel = [0, 0, 0];
+          if (vLen(o.angVel) < 0.2) o.angVel = [0, 0, 0];
         }
         if (!o.sleeping) {
           maxSpeed = Math.max(maxSpeed, vLen(o.vel),
@@ -1552,8 +1596,10 @@ window.HOLE_WIDGET = false;
         var sinceDone = elapsed - arenaEjectDoneAt;
         if (maxSpeed < 0.4) arenaSettleT += dt;
         else arenaSettleT = 0;
-        // 静止が続いたら判定。長引く場合は上限で打ち切る。
-        if ((arenaSettleT > 1.1 && sinceDone > 1.2) || sinceDone > 28) {
+        // 静止が続いたら判定。微速で滑り続けるブロックが残る
+        // ことがあるため、長引く場合は上限で打ち切る
+        // （壁・衝突で大半のエネルギーは失われている前提）。
+        if ((arenaSettleT > 1.1 && sinceDone > 1.2) || sinceDone > 16) {
           var alive = arenaBlocksAlive();
           arenaMaxBlock = null;
           alive.forEach(function (o) {
@@ -1662,6 +1708,7 @@ window.HOLE_WIDGET = false;
       arenaMerges: arenaMerges, arenaMax: arenaMax,
       arenaScore: arenaScore, arenaAim: Math.round(arenaAim * 1000) / 1000,
       arenaHalf: Math.round(arenaHalf * 100) / 100,
+      arenaLastInterval: Math.round(arenaLastInterval * 10000) / 10000,
       arenaRemainingAtEnd: arenaRemainingAtEnd,
       camYaw: Math.round(camYaw * 1000) / 1000,
       camPitch: Math.round(camPitch * 1000) / 1000,
